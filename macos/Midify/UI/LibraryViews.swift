@@ -1,0 +1,202 @@
+import SwiftUI
+
+struct LibraryView: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                PageTitle(title: "보관함") {
+                    Button { Task { await store.createPlaylist() } } label: {
+                        Label("새 플레이리스트", systemImage: "plus")
+                            .font(.pd(14, .medium))
+                            .padding(.horizontal, 16).padding(.vertical, 8)
+                            .background(Capsule().fill(Color.white.opacity(0.08)))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 16, alignment: .top)], alignment: .leading, spacing: 24) {
+                    CoverTile(title: "좋아요한 곡", sub: nil, onOpen: { store.go(.liked) }, onPlay: nil) {
+                        ZStack {
+                            Theme.likedGradientWide
+                            Image(systemName: "heart.fill").font(.system(size: 46)).foregroundStyle(.white).shadow(radius: 4)
+                        }
+                    }
+                    ForEach(store.playlists) { pl in
+                        CoverTile(title: pl.name, sub: "\(pl.count)곡", onOpen: { store.go(.playlist(pl.id)) }, onPlay: { Task { await store.playPlaylist(pl.id) } }) {
+                            Mosaic(urls: pl.artwork, radius: 0)
+                        }
+                    }
+                }
+                .padding(.horizontal, 32)
+            }
+            .padding(.bottom, 40)
+        }
+        .task(id: store.revision) { await store.loadPlaylists() }
+    }
+}
+
+private struct CoverTile<Cover: View>: View {
+    let title: String
+    let sub: String?
+    let onOpen: () -> Void
+    let onPlay: (() -> Void)?
+    @ViewBuilder var cover: Cover
+    @State private var hovering = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay { cover }
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: .black.opacity(0.3), radius: 10, y: 6)
+                .overlay(alignment: .bottomTrailing) {
+                    if let onPlay {
+                        Button(action: onPlay) { RoundPlay(size: 44) }
+                            .buttonStyle(PressStyle())
+                            .padding(8)
+                            .opacity(hovering ? 1 : 0).offset(y: hovering ? 0 : 4)
+                            .animation(.easeOut(duration: 0.15), value: hovering)
+                            .help("\(title) 재생")
+                    }
+                }
+            Text(title).font(.pd(14, .semibold)).lineLimit(1).padding(.top, 8)
+            if let sub { Text(sub).font(.pd(13)).foregroundStyle(Theme.dim) }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(perform: onOpen)
+        .pressable([title, sub].compactMap { $0 }.joined(separator: ", "), hint: "열기", radius: 14, inset: -4, action: onOpen)
+        .accessibilityActions { if let onPlay { Button("재생", action: onPlay) } }
+    }
+}
+
+/// 큰 커버 + 제목 + 재생/셔플 버튼
+struct CollectionHeader<Cover: View, Extra: View>: View {
+    let kind: String
+    let title: String
+    let sub: String
+    var disabled = false
+    let onPlay: () -> Void
+    let onShuffle: () -> Void
+    @ViewBuilder var cover: Cover
+    @ViewBuilder var extra: Extra
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 24) {
+            Color.clear.frame(width: 208, height: 208)
+                .overlay { cover }
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(kind).font(.pd(12, .semibold)).foregroundStyle(Theme.dim)
+                Text(title).font(.pd(48, .bold)).tracking(-1).lineLimit(2).minimumScaleFactor(0.5).padding(.top, 4)
+                Text(sub).font(.pd(14)).foregroundStyle(Theme.dim).padding(.top, 8)
+                HStack(spacing: 12) {
+                    Button(action: onPlay) {
+                        Image(systemName: "play.fill").font(.system(size: 22, weight: .bold)).offset(x: 1)
+                            .foregroundStyle(.white)
+                            .frame(width: 56, height: 56)
+                            .background(Circle().fill(Theme.accentStrong))
+                            .shadow(color: Theme.accentStrong.opacity(0.3), radius: 10, y: 4)
+                    }
+                    .buttonStyle(PressStyle(pressed: 0.95))
+                    .help("재생")
+                    .accessibilityLabel("재생")
+                    IconButton(systemName: "shuffle", size: 44, icon: 18, help: "셔플 재생", action: onShuffle)
+                    extra
+                }
+                .disabled(disabled)
+                .opacity(disabled ? 0.4 : 1)
+                .padding(.top, 20)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 32).padding(.top, 48).padding(.bottom, 20)
+        .background(LinearGradient(colors: [Color.white.opacity(0.07), .clear], startPoint: .top, endPoint: .bottom))
+    }
+}
+
+struct PlaylistView: View {
+    @Environment(AppStore.self) private var store
+    let id: Int
+    @State private var pl: Remote<PlaylistDetail>
+
+    init(id: Int) {
+        self.id = id
+        _pl = State(initialValue: Remote<PlaylistDetail>("playlist:\(id)"))
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let e = pl.error, pl.data == nil {
+                    ErrorNote(error: e).padding(.top, 48)
+                } else if let d = pl.data {
+                    let total = d.tracks.reduce(0.0) { $0 + Double($1.durationMs ?? 0) / 1000 }
+                    CollectionHeader(kind: "플레이리스트", title: d.name, sub: "\(d.count)곡" + (d.count > 0 ? " · \(fmtTotal(total))" : ""),
+                                     disabled: d.count == 0,
+                                     onPlay: { Task { await store.playPlaylist(id) } },
+                                     onShuffle: { Task { await store.playPlaylist(id, shuffle: true) } }) {
+                        Mosaic(urls: d.artwork, radius: 0)
+                    } extra: {
+                        IconButton(systemName: "pencil", size: 44, icon: 16, help: "이름 바꾸기") {
+                            Task { await store.renamePlaylist(id: id, name: d.name) }
+                        }
+                        IconButton(systemName: "trash", size: 44, icon: 16, hoverTint: Theme.danger, help: "삭제") {
+                            Task { if await store.deletePlaylist(id: id, name: d.name) { store.go(.library) } }
+                        }
+                    }
+                    Group {
+                        if d.tracks.isEmpty {
+                            Text("아직 곡이 없어요. 곡 메뉴(⋯)에서 '플레이리스트에 추가'를 눌러보세요.").font(.pd(15)).foregroundStyle(Theme.dim).padding(.top, 24).padding(.horizontal, 8)
+                        } else {
+                            TrackList(tracks: d.tracks, ranked: true, extra: { _, i in
+                                [MenuExtra(label: "이 플레이리스트에서 빼기", icon: "xmark", danger: true) { Task { await store.removeFromPlaylist(id: id, index: i) } }]
+                            }) { i in Task { await store.playPlaylist(id, startAt: i) } }
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                } else {
+                    TrackListSkeleton().padding(.horizontal, 32).padding(.top, 48)
+                }
+            }
+            .padding(.bottom, 40)
+        }
+        .task(id: store.revision) { await pl.load { try await APIClient.current.playlist(id) } }
+    }
+}
+
+struct LikedView: View {
+    @Environment(AppStore.self) private var store
+    @State private var liked = Remote<[Track]>("liked")
+
+    var body: some View {
+        let tracks = liked.data ?? []
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                CollectionHeader(kind: "모음", title: "좋아요한 곡", sub: "\(tracks.count)곡", disabled: tracks.isEmpty,
+                                 onPlay: { Task { await store.playTracks(tracks.map(\.itunesId)) } },
+                                 onShuffle: { Task { await store.playTracks(tracks.map(\.itunesId), shuffle: true) } }) {
+                    ZStack {
+                        Theme.likedGradientWide
+                        Image(systemName: "heart.fill").font(.system(size: 60)).foregroundStyle(.white).shadow(radius: 4)
+                    }
+                } extra: { EmptyView() }
+                Group {
+                    if liked.data == nil {
+                        TrackListSkeleton()
+                    } else if tracks.isEmpty {
+                        Text("하트를 누른 곡이 여기 모여요.").font(.pd(15)).foregroundStyle(Theme.dim).padding(.top, 24).padding(.horizontal, 8)
+                    } else {
+                        TrackList(tracks: tracks, ranked: true) { i in Task { await store.playTracks(tracks.map(\.itunesId), startAt: i) } }
+                    }
+                }
+                .padding(.horizontal, 24)
+            }
+            .padding(.bottom, 40)
+        }
+        .task(id: store.revision) { await liked.load { try await APIClient.current.likes() } }
+    }
+}

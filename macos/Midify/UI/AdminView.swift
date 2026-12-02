@@ -1,0 +1,242 @@
+import AppKit
+import SwiftUI
+
+/// 계정 관리 (관리자만): 친구에게 아이디·비밀번호 발급, 비밀번호 재발급, 삭제. 웹의 /admin과 같은 화면
+struct AdminView: View {
+    @Environment(AppStore.self) private var store
+    @State private var users: [AdminUser] = []
+    @State private var loaded = false
+    @State private var username = ""
+    @State private var name = ""
+    @State private var busy = false
+    @State private var formError: String?
+    /// 방금 발급한 아이디·비밀번호 (지금 한 번만 보여준다)
+    @State private var issued: (username: String, password: String, isNew: Bool)?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                PageTitle("계정 관리")
+                VStack(alignment: .leading, spacing: 20) {
+                    Text("친구에게 아이디와 비밀번호를 만들어 주세요. 비밀번호는 만들 때 한 번만 보여요. 잊어버리면 재발급하면 돼요.")
+                        .font(.pd(14)).foregroundStyle(Theme.dim)
+
+                    if let issued { issuedCard(issued) }
+                    createForm
+                    list
+                }
+                .padding(.horizontal, 32)
+            }
+            // 넓은 창에선 가운데 한 줄로 (웹 계정 관리와 같음)
+            .frame(maxWidth: 824, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 40)
+        }
+        .task { await load() }
+    }
+
+    // MARK: - 발급
+
+    private var createForm: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("새 계정").font(.pd(15, .semibold))
+            HStack(spacing: 8) {
+                input("아이디 (영문 소문자·숫자)", text: $username, width: 220)
+                input("이름 (선택)", text: $name, width: 160)
+                Button(action: create) {
+                    HStack(spacing: 6) {
+                        if busy { ProgressView().controlSize(.small).tint(Theme.bg) }
+                        Text("발급")
+                    }
+                }
+                .buttonStyle(SolidButton())
+                .disabled(busy || username.trimmingCharacters(in: .whitespaces).isEmpty)
+                .accessibilityIdentifier("admin-create")
+            }
+            if let formError { Text(formError).font(.pd(13)).foregroundStyle(Color(hex: 0xFCA5A5)) }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.panel))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
+    }
+
+    private func issuedCard(_ i: (username: String, password: String, isNew: Bool)) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "key.fill").foregroundStyle(Color(hex: 0xC6FF3D))
+                Text(i.isNew ? "계정을 만들었어요" : "비밀번호를 새로 만들었어요").font(.pd(15, .semibold))
+                Spacer()
+                IconButton(systemName: "xmark", size: 26, icon: 11, help: "닫기") { issued = nil }
+            }
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                GridRow {
+                    Text("아이디").foregroundStyle(Theme.dim)
+                    Text(i.username).font(.system(size: 15, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+                }
+                GridRow {
+                    Text("비밀번호").foregroundStyle(Theme.dim)
+                    Text(i.password).font(.system(size: 15, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+                        .accessibilityIdentifier("admin-issued-password")
+                }
+            }
+            .font(.pd(14))
+            HStack(spacing: 8) {
+                Button("복사해서 보내기") {
+                    let text = "midify 계정\n서버: \(Settings.serverURL.absoluteString)\n아이디: \(i.username)\n비밀번호: \(i.password)"
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    store.toast("복사했어요")
+                }
+                .buttonStyle(SolidButton())
+                Text("이 창을 닫으면 다시 볼 수 없어요").font(.pd(12)).foregroundStyle(Theme.faint)
+            }
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x1A2010)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: 0xC6FF3D).opacity(0.35)))
+    }
+
+    // MARK: - 목록
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("계정 \(users.count)개").font(.pd(15, .semibold)).padding(.bottom, 8)
+            if !loaded {
+                ProgressView().controlSize(.small).padding(.vertical, 16)
+            }
+            ForEach(users) { u in row(u) }
+        }
+    }
+
+    private func row(_ u: AdminUser) -> some View {
+        HStack(spacing: 12) {
+            Text(String(u.name.prefix(1)).uppercased())
+                .font(.pd(14, .semibold))
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(u.admin ? Theme.accentStrong.opacity(0.35) : Theme.raise))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(u.name).font(.pd(15, .medium)).lineLimit(1)
+                    if u.admin { badge("관리자", Theme.accent) }
+                    if !u.hasPassword { badge("비밀번호 없음", Color(hex: 0xFBBF24)) }
+                    if u.id == store.me?.id { badge("나", Theme.dim) }
+                }
+                Text("\(u.identity) · \(seen(u))").font(.pd(12)).foregroundStyle(Theme.faint).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button(u.hasPassword ? "비밀번호 재발급" : "비밀번호 발급") { Task { await reset(u) } }
+                .buttonStyle(ChipStyle())
+            if u.id != store.me?.id {
+                Button("삭제") { Task { await remove(u) } }
+                    .buttonStyle(ChipStyle(danger: true))
+            }
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+
+    private func badge(_ text: String, _ color: Color) -> some View {
+        Text(text).font(.pd(11, .semibold)).foregroundStyle(color)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Capsule().fill(color.opacity(0.14)))
+    }
+
+    private func seen(_ u: AdminUser) -> String {
+        guard let s = u.lastSeenAt, let d = ISO8601DateFormatter.withFraction.date(from: s) ?? ISO8601DateFormatter().date(from: s) else {
+            return "로그인된 기기 없음"
+        }
+        let f = RelativeDateTimeFormatter()
+        f.locale = Locale(identifier: "ko_KR")
+        return "마지막 접속 \(f.localizedString(for: d, relativeTo: Date())) · 기기 \(u.devices)대"
+    }
+
+    private func input(_ placeholder: String, text: Binding<String>, width: CGFloat) -> some View {
+        TextField("", text: text, prompt: Text(placeholder).foregroundStyle(Theme.faint))
+            .textFieldStyle(.plain)
+            .font(.pd(14))
+            .padding(.horizontal, 12).frame(height: 34)
+            .frame(width: width)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.raise))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
+            .onSubmit(create)
+    }
+
+    // MARK: - 동작
+
+    private func load() async {
+        do { users = try await APIClient.current.adminUsers() } catch { store.toastError(error) }
+        loaded = true
+    }
+
+    private func create() {
+        let id = username.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !id.isEmpty, !busy else { return }
+        busy = true
+        formError = nil
+        Task {
+            defer { busy = false }
+            do {
+                let r = try await APIClient.current.createUser(username: id, name: name.trimmingCharacters(in: .whitespaces).isEmpty ? nil : name)
+                issued = (r.user.identity, r.password, true)
+                username = ""
+                name = ""
+                await load()
+            } catch {
+                formError = error.localizedDescription
+            }
+        }
+    }
+
+    private func reset(_ u: AdminUser) async {
+        let ok = await store.askConfirm(
+            "\(u.name)의 비밀번호를 새로 만들까요?",
+            message: "지금 로그인돼 있는 기기는 모두 로그아웃돼요. 새 비밀번호를 알려줘야 다시 들어올 수 있어요.",
+            confirm: "새로 만들기"
+        )
+        guard ok else { return }
+        do {
+            let password = try await APIClient.current.resetPassword(userId: u.id)
+            issued = (u.identity, password, false)
+            await load()
+        } catch { store.toastError(error) }
+    }
+
+    private func remove(_ u: AdminUser) async {
+        let ok = await store.askConfirm(
+            "\(u.name) 계정을 지울까요?",
+            message: "큐·플레이리스트·좋아요·재생 기록이 모두 지워지고 되돌릴 수 없어요.",
+            confirm: "삭제",
+            danger: true
+        )
+        guard ok else { return }
+        do {
+            try await APIClient.current.deleteUser(u.id)
+            store.toast("\(u.name) 계정을 지웠어요")
+            if issued?.username == u.identity { issued = nil }
+            await load()
+        } catch { store.toastError(error) }
+    }
+}
+
+extension ISO8601DateFormatter {
+    /// 서버가 주는 2026-12-02T10:00:00.123Z 형식
+    nonisolated(unsafe) static let withFraction: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+}
+
+/// 목록 줄의 작은 버튼
+struct ChipStyle: ButtonStyle {
+    var danger = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.pd(13, .medium))
+            .foregroundStyle(danger ? Theme.danger : Theme.fg)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Capsule().fill(configuration.isPressed ? Theme.chipHover : Theme.chip))
+            .contentShape(Capsule())
+    }
+}

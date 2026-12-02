@@ -1,0 +1,183 @@
+import AppKit
+import Foundation
+import MediaPlayer
+
+/// 자동 점검용 훅. 평소엔 아무것도 안 한다. (MIDIFY_E2E=1 일 때만, 소리 없이)
+///
+///   MIDIFY_E2E=1             → 1초마다 상태 한 줄(JSON)을 stdout으로
+///   MIDIFY_E2E_SHOTS=<dir>   → shot:이름 단계가 창을 PNG로 저장할 곳
+///   MIDIFY_E2E_SCRIPT="..."  → 쉼표로 이은 동작을 차례로 실행
+///     재생: play · pause · next · prev · jump:큐인덱스 · seekend:남길초 · wait:초 · waitplay:초(재생될 때까지)
+///           shuffle:on|off · repeat:off|all|one · autoplay:on|off · waitnext:초(지금 곡이 바뀔 때까지)
+///     화면: nav:home|search|trending|library|liked|settings|queue|now|playlist:ID · panel:queue|lyrics|none · shot:이름
+///     동작: search:검색어 · playresult:N(검색 결과 N번째) · playall:N(검색 결과 전체를 큐로, N번째부터) · playids:iTunesID;iTunesID… · like · mkpl:이름(지금 곡으로) · addpl:이름 · playpl:이름 · next+:N(검색 결과 N번째를 다음에)
+///           user:아이디 · login:아이디(비밀번호는 MIDIFY_E2E_PASSWORD — 로그에 안 남게) · logout · quit
+@MainActor
+enum E2E {
+    private static var env: [String: String] { ProcessInfo.processInfo.environment }
+    static var enabled: Bool { env["MIDIFY_E2E"] == "1" }
+
+    static func start(_ store: AppStore) {
+        guard enabled else { return }
+        Task { @MainActor [weak store] in
+            while let store {
+                log(store)
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        watchItem(store)
+        let steps = (env["MIDIFY_E2E_SCRIPT"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        Task { @MainActor [weak store] in
+            try? await Task.sleep(for: .seconds(2)) // 첫 큐·내 정보를 받을 시간
+            for step in steps {
+                guard let store else { return }
+                emit(["step": step])
+                await run(step, store)
+            }
+        }
+    }
+
+    /// 1초 샘플 사이에 잠깐 다른 곡으로 튀는 것까지 잡도록, 지금 곡이 바뀔 때마다 한 줄
+    private static func watchItem(_ store: AppStore) {
+        let title = withObservationTracking { store.engine.currentItem?.title } onChange: {
+            Task { @MainActor in watchItem(store) }
+        }
+        emit(["itemChange": title ?? "-"])
+    }
+
+    private static var lastSearch: [Track] = []
+
+    private static func run(_ step: String, _ s: AppStore) async {
+        let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
+        let name = parts.first ?? ""
+        let arg = parts.count > 1 ? parts[1] : ""
+        let num = Double(arg) ?? 0
+        let e = s.engine
+        switch name {
+        case "wait": try? await Task.sleep(for: .seconds(num))
+        case "waitplay":
+            let until = Date().addingTimeInterval(num)
+            while !(e.isPlaying && !e.waiting && e.position > 0.5), Date() < until { try? await Task.sleep(for: .milliseconds(250)) }
+        case "play": e.play()
+        case "pause": e.pause()
+        case "next": e.next()
+        case "prev": e.prev()
+        case "jump": e.jumpTo(Int(num))
+        case "seekend": e.seekTrack(e.duration - num)
+        case "waitnext":
+            let from = e.currentItem?.trackId
+            let until = Date().addingTimeInterval(num)
+            while e.currentItem?.trackId == from, Date() < until { try? await Task.sleep(for: .milliseconds(100)) }
+        case "shuffle": await s.setShuffle(arg == "on")
+        case "repeat": await s.setRepeat(RepeatMode(rawValue: arg) ?? .off)
+        case "autoplay": await s.setAutoplay(arg == "on")
+        case "nav":
+            let routes: [String: Route] = ["home": .home, "search": .search, "trending": .trending, "library": .library, "liked": .liked, "settings": .settings, "queue": .queue, "admin": .admin]
+            if arg == "now" { s.showNow = true } else if arg.hasPrefix("playlist:"), let id = Int(arg.dropFirst(9)) { s.go(.playlist(id)) } else if let r = routes[arg] { s.go(r) }
+        case "panel": s.panel = Panel(rawValue: arg)
+        case "shot": shot(arg)
+        case "island": AppDelegate.island?.force(arg == "open" ? true : arg == "close" ? false : nil)
+        case "shotisland":
+            if let w = AppDelegate.island?.window, let v = w.contentView { capture(v, arg) } else { emit(["shotFailed": arg]) }
+        case "shotbar":
+            if let b = AppDelegate.statusItem?.button { capture(b, arg) } else { emit(["shotFailed": arg]) }
+        case "search":
+            s.searchText = arg
+            s.go(.search)
+            lastSearch = (try? await APIClient.current.search(arg)) ?? []
+            emit(["searchResults": lastSearch.count])
+        case "playresult":
+            if let t = lastSearch[safe: Int(num)] { await s.playTracks([t.itunesId]) }
+        case "playids":
+            let ids = arg.split(separator: ";").compactMap { Int($0) }
+            if !ids.isEmpty { await s.playTracks(ids) }
+        case "playall":
+            if !lastSearch.isEmpty { await s.playTracks(lastSearch.map(\.itunesId), startAt: Int(num)) }
+        case "next+":
+            if let t = lastSearch[safe: Int(num)] { await s.enqueue([t.itunesId], mode: "next") }
+        case "like":
+            if let id = e.currentItem?.itunesId { await s.toggleLike(id) }
+        case "mkpl":
+            // 이름 입력 창에 대신 답한다 (UI 연결은 실제 클릭으로 따로 확인)
+            Task { @MainActor in
+                while s.prompt == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                let p = s.prompt
+                s.prompt = nil
+                p?.resume(arg)
+            }
+            _ = await s.createPlaylist(itunesIds: e.currentItem.map { [$0.itunesId] })
+        case "addpl":
+            if let pl = s.playlists.first(where: { $0.name == arg }), let id = e.currentItem?.itunesId { await s.addToPlaylist(pl, itunesIds: [id]) }
+        case "playpl":
+            if let pl = s.playlists.first(where: { $0.name == arg }) { await s.playPlaylist(pl.id) }
+        case "user": await s.switchUser(arg)
+        case "login":
+            let err = await s.login(server: Settings.serverURL.absoluteString, username: arg, password: env["MIDIFY_E2E_PASSWORD"] ?? "")
+            emit(["login": err ?? "ok"])
+        case "logout": await s.logout()
+        case "quit":
+            log(s)
+            exit(0)
+        default: emit(["unknownStep": step])
+        }
+    }
+
+    /// 창 내용을 PNG로 (화면 녹화 권한 없이)
+    private static func shot(_ name: String) {
+        guard let win = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 600 && !($0 is IslandPanel) }),
+              let view = win.contentView
+        else { return emit(["shotFailed": name]) }
+        capture(view, name)
+    }
+
+    private static func capture(_ view: NSView, _ name: String) {
+        guard let dir = env["MIDIFY_E2E_SHOTS"], let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return emit(["shotFailed": name]) }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("\(name).png")
+        do {
+            try rep.representation(using: .png, properties: [:])?.write(to: url)
+            emit(["shot": url.path])
+        } catch {
+            emit(["shotFailed": name, "err": error.localizedDescription])
+        }
+    }
+
+    static func log(_ s: AppStore) {
+        let e = s.engine
+        let center = MPNowPlayingInfoCenter.default()
+        let info = center.nowPlayingInfo ?? [:]
+        let qi = e.currentIndex
+        emit([
+            "item": e.currentItem?.title ?? NSNull(),
+            "qi": qi,
+            "qlen": e.latest?.items.count ?? 0,
+            "ver": e.latest?.version ?? -1,
+            "nextItem": e.latest?.items[safe: qi + 1]?.title ?? NSNull(),
+            "shuffle": s.shuffleOn,
+            "repeat": s.repeatMode.rawValue,
+            "pending": e.switchPending,
+            "pos": (e.position * 10).rounded() / 10,
+            "dur": (e.duration * 10).rounded() / 10,
+            "playing": e.isPlaying,
+            "waiting": e.waiting,
+            "stream": e.loaded?.playlistUrl ?? NSNull(),
+            "np": info[MPMediaItemPropertyTitle] ?? NSNull(),
+            "npElapsed": ((info[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double ?? -1) * 10).rounded() / 10,
+            "npState": center.playbackState == .playing ? "playing" : center.playbackState == .paused ? "paused" : "other",
+            "route": "\(s.route)",
+            "user": s.me?.identity ?? NSNull(),
+            "auth": s.needsLogin ? "login" : (s.authChecked ? "ok" : "checking"),
+            "liked": s.likedIds.count,
+            "playlists": s.playlists.map(\.name),
+            "toasts": s.toasts.map(\.text),
+            "err": e.errorText ?? NSNull(),
+        ])
+    }
+
+    private static func emit(_ obj: [String: Any]) {
+        var o = obj
+        o["t"] = (Date().timeIntervalSince1970 * 10).rounded() / 10
+        guard let data = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return }
+        FileHandle.standardOutput.write(data + Data("\n".utf8))
+    }
+}

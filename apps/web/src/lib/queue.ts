@@ -1,0 +1,190 @@
+/**
+ * 내 큐: 서버가 진실. 주기적으로 받아 엔진에 넣고, 바꾸는 동작은 서버 응답(QueueState)으로 바로 반영한다.
+ * 엔진 훅(재생 기록·이어 듣기 커서·자동 재생)도 여기서 서버로 보낸다.
+ *
+ * 커서가 정확해야 하는 이유: 서버는 커서 주변(지금 곡 + 다음 4곡)만 미리 받고, 자동 재생은 "남은 곡 수"를,
+ * "다음에 재생"은 끼워 넣을 위치를, "큐 비우기"는 남길 곡을 커서로 판단한다.
+ */
+import type { QueueState } from '@midify/server'
+import type { CurrentTrack, PlayReport } from '../player/engine.ts'
+import { engine, player, setEngineHooks } from '../player/store.ts'
+import { api, unwrap } from './api.ts'
+import { observeGlobal, queryClient } from './query.ts'
+import { toast, toastError } from './ui.ts'
+
+const QK = ['queue'] as const
+const busy = (q: QueueState | undefined) => !!q?.items.some((i) => i.status !== 'ready' && i.status !== 'failed')
+
+export const queueQuery = observeGlobal<QueueState>(
+  {
+    queryKey: QK,
+    queryFn: () => unwrap(api.queue.get()),
+    // 받는 중인 곡이 있으면 자주, 아니면 가끔 (다른 기기에서 바꾼 큐 반영)
+    refetchInterval: (q) => (busy(q.state.data) ? 2000 : 15_000),
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: true,
+    staleTime: 1000,
+  },
+  (data) => engine().setQueue(data),
+)
+
+/** 지금 큐 (반응형, UI용) */
+export const queue = () => queueQuery.data
+
+/**
+ * 서버가 돌려준 새 큐를 반영: 캐시 먼저(엔진 훅이 커서·자동 재생을 계산할 때 최신 큐를 봐야 함), 그다음 엔진.
+ * 캐시 구독자(observeGlobal)의 알림은 비동기로 묶여 오므로, 재생 지시가 담긴 이 호출이 먼저 엔진에 닿는다.
+ */
+function apply(state: QueueState, opts?: { play?: boolean; startIndex?: number }) {
+  queryClient.setQueryData(QK, state)
+  engine().setQueue(state, opts)
+}
+
+const latest = () => queryClient.getQueryData<QueueState>(QK)
+
+/** 엔진이 알고 있는 지금 곡의, 최신 큐에서의 위치 */
+function indexInLatest(c: Pick<CurrentTrack, 'trackId' | 'index'> | null, q = latest()): number {
+  if (!c || !q) return -1
+  return q.items[c.index]?.trackId === c.trackId ? c.index : q.items.findIndex((i) => i.trackId === c.trackId)
+}
+
+// ---------------------------------------------------------------- 엔진 → 서버
+
+async function putCursor(c: CurrentTrack, position: number, retry = true): Promise<void> {
+  const q = latest()
+  const index = indexInLatest(c, q)
+  if (!q || index < 0) return
+  const res = await unwrap(api.queue.cursor.put({ version: q.version, index, positionSec: Math.max(0, position) })).catch(() => null)
+  // 그사이 큐가 바뀜(다른 기기·자동 재생) → 새 버전을 받아서 한 번만 다시
+  if (res && !res.ok && retry) {
+    await queryClient.refetchQueries({ queryKey: QK, exact: true })
+    return putCursor(c, position, false)
+  }
+}
+
+let autofilledAt = ''
+async function maybeAutofill(c: CurrentTrack) {
+  const q = latest()
+  const index = indexInLatest(c, q)
+  if (!q || index < 0 || q.items.length - 1 - index >= 3) return
+  const key = `${q.id}:${q.version}:${index}`
+  if (autofilledAt === key) return
+  autofilledAt = key
+  const r = await unwrap(api.queue.autofill.post()).catch(() => null)
+  if (r && r.added > 0) apply(r.state)
+}
+
+/** 플레이 기록의 "이 곡 전에 들은 곡" (건너뛴 곡은 흐름에서 뺀다) */
+let lastRecorded: number | null = null
+const recordable = (p: PlayReport) => p.completed || p.listenedSec >= 30
+
+setEngineHooks({
+  trackChanged: ({ prev, next, position }) => {
+    if (prev && recordable(prev)) {
+      const prevTrackId = lastRecorded !== prev.trackId ? lastRecorded : null
+      lastRecorded = prev.trackId
+      void api.plays.post({ ...prev, prevTrackId }).then(() => queryClient.invalidateQueries({ queryKey: ['home'] }))
+    }
+    if (next) {
+      // 커서 먼저 (서버가 다음 곡들을 받기 시작), 그다음 자동 재생 판단
+      void putCursor(next, position).then(() => maybeAutofill(next))
+    }
+  },
+  progress: (e) => void putCursor(e, e.position),
+  unload: (prev) => {
+    if (!prev || !recordable(prev)) return
+    const body = JSON.stringify({ ...prev, prevTrackId: lastRecorded !== prev.trackId ? lastRecorded : null })
+    navigator.sendBeacon('/api/plays', new Blob([body], { type: 'application/json' }))
+  },
+})
+
+// ---------------------------------------------------------------- 사용자 동작
+
+/**
+ * 목록에서 곡을 눌렀을 때: 큐를 그 목록으로 바꾸고 누른 곡부터.
+ * 클릭 핸들러에서 await 전에 불러야 한다 (iOS: 제스처 안에서 오디오 잠금 해제)
+ */
+export async function playTracks(itunesIds: number[], startAt?: number, opts: { shuffle?: boolean } = {}) {
+  engine().unlock()
+  try {
+    // startAt 없이(재생 버튼) 셔플 중이면 아무 곡부터, 있으면(곡을 누름) 그 곡부터
+    const state = await unwrap(
+      api.queue.items.post({ itunesIds, mode: 'replace', ...(startAt !== undefined ? { startAt } : {}), ...(opts.shuffle !== undefined ? { shuffle: opts.shuffle } : {}) }),
+    )
+    apply(state, { play: true, startIndex: state.cursorIndex })
+  } catch (e) {
+    toastError(e, '재생 못 함: ')
+  }
+}
+
+export async function playPlaylist(id: number, opts: { startAt?: number; shuffle?: boolean } = {}) {
+  engine().unlock()
+  try {
+    const state = await unwrap(api.playlists({ id }).play.post(opts))
+    apply(state, { play: true, startIndex: state.cursorIndex })
+  } catch (e) {
+    toastError(e, '재생 못 함: ')
+  }
+}
+
+export async function enqueue(itunesIds: number[], mode: 'next' | 'append') {
+  try {
+    const after = mode === 'next' ? indexInLatest(engine().current) : undefined
+    const state = await unwrap(api.queue.items.post({ itunesIds, mode, ...(after !== undefined && after >= 0 ? { after } : {}) }))
+    apply(state)
+    const n = itunesIds.length
+    toast(mode === 'next' ? `다음에 재생: ${n > 1 ? `${n}곡` : '1곡'}` : `큐에 추가: ${n > 1 ? `${n}곡` : '1곡'}`)
+  } catch (e) {
+    toastError(e)
+  }
+}
+
+export async function removeAt(index: number) {
+  const q = latest()
+  if (!q) return
+  try {
+    apply(await unwrap(api.queue.items({ index }).delete(undefined, { query: { version: q.version } })))
+  } catch {
+    await queryClient.refetchQueries({ queryKey: QK, exact: true })
+  }
+}
+
+/** 셔플 켜기/끄기: 지금 곡은 끊지 않고 나머지 순서만 (끄면 원래 순서로) */
+export async function setShuffle(on: boolean) {
+  try {
+    apply(await unwrap(api.queue.shuffle.post({ on })))
+    toast(on ? '셔플 켬' : '셔플 끔: 원래 순서로')
+  } catch (e) {
+    toastError(e)
+  }
+}
+
+export const shuffleOn = () => !!queue()?.shuffle
+
+export async function clearUpcoming() {
+  try {
+    apply(await unwrap(api.queue.clear.post()))
+  } catch (e) {
+    toastError(e)
+  }
+}
+
+export function jumpTo(index: number) {
+  engine().unlock()
+  engine().jumpTo(index)
+}
+
+export async function retryTrack(trackId: number) {
+  await api.tracks({ trackId }).retry.post()
+  await queryClient.refetchQueries({ queryKey: QK, exact: true })
+  toast('다시 가져오는 중')
+}
+
+/** 지금 재생 중인(또는 이어 들을) 곡의 큐 인덱스 (반응형, UI 하이라이트용) */
+export function currentIndex(): number {
+  const q = queue()
+  const id = player.item?.trackId
+  if (!q || id === undefined) return -1
+  const hint = player.index >= 0 ? player.index : q.cursorIndex
+  return q.items[hint]?.trackId === id ? hint : q.items.findIndex((i) => i.trackId === id)
+}

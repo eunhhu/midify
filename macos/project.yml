@@ -1,0 +1,52 @@
+# XcodeGen: `cd macos && xcodegen generate` → Midify.xcodeproj (생성물은 커밋하지 않음)
+name: Midify
+options:
+  bundleIdPrefix: dev.midify
+  deploymentTarget:
+    macOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.4.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Midify:
+    type: application
+    platform: macOS
+    sources: [Midify]
+    info:
+      path: Midify/Info.plist
+      properties:
+        CFBundleDisplayName: midify
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleName: midify
+        LSApplicationCategoryType: public.app-category.music
+        ATSApplicationFontsPath: Fonts # Pretendard·Instrument Serif (웹과 같은 글꼴, 빌드 때 복사)
+        MidifyDefaultServer: $(MIDIFY_DEFAULT_SERVER)
+        MidifyUpdateKey: $(MIDIFY_UPDATE_KEY) # 자동 업데이트 서명 확인용 공개 키. 비어 있으면(개발 빌드) 자동 업데이트를 하지 않는다
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true # 개발 중 http://127.0.0.1
+    settings:
+      base:
+        PRODUCT_NAME: midify
+        MIDIFY_DEFAULT_SERVER: "http://127.0.0.1:3000" # 로그인 화면의 기본 서버 주소. 배포 빌드는 deploy/mac.sh가 바꿔 넣는다
+        MIDIFY_UPDATE_KEY: "" # deploy/mac.sh가 공개 키를 넣는다
+        PRODUCT_BUNDLE_IDENTIFIER: dev.midify.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon # Resources/Assets.xcassets (apps/web/scripts/make-icons.ts가 만듦)
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "-"
+        ENABLE_HARDENED_RUNTIME: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: NO # 아래 글꼴 복사 스크립트가 저장소의 node_modules를 읽는다
+    postCompileScripts:
+      - name: Copy Pretendard
+        basedOnDependencyAnalysis: false
+        script: |
+          # 웹과 같은 글꼴(Pretendard, OFL)을 앱에 넣는다. `bun install`을 안 했으면 시스템 글꼴로 대체된다.
+          dest="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/Fonts"
+          mkdir -p "$dest"
+          src=$(ls -d "${SRCROOT}"/../node_modules/.bun/pretendard@*/node_modules/pretendard/dist/public/static "${SRCROOT}"/../node_modules/pretendard/dist/public/static 2>/dev/null | head -1)
+          if [ -z "$src" ]; then echo "warning: Pretendard not found (bun install) - using system font"; exit 0; fi
+          for w in Regular Medium SemiBold Bold; do cp -f "$src/Pretendard-$w.otf" "$dest/"; done
+          # 워드마크·첫 화면 제목용 Instrument Serif (OFL). apps/web/scripts/make-icons.ts가 woff → ttf로 만들어 둔 것
+          cp -f "${SRCROOT}"/Fonts/InstrumentSerif-*.ttf "${SRCROOT}/Fonts/OFL.txt" "$dest/"

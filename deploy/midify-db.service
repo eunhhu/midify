@@ -1,0 +1,18 @@
+# midify 내장 Postgres (127.0.0.1:15432, 데이터: ~/work/midify/data/pg). 포트·비밀번호는 apps/server/.env
+[Unit]
+Description=midify Postgres (embedded)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/work/midify/apps/server
+ExecStart=/usr/local/bin/bun scripts/db.ts
+# bun이 SIGTERM을 받아 Postgres를 정상 종료시킨다
+KillMode=mixed
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

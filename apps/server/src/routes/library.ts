@@ -1,0 +1,97 @@
+import { identity } from '../identity.ts'
+import { Elysia, t } from 'elysia'
+import {
+  addToPlaylist,
+  createPlaylist,
+  deletePlaylist,
+  getPlaylist,
+  likedItunesIds,
+  likedTracks,
+  listPlaylists,
+  recentTracks,
+  recordPlay,
+  removeFromPlaylist,
+  setLike,
+  updatePlaylist,
+} from '../library/library.ts'
+import { ensureTracks } from '../library/tracks.ts'
+import { queueFor, setTracks } from '../queue/service.ts'
+import { Id, ItunesIds, num, denyAnonymous } from './common.ts'
+
+export const libraryRoutes = new Elysia({ prefix: '/api' }).use(identity).onBeforeHandle(denyAnonymous)
+  // ---- 좋아요
+  .get('/likes', ({ user }) => likedTracks(user!))
+  .get('/likes/ids', ({ user }) => likedItunesIds(user!))
+  .put('/likes/:itunesId', async ({ user, params }) => ({ ok: await setLike(user!, num(params.itunesId), true) }), {
+    params: t.Object({ itunesId: Id }),
+  })
+  .delete('/likes/:itunesId', async ({ user, params }) => ({ ok: await setLike(user!, num(params.itunesId), false) }), {
+    params: t.Object({ itunesId: Id }),
+  })
+
+  // ---- 플레이리스트
+  .get('/playlists', ({ user }) => listPlaylists(user!))
+  .post(
+    '/playlists',
+    async ({ user, body }) => {
+      const ids = body.fromQueue
+        ? (await queueFor(user!)).trackIds
+        : body.itunesIds
+          ? await ensureTracks(body.itunesIds)
+          : []
+      return createPlaylist(user!, body.name, ids)
+    },
+    {
+      body: t.Object({
+        name: t.String({ minLength: 1, maxLength: 80 }),
+        /** 지금 큐를 그대로 저장 */
+        fromQueue: t.Optional(t.Boolean()),
+        itunesIds: t.Optional(ItunesIds),
+      }),
+    },
+  )
+  .get('/playlists/:id', async ({ user, params, status }) => (await getPlaylist(user!, num(params.id))) ?? status(404, 'not found'), {
+    params: t.Object({ id: Id }),
+  })
+  .patch(
+    '/playlists/:id',
+    async ({ user, params, body, status }) => ((await updatePlaylist(user!, num(params.id), body)) ? { ok: true } : status(404, 'not found')),
+    { params: t.Object({ id: Id }), body: t.Object({ name: t.Optional(t.String({ minLength: 1, maxLength: 80 })) }) },
+  )
+  .delete('/playlists/:id', async ({ user, params, status }) => ((await deletePlaylist(user!, num(params.id))) ? { ok: true } : status(404, 'not found')), {
+    params: t.Object({ id: Id }),
+  })
+  .post(
+    '/playlists/:id/tracks',
+    async ({ user, params, body, status }) => {
+      const added = await addToPlaylist(user!, num(params.id), body.itunesIds)
+      return added === null ? status(404, 'not found') : { added }
+    },
+    { params: t.Object({ id: Id }), body: t.Object({ itunesIds: ItunesIds }) },
+  )
+  .delete(
+    '/playlists/:id/tracks/:index',
+    async ({ user, params, status }) => ((await removeFromPlaylist(user!, num(params.id), num(params.index))) ? { ok: true } : status(404, 'not found')),
+    { params: t.Object({ id: Id, index: Id }) },
+  )
+  .post(
+    '/playlists/:id/play',
+    async ({ user, params, body, status }) => {
+      const pl = await getPlaylist(user!, num(params.id))
+      if (!pl || pl.trackIds.length === 0) return status(404, 'empty playlist')
+      // 셔플 재생 = 셔플을 켜고 재생 (끄면 원래 순서로 돌아갈 수 있게). 그냥 재생은 지금 셔플 상태대로
+      return setTracks(user!, pl.trackIds, 'replace', body.shuffle ? { shuffle: true } : { startAt: body.startAt })
+    },
+    { params: t.Object({ id: Id }), body: t.Object({ startAt: t.Optional(t.Integer({ minimum: 0 })), shuffle: t.Optional(t.Boolean()) }) },
+  )
+
+  // ---- 재생 기록
+  .post('/plays', async ({ user, body }) => ({ recorded: await recordPlay(user!, body) }), {
+    body: t.Object({
+      trackId: t.Integer({ minimum: 1 }),
+      prevTrackId: t.Optional(t.Nullable(t.Integer({ minimum: 1 }))),
+      listenedSec: t.Number({ minimum: 0 }),
+      completed: t.Boolean(),
+    }),
+  })
+  .get('/recent', ({ user }) => recentTracks(user!))

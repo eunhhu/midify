@@ -1,0 +1,223 @@
+/** 로그인한 뒤의 앱 전체 (main.tsx가 로그인을 확인하고 나서 불러온다) */
+import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useRouterState } from '@tanstack/solid-router'
+import ListMusic from 'lucide-solid/icons/list-music'
+import MicVocal from 'lucide-solid/icons/mic-vocal'
+import X from 'lucide-solid/icons/x'
+import { createEffect, createRoot, createSignal, Match, Show, Switch } from 'solid-js'
+import { render } from 'solid-js/web'
+import { Lyrics } from './components/Lyrics.tsx'
+import { MenuHost } from './components/Menu.tsx'
+import { Sidebar, TabBar } from './components/Nav.tsx'
+import { DialogHost, Toaster } from './components/Overlays.tsx'
+import { MiniPlayer, PlayerBar } from './components/PlayerBar.tsx'
+import { QueueView } from './components/QueueView.tsx'
+import { ShortcutHelp } from './components/Shortcuts.tsx'
+import { me } from './lib/library.ts'
+import './lib/queue.ts' // 큐 동기화 + 엔진 훅 시작
+import { installEdgeBack, installTabSwipe, isIOSStandalone } from './lib/gestures.ts'
+import { installShortcuts } from './lib/keys.ts'
+import { canGoUp, goUp, installNav } from './lib/nav.ts'
+import { buildPeek, goTab, installTabs, isTab, neighborTab } from './lib/tabs.ts'
+import { panel, setPanel } from './lib/ui.ts'
+import { engine } from './player/store.ts'
+import { AdminPage } from './routes/Admin.tsx'
+import { HomePage } from './routes/Home.tsx'
+import { LibraryPage, LikedPage, PlaylistPage } from './routes/Library.tsx'
+import { NowPage } from './routes/Now.tsx'
+import { SearchPage } from './routes/Search.tsx'
+import { QueuePage, SettingsPage } from './routes/Settings.tsx'
+import { TrendingPage } from './routes/Trending.tsx'
+import './styles.css'
+
+/** 데스크톱 오른쪽 패널: 재생 목록 / 가사 */
+function SidePanel() {
+  return (
+    <Show when={panel()}>
+      <aside class="hidden w-[340px] shrink-0 flex-col border-l border-line bg-panel/60 lg:flex xl:w-[380px]" aria-label={panel() === 'queue' ? '재생 목록' : '가사'}>
+        <div class="flex items-center justify-between px-4 pt-4 pb-2">
+          <div class="flex gap-1" role="tablist" aria-label="오른쪽 패널">
+            <button
+              role="tab"
+              aria-selected={panel() === 'queue'}
+              class={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium ${panel() === 'queue' ? 'bg-white/10' : 'text-dim hover:text-fg'}`}
+              onClick={() => setPanel('queue')}
+              title="재생 목록 (Q)"
+            >
+              <ListMusic class="size-4" /> 재생 목록
+            </button>
+            <button
+              role="tab"
+              aria-selected={panel() === 'lyrics'}
+              class={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium ${panel() === 'lyrics' ? 'bg-white/10' : 'text-dim hover:text-fg'}`}
+              onClick={() => setPanel('lyrics')}
+              title="가사 (Y)"
+            >
+              <MicVocal class="size-4" /> 가사
+            </button>
+          </div>
+          <button class="grid size-8 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg" onClick={() => setPanel(null)} aria-label="패널 닫기" title="닫기 (Esc)">
+            <X class="size-4" />
+          </button>
+        </div>
+        <Switch>
+          <Match when={panel() === 'queue'}>
+            <div class="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+              <QueueView compact />
+            </div>
+          </Match>
+          <Match when={panel() === 'lyrics'}>
+            <Lyrics class="min-h-0 flex-1 px-6 [mask-image:linear-gradient(to_bottom,transparent,black_12%,black_88%,transparent)]" />
+          </Match>
+        </Switch>
+      </aside>
+    </Show>
+  )
+}
+
+/** 화면 이름: 탭 제목과 화면 읽기 프로그램 안내 ('검색 화면') */
+const TITLES: [RegExp, string][] = [
+  [/^\/$/, '홈'],
+  [/^\/search/, '검색'],
+  [/^\/trending/, '트렌딩'],
+  [/^\/library/, '보관함'],
+  [/^\/liked/, '좋아요한 곡'],
+  [/^\/playlist\//, '플레이리스트'],
+  [/^\/queue/, '재생 목록'],
+  [/^\/now/, '지금 재생 중'],
+  [/^\/settings/, '설정'],
+  [/^\/admin/, '관리'],
+]
+const titleOf = (path: string) => TITLES.find(([re]) => re.test(path))?.[1] ?? 'midify'
+
+function Root() {
+  const path = useRouterState({ select: (s) => s.location.pathname })
+  const [announce, setAnnounce] = createSignal('')
+  // 본문이 위로 밀려 올라가면 상태 표시줄(시계·노치) 자리를 흐리게 덮는다 (홈 화면 앱)
+  const [scrolled, setScrolled] = createSignal(false)
+  let first = true
+  createEffect(() => {
+    const t = titleOf(path())
+    document.title = t === '홈' ? 'midify' : `${t} · midify`
+    // 첫 화면은 읽어 주지 않는다 (페이지 제목이 이미 읽힘)
+    if (first) first = false
+    else setAnnounce(`${t} 화면`)
+  })
+  return (
+    <div class="flex h-app flex-col">
+      <a
+        href="#main"
+        class="fixed top-2 left-2 z-[90] -translate-y-20 rounded-full bg-fg px-4 py-2 text-sm font-semibold text-bg transition-transform focus:translate-y-[var(--safe-top)]"
+        onClick={(e) => {
+          e.preventDefault()
+          document.getElementById('main')?.focus()
+        }}
+      >
+        본문으로 건너뛰기
+      </a>
+      <div class="sr-only" aria-live="polite" aria-atomic="true">
+        {announce()}
+      </div>
+      {/* 탭을 밀 때 본문이 옆으로 빠져도 페이지가 가로로 넓어지지 않게 */}
+      <div class="flex min-h-0 flex-1 overflow-hidden">
+        <Sidebar />
+        <main
+          class="thin-scrollbar pt-safe relative min-w-0 flex-1 overflow-y-auto outline-none"
+          id="main"
+          tabIndex={-1}
+          aria-label={titleOf(path())}
+          onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)}
+        >
+          <Outlet />
+        </main>
+        <SidePanel />
+      </div>
+      {/* #main 밖에 둔다: 탭을 밀 때 #main이 옆으로 움직인다 */}
+      <div
+        aria-hidden="true"
+        class={`pointer-events-none fixed inset-x-0 top-0 z-30 h-[var(--safe-top)] bg-bg/90 backdrop-blur-xl transition-opacity duration-200 md:hidden ${scrolled() ? 'opacity-100' : 'opacity-0'}`}
+      />
+      <Show when={path() !== '/now'}>
+        <MiniPlayer />
+      </Show>
+      <PlayerBar />
+      <TabBar />
+      <MenuHost />
+      <Toaster />
+      <DialogHost />
+      <ShortcutHelp />
+    </div>
+  )
+}
+
+const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
+
+const rootRoute = createRootRoute({ component: Root })
+const routeTree = rootRoute.addChildren([
+  createRoute({ getParentRoute: () => rootRoute, path: '/', component: HomePage }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/search',
+    component: SearchPage,
+    validateSearch: (s: Record<string, unknown>): { q?: string } => ({ q: str(s.q) }),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/trending',
+    component: TrendingPage,
+    validateSearch: (s: Record<string, unknown>): { country?: string } => ({ country: str(s.country) }),
+  }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/library', component: LibraryPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/liked', component: LikedPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/playlist/$id', component: PlaylistPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/queue', component: QueuePage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/now', component: NowPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/admin', component: AdminPage }),
+])
+const router = createRouter({ routeTree, defaultPreload: 'intent', scrollRestoration: true })
+
+// 본문 스크롤: 새 화면은 맨 위, 탭으로 돌아오거나 뒤로 가면 보던 자리 (본문이 window가 아니라 <main>이라 직접. lib/tabs.ts)
+installTabs(router)
+
+declare module '@tanstack/solid-router' {
+  interface Register {
+    router: typeof router
+  }
+}
+
+// 뒤로 = 상위 화면 (lib/nav.ts). 기록 칸마다 화면을 적어 두고, 안드로이드 뒤로도 상위 화면으로 고쳐 보낸다
+installNav(router)
+
+// 홈 화면 앱엔 브라우저 뒤로 스와이프가 없다 → 왼쪽 가장자리에서 밀면 상위 화면으로
+if (isIOSStandalone()) {
+  installEdgeBack({
+    canGoBack: () => canGoUp(router.state.location.pathname),
+    back: goUp,
+    target: () => document.getElementById('main'),
+  })
+}
+
+// 휴대폰: 탭 화면에서 좌우로 밀면 옆 탭으로
+installTabSwipe({
+  target: () => document.getElementById('main'),
+  enabled: () =>
+    innerWidth < 768 && isTab(router.state.location.pathname) && !document.querySelector('[role="menu"], [role="dialog"][aria-modal="true"]'),
+  neighbor: neighborTab,
+  peek: buildPeek,
+  go: (dir) => {
+    const t = neighborTab(dir)
+    return t ? goTab(t) : Promise.resolve()
+  },
+})
+
+// 데스크톱 키보드 단축키 (? 로 목록)
+installShortcuts({
+  go: (to) => void router.navigate({ to }),
+  path: () => router.state.location.pathname,
+  back: goUp,
+})
+
+engine() // <audio> 생성 + Media Session 핸들러 등록
+// 반복 설정은 서버(사용자 설정)에 있고, 곡 끝에서 반복하는 건 엔진
+createRoot(() => createEffect(() => engine().setRepeat(me()?.settings.repeat ?? 'off')))
+render(() => <RouterProvider router={router} />, document.getElementById('app')!)

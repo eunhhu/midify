@@ -1,0 +1,173 @@
+/**
+ * DB 테스트용 가짜 외부망. iTunes · Apple RSS 차트 · LRCLIB 응답을 실제 API 모양 그대로 흉내 낸다.
+ * localhost 말고 다른 곳으로 나가는 요청은 전부 여기서 처리되고, 모르는 호스트면 실패한다 (테스트가 밖으로 새지 않게).
+ * YouTube(youtubei.js)는 preload에서 모듈째 바꾼다.
+ */
+export interface Song {
+  id: number
+  artistId: number
+  /** 카탈로그(US) 표기 */
+  us: [title: string, artist: string]
+  /** KR 스토어 표기 (없으면 US와 같음) */
+  kr?: [title: string, artist: string]
+  album: string
+  genre: string
+  ms: number
+  /** 한국 전용 발매: US 스토어엔 없다 */
+  krOnly?: boolean
+}
+
+export const SONGS: Song[] = [
+  { id: 1001, artistId: 1, us: ['Lilac', 'IU'], kr: ['라일락', '아이유'], album: 'LILAC', genre: 'K-Pop', ms: 214_000 },
+  { id: 1002, artistId: 1, us: ['Celebrity', 'IU'], kr: ['Celebrity', '아이유'], album: 'LILAC', genre: 'K-Pop', ms: 195_000 },
+  // 같은 곡의 다른 발매본 (싱글). 추천에 두 번 나오면 안 됨
+  { id: 1012, artistId: 1, us: ['Celebrity', 'IU'], kr: ['Celebrity', '아이유'], album: 'Celebrity - Single', genre: 'K-Pop', ms: 195_000 },
+  { id: 1003, artistId: 1, us: ['Blueming', 'IU'], kr: ['Blueming', '아이유'], album: 'Love poem', genre: 'K-Pop', ms: 217_000 },
+  { id: 1004, artistId: 1, us: ['Eight', 'IU'], kr: ['에잇', '아이유'], album: 'Eight', genre: 'K-Pop', ms: 167_000 },
+  { id: 2001, artistId: 2, us: ['Hype Boy', 'NewJeans'], album: 'New Jeans', genre: 'K-Pop', ms: 179_000 },
+  { id: 2002, artistId: 2, us: ['Ditto', 'NewJeans'], album: 'OMG', genre: 'K-Pop', ms: 185_000 },
+  { id: 2003, artistId: 2, us: ['OMG', 'NewJeans'], album: 'OMG', genre: 'K-Pop', ms: 212_000 },
+  { id: 3001, artistId: 3, us: ['Blinding Lights', 'The Weeknd'], album: 'After Hours', genre: 'R&B/Soul', ms: 200_000 },
+  { id: 3002, artistId: 3, us: ['Save Your Tears', 'The Weeknd'], album: 'After Hours', genre: 'R&B/Soul', ms: 215_000 },
+  { id: 4001, artistId: 4, us: ['Shape of You', 'Ed Sheeran'], album: 'Divide', genre: 'Pop', ms: 233_000 },
+  { id: 4002, artistId: 4, us: ['Perfect', 'Ed Sheeran'], album: 'Divide', genre: 'Pop', ms: 263_000 },
+  { id: 5001, artistId: 5, us: ['Spring Day', 'BTS'], kr: ['봄날', '방탄소년단'], album: 'You Never Walk Alone', genre: 'K-Pop', ms: 274_000 },
+  { id: 5002, artistId: 5, us: ['Dynamite', 'BTS'], kr: ['Dynamite', '방탄소년단'], album: 'BE', genre: 'K-Pop', ms: 199_000 },
+  { id: 6001, artistId: 6, us: ['Bad Habits', 'Ed Sheeran Band'], album: 'Equals', genre: 'Pop', ms: 231_000 },
+  { id: 8001, artistId: 8, us: ['Whiplash', 'aespa'], kr: ['Whiplash', '에스파'], album: 'Whiplash', genre: 'K-Pop', ms: 183_000, krOnly: true },
+  // auth.test.ts 전용 (다른 테스트가 '아직 안 받은 곡'으로 쓰는 곡을 받아버리지 않게)
+  { id: 9001, artistId: 10, us: ['Login Song', 'Auth Band'], album: 'Auth', genre: 'Pop', ms: 180_000 },
+  // 목록 중간 건너뛰기 테스트 전용
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ id: 7100 + n, artistId: 9, us: [`Step ${n}`, 'Jump Crew'] as [string, string], album: 'Jump', genre: 'Dance', ms: 200_000 })),
+  // 캐시 정리 테스트 전용 (다른 테스트의 큐·차트·추천에 안 걸리게)
+  ...[1, 2, 3, 4, 5].map((n) => ({ id: 7000 + n, artistId: 7, us: [`Track ${n}`, 'Evict Band'] as [string, string], album: 'LRU', genre: 'Indie', ms: 180_000 })),
+]
+
+export const CHARTS: Record<string, number[]> = {
+  kr: [2001, 5001, 1001, 4001, 3001, 1004, 2002],
+  us: [3001, 4001, 4002, 3002],
+}
+
+/** 호출 기록 (캐시가 정말 외부 요청을 줄이는지 확인용) */
+export const netLog: string[] = []
+export const netCalls = (host: string) => netLog.filter((l) => l.startsWith(host)).length
+
+const byId = new Map(SONGS.map((s) => [s.id, s]))
+
+const raw = (s: Song, store: 'US' | 'KR') => {
+  const [trackName, artistName] = store === 'KR' && s.kr ? s.kr : s.us
+  return {
+    wrapperType: 'track',
+    kind: 'song',
+    trackId: s.id,
+    artistId: s.artistId,
+    trackName,
+    artistName,
+    collectionName: s.album,
+    primaryGenreName: s.genre,
+    trackTimeMillis: s.ms,
+    artworkUrl100: `https://is1-ssl.mzstatic.com/image/thumb/fake/${s.id}/100x100bb.jpg`,
+    releaseDate: '2021-03-25T12:00:00Z',
+  }
+}
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+function itunes(url: URL): Response {
+  const store = (url.searchParams.get('country') ?? 'US').toUpperCase() === 'KR' ? 'KR' : 'US'
+  if (url.pathname === '/search') {
+    const term = (url.searchParams.get('term') ?? '').toLowerCase()
+    const hits = SONGS.filter((s) => !s.krOnly && [...s.us, ...(s.kr ?? [])].some((n) => term.includes(n.toLowerCase()) || n.toLowerCase().includes(term)))
+    return json({ resultCount: hits.length, results: hits.map((s) => raw(s, store)) })
+  }
+  if (url.pathname === '/lookup') {
+    const ids = (url.searchParams.get('id') ?? '').split(',').map(Number)
+    if (url.searchParams.get('entity') === 'song') {
+      const artistId = ids[0]
+      const songs = SONGS.filter((s) => s.artistId === artistId)
+      return json({ results: [{ wrapperType: 'artist', artistId }, ...songs.map((s) => raw(s, store))] })
+    }
+    // KR 스토어는 실제로도 일부 곡만 lookup된다: kr 표기가 있는 곡만 돌려준다
+    const found = ids.map((id) => byId.get(id)).filter((s): s is Song => !!s && (store === 'US' ? !s.krOnly : !!s.kr))
+    return json({ resultCount: found.length, results: found.map((s) => raw(s, store)) })
+  }
+  return json({ errorMessage: 'not found' }, 404)
+}
+
+function rss(url: URL): Response {
+  const m = url.pathname.match(/^\/api\/v2\/([a-z]{2})\/music\/most-played\/\d+\/songs\.json$/)
+  const ids = m ? CHARTS[m[1]!] : undefined
+  if (!ids) return new Response('bad gateway', { status: 502 })
+  return json({
+    feed: {
+      results: ids.map((id) => {
+        const s = byId.get(id)!
+        return {
+          id: String(id),
+          name: s.kr?.[0] ?? s.us[0],
+          artistName: s.kr?.[1] ?? s.us[1],
+          artworkUrl100: `https://is1-ssl.mzstatic.com/image/thumb/fake/${id}/100x100bb.jpg`,
+          releaseDate: '2021-03-25',
+          genres: [{ name: s.genre }],
+        }
+      }),
+    },
+  })
+}
+
+/**
+ * 라일락만 가사가 있다 (내용은 임의 텍스트). 실제 LRCLIB처럼 한글 표기로는 일반 가사만,
+ * 영문 표기('Lilac')로 찾아야 싱크 가사가 나온다.
+ */
+function lrclib(url: URL): Response {
+  const title = url.searchParams.get('track_name')
+  const rec = {
+    id: 1,
+    trackName: title,
+    artistName: url.searchParams.get('artist_name'),
+    albumName: 'LILAC',
+    duration: 214,
+    instrumental: false,
+    plainLyrics: '첫 줄\n둘째 줄',
+    syncedLyrics: '[00:01.00] 첫 줄\n[00:05.50] 둘째 줄',
+  }
+  if (url.pathname === '/api/get') return title === '라일락' ? json({ ...rec, syncedLyrics: null }) : json({ message: 'not found' }, 404)
+  if (url.pathname === '/api/search') return json(title === 'Lilac' ? [rec] : [])
+  return json({}, 404)
+}
+
+export function installFakeNet() {
+  const real = globalThis.fetch
+  const fake = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') return real(input, init)
+    netLog.push(`${url.host}${url.pathname}?${url.searchParams}`)
+    if (url.host === 'itunes.apple.com') return itunes(url)
+    if (url.host === 'rss.marketingtools.apple.com') return rss(url)
+    if (url.host === 'lrclib.net') return lrclib(url)
+    throw new Error(`[fake-net] unexpected request to ${url.host}`)
+  }
+  globalThis.fetch = Object.assign(fake, { preconnect: real.preconnect }) as typeof fetch
+}
+
+// ---------------------------------------------------------------- 가짜 YouTube
+
+export const fakeVideoId = (itunesId: number) => `vid${String(itunesId).padStart(8, '0')}`
+
+/** 검색 결과에서 빼버릴 곡 (매칭 실패 경로 테스트) */
+export const youtubeMissing = new Set<number>()
+export const downloads: string[] = []
+
+/** 실제 YouTube처럼: "아티스트 - 제목 (Official Audio)" + "아티스트 - Topic" 채널 */
+export function fakeSearchVideos(query: string) {
+  const q = query.toLowerCase()
+  return SONGS.filter(
+    (s) => !youtubeMissing.has(s.id) && [s.us, s.kr].some((n) => n && q.includes(n[0].toLowerCase()) && q.includes(n[1].toLowerCase())),
+  ).map((s) => ({
+    videoId: fakeVideoId(s.id),
+    title: `${s.us[1]} - ${s.us[0]} (Official Audio)`,
+    artists: [s.us[1]],
+    channel: `${s.us[1]} - Topic`,
+    durationSec: Math.round(s.ms / 1000),
+  }))
+}

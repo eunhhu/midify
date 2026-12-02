@@ -1,0 +1,146 @@
+import { beforeEach, describe, expect, test } from 'bun:test'
+import { eq } from 'drizzle-orm'
+import { mkdir } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { env } from '../../src/env.ts'
+import { db } from '../../src/db/client.ts'
+import { plays, users, type UserSettings } from '../../src/db/schema.ts'
+import { chart } from '../../src/discover/charts.ts'
+import { recommend } from '../../src/discover/recommend.ts'
+import { ensureTracks } from '../../src/library/tracks.ts'
+import { autofill, homeRecommendations } from '../../src/queue/autofill.ts'
+import { addToQueue, setCursor } from '../../src/queue/service.ts'
+import { invalidateUser, updateUser, userById } from '../../src/users.ts'
+import { netCalls } from './fake-net.ts'
+import { freshUser, truncate } from './helpers.ts'
+
+beforeEach(() => truncate('plays', 'jobs'))
+
+const ago = (days: number) => new Date(Date.now() - days * 86_400_000)
+
+async function play(userId: number, trackId: number, opts: { prev?: number; at?: Date } = {}) {
+  await db.insert(plays).values({ userId, trackId, prevTrackId: opts.prev ?? null, listenedSec: 180, completed: true, playedAt: opts.at ?? new Date() })
+}
+
+describe('차트 (Apple RSS)', () => {
+  test('국가별 차트, 이미 아는 곡엔 trackId·상태를 붙이고 1시간 캐시', async () => {
+    await ensureTracks([2001])
+    const before = netCalls('rss.marketingtools.apple.com')
+    const kr = await chart('kr', 5)
+    expect(kr.entries.map((e) => e.itunesId)).toEqual([2001, 5001, 1001, 4001, 3001])
+    expect(kr.entries[0]!.trackId).not.toBeNull()
+    expect(kr.entries[1]).toMatchObject({ title: '봄날', artist: '방탄소년단', rank: 2, genre: 'K-Pop' })
+    await chart('kr', 3)
+    expect(netCalls('rss.marketingtools.apple.com') - before).toBe(1)
+    await expect(chart('de')).rejects.toThrow('502')
+  })
+
+  test('RSS가 실패하면 마지막으로 받아둔 차트(디스크)를 쓴다', async () => {
+    // gb는 가짜망에서 항상 502. 2시간 전에 받아둔 게 디스크에 있다고 치자
+    const file = join(env.mediaDir, 'cache', 'charts', 'gb.json')
+    await mkdir(dirname(file), { recursive: true })
+    const at = Date.now() - 2 * 3_600_000
+    await Bun.write(file, JSON.stringify({ at, entries: [{ rank: 1, itunesId: 4001, title: 'Shape of You', artist: 'Ed Sheeran', album: null, durationMs: null, artworkUrl: null, genre: 'Pop', releaseDate: null }] }))
+    const before = netCalls('rss.marketingtools.apple.com')
+    const gb = await chart('gb')
+    expect(gb.updatedAt).toBe(new Date(at).toISOString())
+    expect(gb.entries.map((e) => e.itunesId)).toEqual([4001])
+    expect(netCalls('rss.marketingtools.apple.com') - before).toBe(1) // 새로 받아보긴 했다
+
+    // background 모드는 옛것을 바로 준다 (갱신은 뒤에서)
+    const t0 = performance.now()
+    expect((await chart('gb', 10, { background: true })).entries).toHaveLength(1)
+    expect(performance.now() - t0).toBeLessThan(200)
+  })
+})
+
+describe('추천', () => {
+  test('이 곡 다음에 내가 이어 들은 곡이 1순위 (flow). 다른 사람 기록은 쓰지 않는다', async () => {
+    const [lilac, ditto, lights] = await ensureTracks([1001, 2002, 3001])
+    const me = await freshUser('rme')
+    for (let i = 0; i < 2; i++) {
+      await play(me.id, lilac!, { at: ago(1) })
+      await play(me.id, lights!, { prev: lilac, at: ago(1) })
+    }
+    // 다른 사람이 lilac 다음에 ditto를 아무리 들어도 내 추천엔 flow로 안 나온다
+    const others = await Promise.all([freshUser('ra'), freshUser('rb'), freshUser('rc')])
+    for (const o of others) await play(o.id, ditto!, { prev: lilac, at: ago(1) })
+    const recs = await recommend(me, { seeds: [lilac!], limit: 8 })
+    expect(recs[0]).toMatchObject({ itunesId: 3001, reason: 'flow' })
+    expect(recs.find((r) => r.itunesId === 2002)?.reason).not.toBe('flow')
+    // 시드 자신은 안 나오고, 같은 아티스트(아이유) 곡이 artist 이유로 섞인다
+    expect(recs.some((r) => r.itunesId === 1001)).toBe(false)
+    expect(recs.some((r) => r.reason === 'artist' && r.artist === '아이유')).toBe(true)
+    // 아티스트당 최대 2곡
+    const perArtist = new Map<string, number>()
+    for (const r of recs) perArtist.set(r.artist, (perArtist.get(r.artist) ?? 0) + 1)
+    expect(Math.max(...perArtist.values())).toBeLessThanOrEqual(2)
+    // 같은 노래의 다른 발매본은 하나만
+    expect(recs.filter((r) => r.title === 'Celebrity')).toHaveLength(1)
+  })
+
+  test('제외 목록과 최근 3시간 내 들은 곡은 빼고, 데이터 없으면 차트로 채운다', async () => {
+    const me = await freshUser('cold')
+    const cold = await recommend(me, { seeds: [], limit: 5 })
+    expect(cold.length).toBeGreaterThan(0)
+    expect(cold.every((r) => r.reason === 'chart')).toBe(true)
+
+    const [hype] = await ensureTracks([2001])
+    await play(me.id, hype!)
+    const after = await recommend(me, { seeds: [], limit: 5 })
+    expect(after.some((r) => r.itunesId === 2001)).toBe(false)
+
+    const [spring] = await ensureTracks([5001])
+    const ex = await recommend(me, { seeds: [], exclude: [spring!], limit: 5 })
+    expect(ex.some((r) => r.itunesId === 5001)).toBe(false)
+  })
+
+  test('홈 추천은 최근 들은 곡·좋아요를 시드로 쓴다', async () => {
+    const me = await freshUser('home')
+    const [ditto] = await ensureTracks([2002])
+    await play(me.id, ditto!, { at: ago(1) })
+    const recs = await homeRecommendations(me, 6)
+    expect(recs.some((r) => r.artist === 'NewJeans' && r.reason === 'artist')).toBe(true)
+    expect(recs.some((r) => r.itunesId === 2002)).toBe(false)
+  })
+})
+
+describe('자동 재생 (autofill)', () => {
+  test('남은 곡이 3곡 미만일 때만, 큐에 없는 곡으로 3개 붙인다', async () => {
+    const me = await freshUser('auto')
+    let s = await addToQueue(me, [1001, 1002], 'replace')
+    const r1 = await autofill(me)
+    expect(r1.added).toBe(3)
+    expect(r1.state.items).toHaveLength(5)
+    const ids = r1.state.items.map((i) => i.itunesId)
+    expect(new Set(ids).size).toBe(5)
+
+    // 이제 남은 곡 4개 → 더 안 붙인다 (곡 경계마다 불러도 안전)
+    expect((await autofill(me)).added).toBe(0)
+
+    // 끝 근처로 가면 다시 붙인다
+    s = r1.state
+    await setCursor(me, { version: s.version, index: 3, positionSec: 0 })
+    expect((await autofill(me)).added).toBe(3)
+
+    // 반복 중엔 큐가 처음으로 돌아가니 안 붙인다
+    const loop = await updateUser(me, { settings: { repeat: 'all' } })
+    await addToQueue(loop, [3001], 'replace')
+    expect((await autofill(loop)).added).toBe(0)
+
+    // 자동 재생 끄면(큐만 재생) 안 붙인다
+    const off = await updateUser(loop, { settings: { autoplay: false, repeat: 'off' } })
+    await addToQueue(off, [3001], 'replace')
+    expect((await autofill(off)).added).toBe(0)
+  })
+
+  test('반복 설정이 생기기 전에 저장된 사용자도 자동 재생은 그대로 (빠진 설정 키는 기본값)', async () => {
+    const made = await freshUser('legacy')
+    await db.update(users).set({ settings: { autoplay: true, chartCountry: 'kr' } as UserSettings }).where(eq(users.id, made.id))
+    invalidateUser(made)
+    const me = (await userById(made.id))!
+    expect(me.settings.repeat).toBe('off')
+    await addToQueue(me, [1001, 1002], 'replace')
+    expect((await autofill(me)).added).toBe(3)
+  })
+})

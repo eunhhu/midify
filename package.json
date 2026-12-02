@@ -1,0 +1,20 @@
+{
+  "name": "midify",
+  "private": true,
+  "workspaces": [
+    "apps/server",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "bun run --filter '*' dev",
+    "dev:server": "bun run --filter @midify/server dev",
+    "dev:web": "bun run --filter @midify/web dev",
+    "typecheck": "bun run --filter '*' typecheck",
+    "test": "bun run --filter '*' test",
+    "db": "bun run --filter @midify/server db"
+  },
+  "trustedDependencies": [
+    "@embedded-postgres/linux-arm64",
+    "@embedded-postgres/linux-x64"
+  ]
+}

@@ -1,0 +1,18 @@
+node_modules/
+dist/
+.env
+.env.local
+*.log
+.DS_Store
+
+# 인제스트 결과물 (HLS 세그먼트, 임시 다운로드)
+/data/
+
+# macOS 앱 (XcodeGen이 생성)
+macos/*.xcodeproj
+macos/build/
+macos/DerivedData/
+macos/Midify/Info.plist
+
+# Claude Code 개인 설정
+.claude/settings.local.json

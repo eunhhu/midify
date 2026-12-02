@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0b0f" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="midify" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <title>midify</title>
+    <script>
+      // 배포 직후 홈 화면 앱: 예전 서비스 워커가 준 예전 index.html이 이미 지워진 시작 스크립트를 부르면 빈 화면이 된다.
+      // 그때만 한 번 새로 고친다 (그 사이 새 서비스 워커가 자리를 잡아 새 화면이 뜬다). main.tsx가 뜨면 표시를 지운다.
+      addEventListener(
+        'error',
+        function (e) {
+          var t = e.target
+          if (!t || t.tagName !== 'SCRIPT' || !/\/assets\//.test(t.src)) return
+          try {
+            if (sessionStorage.getItem('midify.reloadedForEntry')) return
+            sessionStorage.setItem('midify.reloadedForEntry', '1')
+          } catch (_) {
+            return
+          }
+          location.reload()
+        },
+        true,
+      )
+    </script>
+  </head>
+  <body class="bg-bg text-fg antialiased">
+    <div id="app"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

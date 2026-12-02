@@ -1,0 +1,20 @@
+# midify 서버 (127.0.0.1:18780 ← cloudflared midify.qucord.com). 설정은 apps/server/.env
+[Unit]
+Description=midify server
+Wants=midify-db.service network-online.target
+After=midify-db.service network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/work/midify/apps/server
+# 운영 모드가 곧 로그인 강제. .env에도 있지만 여기서 한 번 더 못박는다
+Environment=NODE_ENV=production
+ExecStart=/usr/local/bin/bun src/main.ts
+# DB가 아직 안 떴으면 시작 때 실패한다 → 잠시 뒤 다시
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

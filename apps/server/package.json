@@ -1,0 +1,34 @@
+{
+  "name": "@midify/server",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "bun --watch src/main.ts",
+    "start": "bun src/main.ts",
+    "test": "bun run test:unit && bun run test:db",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:studio": "drizzle-kit studio",
+    "db": "bun scripts/db.ts",
+    "admin": "bun scripts/admin.ts",
+    "rematch": "bun scripts/rematch.ts",
+    "test:unit": "bun test test/unit",
+    "test:db": "bun test --preload ./test/db/preload.ts --timeout 30000 test/db"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.45.4",
+    "elysia": "^1.4.32",
+    "postgres": "^4.2.0",
+    "youtubei.js": "^18.3.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "drizzle-kit": "^0.31.11",
+    "embedded-postgres": "18.7.0-beta.19",
+    "typescript": "^7.0.2"
+  }
+}

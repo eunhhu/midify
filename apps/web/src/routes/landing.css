@@ -1,0 +1,394 @@
+/*
+ * 첫 화면(로그인 전). 브랜드 색은 아이콘(scripts/make-icons.ts)과 같다.
+ * 무거운 blur 필터 대신 방사형 그라데이션 + transform 애니메이션만 쓴다 (폰에서도 부드럽게).
+ */
+.landing {
+  --ink: #09090b;
+  --cream: #f3efe6;
+  --lime: #d7ff3a;
+  --mx: 0;
+  --my: 0;
+  position: relative;
+  /* hidden이면 입력칸에 포커스할 때 브라우저가 밖으로 삐져나간 레코드판 쪽으로 화면을 밀어 버린다 → clip */
+  overflow: hidden;
+  overflow: clip;
+  background: var(--ink);
+  color: var(--cream);
+  isolation: isolate;
+}
+
+/* ---------------------------------------------------------------- 오로라 */
+.landing .aura {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  translate: calc(var(--mx) * -1.6vmax) calc(var(--my) * -1.2vmax);
+  transition: translate 0.8s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.landing .orb {
+  position: absolute;
+  border-radius: 999px;
+  will-change: transform;
+}
+.landing .orb-v {
+  width: 95vmax;
+  height: 95vmax;
+  left: -42vmax;
+  bottom: -62vmax;
+  background: radial-gradient(closest-side, rgb(91 59 255 / 0.78), rgb(91 59 255 / 0.3) 45%, rgb(91 59 255 / 0) 76%);
+  animation: drift-a 26s ease-in-out infinite alternate;
+}
+.landing .orb-e {
+  width: 90vmax;
+  height: 90vmax;
+  right: -44vmax;
+  bottom: -64vmax;
+  background: radial-gradient(closest-side, rgb(255 79 31 / 0.72), rgb(255 79 31 / 0.26) 45%, rgb(255 79 31 / 0) 76%);
+  animation: drift-b 31s ease-in-out infinite alternate;
+}
+.landing .orb-a {
+  width: 62vmax;
+  height: 62vmax;
+  left: 18vw;
+  bottom: -48vmax;
+  background: radial-gradient(closest-side, rgb(255 181 71 / 0.5), rgb(255 181 71 / 0.14) 50%, rgb(255 181 71 / 0) 76%);
+  animation: drift-c 22s ease-in-out infinite alternate;
+}
+.landing .orb-t {
+  width: 70vmax;
+  height: 70vmax;
+  right: -30vmax;
+  top: -48vmax;
+  background: radial-gradient(closest-side, rgb(91 59 255 / 0.32), rgb(91 59 255 / 0) 72%);
+  animation: drift-a 34s ease-in-out infinite alternate-reverse;
+}
+@keyframes drift-a {
+  to {
+    transform: translate(12vmax, -7vmax) scale(1.08);
+  }
+}
+@keyframes drift-b {
+  to {
+    transform: translate(-10vmax, -9vmax) scale(1.12);
+  }
+}
+@keyframes drift-c {
+  to {
+    transform: translate(-14vmax, -4vmax) scale(0.9);
+  }
+}
+
+/* ---------------------------------------------------------------- 레코드판 */
+.landing .vinyl-wrap {
+  position: absolute;
+  pointer-events: none;
+  aspect-ratio: 1;
+  /* 넓은 화면: 오른쪽 위에 크게 걸쳐서, 라벨(라임)이 로그인 카드 위쪽에 오게 */
+  width: min(112vh, 1100px);
+  right: -14vw;
+  top: -38vh;
+  translate: calc(var(--mx) * 1.4vmax) calc(var(--my) * 1.1vmax);
+  transition: translate 0.8s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.landing .vinyl {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle, transparent 0 33.6%, rgb(255 255 255 / 0.1) 33.8% 34.1%, transparent 34.4%),
+    radial-gradient(circle, transparent 0 47%, rgb(0 0 0 / 0.5) 47.4% 48%, transparent 48.4% 70%, rgb(0 0 0 / 0.45) 70.4% 71%, transparent 71.4%),
+    repeating-radial-gradient(circle, #0e0e12 0 1.4px, #17171c 1.6px 3px);
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.05),
+    0 50px 140px rgb(0 0 0 / 0.65);
+}
+/* 판 위에 고정된 반사광 (판은 돌아도 빛은 그대로) */
+.landing .vinyl::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: conic-gradient(
+    from 30deg,
+    transparent 0 6%,
+    rgb(255 255 255 / 0.13) 11%,
+    transparent 17% 48%,
+    rgb(255 196 160 / 0.1) 59%,
+    transparent 66%
+  );
+  mix-blend-mode: screen;
+}
+.landing .label {
+  position: absolute;
+  inset: 33.5%;
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 30%, #e8ff7a, var(--lime) 45%, #b9e01d);
+  color: var(--ink);
+  animation: spin 4.2s linear infinite;
+}
+.landing .label svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.landing .label::after {
+  content: '';
+  position: absolute;
+  inset: 46.5%;
+  border-radius: 999px;
+  background: var(--ink);
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.15);
+}
+@keyframes spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+/* ---------------------------------------------------------------- 필름 그레인 · 비네팅 */
+.landing .grain {
+  position: absolute;
+  inset: -60%;
+  pointer-events: none;
+  opacity: 0.075;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  1 0 0 0 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  animation: grain 0.9s steps(5) infinite;
+}
+@keyframes grain {
+  0% {
+    transform: translate(0, 0);
+  }
+  20% {
+    transform: translate(-4%, 3%);
+  }
+  40% {
+    transform: translate(3%, -4%);
+  }
+  60% {
+    transform: translate(-3%, -2%);
+  }
+  80% {
+    transform: translate(4%, 4%);
+  }
+}
+.landing .vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 120% 90% at 30% 40%, transparent 35%, rgb(0 0 0 / 0.55)),
+    linear-gradient(to bottom, rgb(9 9 11 / 0.55), transparent 28%);
+}
+
+/* ---------------------------------------------------------------- 글자 */
+.landing .mono {
+  font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.landing .live {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--lime);
+  box-shadow: 0 0 12px var(--lime);
+  animation: live 1.6s ease-in-out infinite;
+}
+@keyframes live {
+  50% {
+    opacity: 0.25;
+  }
+}
+.landing .wordmark {
+  font-size: clamp(92px, 25vw, 132px);
+  line-height: 0.82;
+}
+@media (min-width: 768px) {
+  .landing .wordmark {
+    font-size: clamp(132px, 15.5vw, 290px);
+  }
+}
+.landing .letter {
+  display: inline-block;
+}
+
+/* ---------------------------------------------------------------- 로그인 */
+.landing .glass {
+  /* 뒤로 라벨이 지나가도 글자가 읽히게 어둡게 */
+  background: linear-gradient(160deg, rgb(28 28 33 / 0.74), rgb(12 12 15 / 0.62));
+  border: 1px solid rgb(255 255 255 / 0.1);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  backdrop-filter: blur(22px) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 30px 80px rgb(0 0 0 / 0.45);
+}
+.landing .field {
+  width: 100%;
+  height: 46px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid rgb(243 239 230 / 0.2);
+  color: var(--cream);
+  font-size: 17px; /* 16px 미만이면 iOS가 확대한다 */
+  outline: none;
+  border-radius: 0;
+  transition: border-color 0.2s;
+}
+.landing .field:focus {
+  border-bottom-color: var(--lime);
+}
+.landing .go {
+  position: relative;
+  overflow: hidden;
+  background: var(--cream);
+  color: var(--ink);
+  transition:
+    background 0.25s,
+    transform 0.15s;
+}
+.landing .go:not(:disabled):hover {
+  background: var(--lime);
+}
+.landing .go:not(:disabled):active {
+  transform: scale(0.98);
+}
+.landing .go:disabled {
+  opacity: 0.35;
+}
+.landing .go .arrow {
+  transition: translate 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.landing .go:not(:disabled):hover .arrow {
+  translate: 4px 0;
+}
+.landing .shake {
+  animation: shake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+@keyframes shake {
+  20%,
+  60% {
+    transform: translateX(-7px);
+  }
+  40%,
+  80% {
+    transform: translateX(7px);
+  }
+}
+.landing .pill {
+  border: 1px solid rgb(243 239 230 / 0.18);
+  transition:
+    background 0.25s,
+    border-color 0.25s,
+    color 0.25s;
+}
+.landing .pill:hover {
+  background: var(--cream);
+  border-color: var(--cream);
+  color: var(--ink);
+}
+
+/* ---------------------------------------------------------------- 흐르는 띠 */
+.landing .marquee {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+.landing .marquee-track {
+  display: flex;
+  width: max-content;
+  animation: marquee 70s linear infinite;
+}
+@keyframes marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* ---------------------------------------------------------------- 등장 (처음 한 번) */
+.landing.play .r-fade {
+  animation: r-fade 1s ease-out both;
+  animation-delay: var(--d, 0s);
+}
+.landing.play .r-rise {
+  animation: r-rise 1s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: var(--d, 0s);
+}
+.landing.play .letter {
+  animation: r-letter 1.15s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(0.25s + var(--i) * 70ms);
+}
+.landing.play .wordmark .brand-dot {
+  animation: r-drop 0.9s cubic-bezier(0.3, 1.5, 0.5, 1) both 0.95s;
+}
+.landing.play .aura {
+  animation: r-fade 2.6s ease-out both 0.2s;
+}
+.landing.play .vinyl {
+  animation: r-vinyl 2.2s cubic-bezier(0.16, 1, 0.3, 1) both 0.45s;
+}
+@keyframes r-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes r-rise {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+}
+@keyframes r-letter {
+  from {
+    opacity: 0;
+    transform: translateY(38%) rotate(5deg);
+    filter: blur(14px);
+  }
+}
+@keyframes r-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-2.4em) scale(0.3);
+  }
+  55% {
+    opacity: 1;
+  }
+}
+@keyframes r-vinyl {
+  from {
+    opacity: 0;
+    transform: translateY(14%) rotate(-28deg) scale(0.94);
+  }
+}
+
+/* ---------------------------------------------------------------- 들어갈 때: 점에서 어둠이 번진다 */
+.landing .iris {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  background: var(--ink);
+  clip-path: circle(0 at var(--ix, 50%) var(--iy, 50%));
+  transition: clip-path 0.75s cubic-bezier(0.7, 0, 0.2, 1);
+}
+.landing.leaving .iris {
+  clip-path: circle(160vmax at var(--ix, 50%) var(--iy, 50%));
+}
+.landing.leaving .wordmark .brand-dot {
+  transform: scale(1.7);
+  box-shadow: 0 0 40px var(--lime);
+  transition:
+    transform 0.35s cubic-bezier(0.3, 1.5, 0.5, 1),
+    box-shadow 0.35s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing *,
+  .landing *::before,
+  .landing *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

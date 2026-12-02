@@ -1,0 +1,235 @@
+import type { TrackSummary } from '@midify/server'
+import Check from 'lucide-solid/icons/check'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
+import Heart from 'lucide-solid/icons/heart'
+import ListMusic from 'lucide-solid/icons/list-music'
+import ListPlus from 'lucide-solid/icons/list-plus'
+import ListStart from 'lucide-solid/icons/list-start'
+import Play from 'lucide-solid/icons/play'
+import Plus from 'lucide-solid/icons/plus'
+import { createSignal, For, type JSX, onCleanup, Show } from 'solid-js'
+import { fmtMs } from '../lib/format.ts'
+import { longPress } from '../lib/gestures.ts'
+import { addToPlaylist, createPlaylist, isLiked, playlists, toggleLike } from '../lib/library.ts'
+import { enqueue } from '../lib/queue.ts'
+import { player } from '../player/store.ts'
+import { Artwork } from './Artwork.tsx'
+import { type MenuItem, openMenu } from './Menu.tsx'
+import { StatusBadge } from './StatusBadge.tsx'
+
+export type Track = Pick<TrackSummary, 'itunesId' | 'title' | 'artist' | 'album' | 'durationMs' | 'artworkUrl'> & {
+  trackId?: number | null
+  status?: TrackSummary['status']
+}
+
+/** 곡 공통 메뉴: 다음에 재생 · 큐 끝에 · 플레이리스트에 · 좋아요 (+ 화면별 추가 항목) */
+export function trackMenu(t: Track, extra: MenuItem[] = []): MenuItem[] {
+  return [
+    { label: '다음에 재생', icon: ListStart, run: () => void enqueue([t.itunesId], 'next') },
+    { label: '큐 맨 뒤에 추가', icon: ListPlus, run: () => void enqueue([t.itunesId], 'append') },
+    {
+      label: '플레이리스트에 추가',
+      icon: ListMusic,
+      items: () => [
+        { label: '새 플레이리스트', icon: Plus, run: () => void createPlaylist({ itunesIds: [t.itunesId] }) },
+        ...playlists().map((pl) => ({ label: pl.name, hint: `${pl.count}곡`, run: () => void addToPlaylist(pl, [t.itunesId]) })),
+      ],
+    },
+    { label: isLiked(t.itunesId) ? '좋아요 취소' : '좋아요', icon: Heart, run: () => void toggleLike(t.itunesId) },
+    ...extra,
+  ]
+}
+
+export function LikeButton(p: { itunesId: number; class?: string; size?: string }) {
+  return (
+    <button
+      class={`grid place-items-center rounded-full transition-colors hover:text-fg active:scale-90 ${isLiked(p.itunesId) ? 'text-accent' : 'text-faint'} ${p.class ?? 'size-8'}`}
+      onClick={(e) => (e.stopPropagation(), void toggleLike(p.itunesId))}
+      aria-label={isLiked(p.itunesId) ? '좋아요 취소' : '좋아요'}
+      aria-pressed={isLiked(p.itunesId)}
+    >
+      <Heart class={p.size ?? 'size-[18px]'} fill={isLiked(p.itunesId) ? 'currentColor' : 'none'} />
+    </button>
+  )
+}
+
+/** 큐 맨 뒤에 추가 (행의 빠른 버튼). 누르면 잠깐 체크로 바뀐다 */
+export function QueueAddButton(p: { itunesId: number; title: string; class?: string }) {
+  const [done, setDone] = createSignal(false)
+  let h: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(h))
+  return (
+    <button
+      class={`grid place-items-center rounded-full transition-colors hover:text-fg active:scale-90 ${done() ? 'text-accent' : 'text-faint'} ${p.class ?? 'size-8'}`}
+      onClick={(e) => {
+        e.stopPropagation()
+        void enqueue([p.itunesId], 'append').then(() => {
+          setDone(true)
+          clearTimeout(h)
+          h = setTimeout(() => setDone(false), 1400)
+        })
+      }}
+      aria-label={`${p.title} 큐 맨 뒤에 추가`}
+      title="큐 맨 뒤에 추가"
+    >
+      <Show when={done()} fallback={<ListPlus class="size-[18px]" />}>
+        <Check class="size-[18px]" />
+      </Show>
+    </button>
+  )
+}
+
+/** 재생 중 표시 (막대 세 개) */
+export function Eq(p: { paused?: boolean; class?: string }) {
+  return (
+    <span class={`eq flex h-3.5 items-end gap-[2px] ${p.paused ? 'paused' : ''} ${p.class ?? ''}`} aria-hidden="true">
+      <span class="h-full w-[3px] rounded-full bg-current" />
+      <span class="h-full w-[3px] rounded-full bg-current" />
+      <span class="h-full w-[3px] rounded-full bg-current" />
+    </span>
+  )
+}
+
+export function TrackRow(p: {
+  track: Track
+  /** 왼쪽 번호 (순위 등). 없으면 아트만 */
+  rank?: number
+  onPlay: () => void
+  menu?: MenuItem[]
+  /** 아래 줄에 덧붙일 정보 (재생 수, 추천 이유 등) */
+  meta?: JSX.Element
+  /** 오른쪽 끝 추가 버튼 (큐에서 빼기 등) */
+  trailing?: JSX.Element
+  showStatus?: boolean
+  /** 이 행이 지금 곡인지 직접 지정 (큐 화면: 같은 곡이 두 번 있을 수 있음) */
+  active?: boolean
+  dim?: boolean
+  /** 좋아요·큐 추가 빠른 버튼 (큐 화면에선 끈다) */
+  quick?: boolean
+}) {
+  const active = () => p.active ?? (player.item?.itunesId === p.track.itunesId && !!player.item)
+  const quick = () => p.quick ?? true
+  const menu = (el: HTMLElement) => openMenu(el, trackMenu(p.track, p.menu), p.track.title)
+  // 열 표시는 화면 폭이 아니라 이 행이 놓인 자리의 폭으로 정한다 (오른쪽 큐 패널·두 단 차트에서도 제목이 안 눌리게)
+  return (
+    <div class="@container break-inside-avoid">
+    <div
+      class={`group flex cursor-pointer select-none items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.05] active:bg-white/[0.08] has-[.row-main:focus-visible]:bg-white/[0.06] has-[.row-main:focus-visible]:outline-2 has-[.row-main:focus-visible]:outline-accent ${p.dim ? 'opacity-50' : ''}`}
+      onClick={() => p.onPlay()}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        menu(e.currentTarget)
+      }}
+      ref={(el) => longPress(el, () => menu(el))}
+      data-testid="track-row"
+    >
+      <Show when={p.rank !== undefined}>
+        <div class="tabular w-6 shrink-0 text-center text-sm text-faint">
+          <Show when={active()} fallback={p.rank}>
+            <Eq paused={player.paused} class="mx-auto text-accent" />
+          </Show>
+        </div>
+      </Show>
+      <div class="relative">
+        <Artwork url={p.track.artworkUrl} size={120} class="size-11" />
+        <div class="absolute inset-0 hidden place-items-center rounded-md bg-black/50 group-hover:grid">
+          <Play class="size-4" fill="currentColor" />
+        </div>
+        <Show when={p.rank === undefined && active()}>
+          <div class="absolute inset-0 grid place-items-center rounded-md bg-black/55 group-hover:hidden">
+            <Eq paused={player.paused} class="text-accent" />
+          </div>
+        </Show>
+      </div>
+      <div class="min-w-0 flex-1">
+        {/* 키보드로 행을 고르는 자리: 누르면 클릭이 행까지 올라가 재생된다 */}
+        <button
+          type="button"
+          class={`row-main block w-full truncate text-left text-[15px] leading-tight outline-none ${active() ? 'font-medium text-accent' : ''}`}
+          aria-label={`${p.track.title}, ${p.track.artist}${active() ? ' (지금 재생 중)' : ''} 재생`}
+          aria-current={active() ? 'true' : undefined}
+        >
+          {p.track.title}
+        </button>
+        <div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[13px] text-dim">
+          <Show when={p.showStatus && p.track.status && p.track.status !== 'ready'}>
+            <StatusBadge status={p.track.status!} />
+          </Show>
+          <span class="truncate">{p.track.artist}</span>
+          <Show when={p.meta}>
+            <span class="shrink-0 text-faint">·</span>
+            <span class="shrink-0 truncate text-faint">{p.meta}</span>
+          </Show>
+        </div>
+      </div>
+      <div class="hidden shrink-0 truncate text-sm text-faint @xl:block @xl:w-40 @3xl:w-56">{p.track.album}</div>
+      {/* 오른쪽 버튼 묶음: 붙여서 제목 자리를 아낀다. 손가락으로 누르기 좋게 세로로 길게 (h-11) */}
+      <div class="-mr-1 flex shrink-0 items-center">
+        <LikeButton itunesId={p.track.itunesId} class={`h-11 w-8 shrink-0 ${quick() ? '' : 'hidden @md:grid'}`} />
+        <div class="tabular hidden w-11 shrink-0 pr-1 text-right text-[13px] text-faint @md:block">{fmtMs(p.track.durationMs)}</div>
+        <Show when={quick()}>
+          <QueueAddButton itunesId={p.track.itunesId} title={p.track.title} class="h-11 w-8 shrink-0" />
+        </Show>
+        {p.trailing}
+        <button
+          class="grid h-11 w-8 shrink-0 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg"
+          onClick={(e) => {
+            e.stopPropagation()
+            menu(e.currentTarget)
+          }}
+          aria-label={`${p.track.title} 메뉴`}
+          aria-haspopup="menu"
+        >
+          <Ellipsis class="size-[18px]" />
+        </button>
+      </div>
+    </div>
+    </div>
+  )
+}
+
+/** 목록 전체: 곡을 누르면 이 목록을 큐로, 누른 곡부터 */
+export function TrackList(p: {
+  tracks: Track[]
+  onPlay: (index: number) => void
+  ranked?: boolean
+  meta?: (t: Track, i: number) => JSX.Element
+  menu?: (t: Track, i: number) => MenuItem[]
+  showStatus?: boolean
+  class?: string
+}) {
+  return (
+    <div class={p.class ?? 'flex flex-col'}>
+      <For each={p.tracks}>
+        {(t, i) => (
+          <TrackRow
+            track={t}
+            rank={p.ranked ? i() + 1 : undefined}
+            onPlay={() => p.onPlay(i())}
+            meta={p.meta?.(t, i())}
+            menu={p.menu?.(t, i())}
+            showStatus={p.showStatus}
+          />
+        )}
+      </For>
+    </div>
+  )
+}
+
+export function TrackListSkeleton(p: { rows?: number }) {
+  return (
+    <div class="flex flex-col">
+      <For each={Array.from({ length: p.rows ?? 8 })}>
+        {() => (
+          <div class="flex items-center gap-3 px-2 py-1.5">
+            <div class="skeleton size-11 rounded-md" />
+            <div class="flex-1 space-y-2">
+              <div class="skeleton h-3.5 w-2/5 rounded" />
+              <div class="skeleton h-3 w-1/4 rounded" />
+            </div>
+          </div>
+        )}
+      </For>
+    </div>
+  )
+}

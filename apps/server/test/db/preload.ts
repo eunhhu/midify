@@ -1,0 +1,50 @@
+/**
+ * DB 통합 테스트 준비: 임시 폴더에 진짜 PostgreSQL(embedded-postgres)을 띄우고 마이그레이션까지 한다.
+ * 외부망(iTunes/RSS/LRCLIB)은 가짜로, YouTube는 모듈째 가짜로 바꾼다 → 테스트는 오프라인·결정적으로 돈다.
+ * src 모듈은 env를 import 시점에 읽으므로 환경변수를 먼저 정하고 동적 import 한다.
+ */
+import { afterAll, mock } from 'bun:test'
+import { copyFile, mkdtemp, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { startLocalPostgres } from '../../src/db/embedded.ts'
+import { downloads, fakeSearchVideos, installFakeNet } from './fake-net.ts'
+
+const root = await mkdtemp(join(tmpdir(), 'midify-dbtest-'))
+const probe = Bun.serve({ port: 0, fetch: () => new Response() })
+const port = probe.port!
+probe.stop(true)
+
+const local = await startLocalPostgres({ dir: join(root, 'pg'), port, database: 'midify_test', quiet: true })
+process.env.DATABASE_URL = local.url
+process.env.MEDIA_DIR = join(root, 'media')
+process.env.MEDIA_MAX_GB = '0' // 캐시 정리는 테스트에서 직접 켠다
+process.env.DEV_USER = 'local'
+process.env.ITUNES_PER_MINUTE = '100000' // 가짜망이라 제한 없음
+
+installFakeNet()
+
+const FIXTURE = resolve(import.meta.dir, '../fixtures/tone-frag.m4a')
+const youtube = resolve(import.meta.dir, '../../src/sources/youtube.ts')
+mock.module(youtube, () => ({
+  VIDEO_ID: /^[A-Za-z0-9_-]{11}$/,
+  AUDIO_ITAG: 140,
+  yt: () => {
+    throw new Error('youtube disabled in tests')
+  },
+  searchVideos: async (q: string) => fakeSearchVideos(q),
+  downloadAudio: async (videoId: string, outFile: string) => {
+    downloads.push(videoId)
+    await copyFile(FIXTURE, outFile)
+    return { client: 'FAKE', bytes: (await stat(outFile)).size, mime: 'audio/mp4; codecs="mp4a.40.2"', title: videoId, author: 'fake' }
+  },
+}))
+
+const { runMigrations, pg } = await import('../../src/db/client.ts')
+await runMigrations()
+
+afterAll(async () => {
+  await pg.end({ timeout: 5 })
+  await local.stop()
+  await rm(root, { recursive: true, force: true })
+})

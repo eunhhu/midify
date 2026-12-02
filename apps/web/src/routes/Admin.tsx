@@ -1,0 +1,212 @@
+/** 계정 관리 (관리자만): 친구에게 아이디·비밀번호 발급, 비밀번호 재발급, 삭제. 비밀번호는 발급할 때 한 번만 보인다 */
+import KeyRound from 'lucide-solid/icons/key-round'
+import X from 'lucide-solid/icons/x'
+import { createSignal, For, Show } from 'solid-js'
+import { PageTitle } from '../components/Shelf.tsx'
+import { api, unwrap } from '../lib/api.ts'
+import { me } from '../lib/library.ts'
+import { createQ, queryClient } from '../lib/query.ts'
+import { askConfirm, toast, toastError } from '../lib/ui.ts'
+
+type Issued = { username: string; password: string; isNew: boolean }
+
+const seenFmt = new Intl.RelativeTimeFormat('ko', { numeric: 'auto' })
+function seen(iso: string | null, devices: number) {
+  if (!iso) return '로그인된 기기 없음'
+  const sec = (new Date(iso).getTime() - Date.now()) / 1000
+  const [v, unit] =
+    Math.abs(sec) < 60 ? [sec, 'second'] : Math.abs(sec) < 3600 ? [sec / 60, 'minute'] : Math.abs(sec) < 86400 ? [sec / 3600, 'hour'] : [sec / 86400, 'day']
+  return `마지막 접속 ${seenFmt.format(Math.round(v as number), unit as Intl.RelativeTimeFormatUnit)} · 기기 ${devices}대`
+}
+
+/** 클립보드 API는 https(또는 localhost)에서만 된다 → http로 집 IP에 붙었을 땐 예전 방식으로 */
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.cssText = 'position:fixed;top:0;opacity:0'
+    document.body.append(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    ta.remove()
+    return ok
+  }
+}
+
+export function AdminPage() {
+  const users = createQ(() => ({ queryKey: ['admin', 'users'], queryFn: () => unwrap(api.admin.users.get()), enabled: !!me()?.admin }))
+  const [username, setUsername] = createSignal('')
+  const [name, setName] = createSignal('')
+  const [busy, setBusy] = createSignal(false)
+  const [formError, setFormError] = createSignal<string | null>(null)
+  const [issued, setIssued] = createSignal<Issued | null>(null)
+  const reload = () => queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
+
+  const create = async (e: Event) => {
+    e.preventDefault()
+    const id = username().trim().toLowerCase()
+    if (!id || busy()) return
+    setBusy(true)
+    setFormError(null)
+    try {
+      const r = await unwrap(api.admin.users.post({ username: id, name: name().trim() || undefined }))
+      setIssued({ username: r.user.identity, password: r.password, isNew: true })
+      setUsername('')
+      setName('')
+      void reload()
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const reset = async (u: { id: number; name: string; identity: string }) => {
+    const ok = await askConfirm({
+      title: `${u.name}의 비밀번호를 새로 만들까요?`,
+      body: '지금 로그인돼 있는 기기는 모두 로그아웃돼요. 새 비밀번호를 알려줘야 다시 들어올 수 있어요.',
+      confirm: '새로 만들기',
+    })
+    if (!ok) return
+    try {
+      const r = await unwrap(api.admin.users({ id: String(u.id) }).password.post())
+      setIssued({ username: u.identity, password: r.password, isNew: false })
+      void reload()
+    } catch (err) {
+      toastError(err)
+    }
+  }
+
+  const remove = async (u: { id: number; name: string; identity: string }) => {
+    const ok = await askConfirm({
+      title: `${u.name} 계정을 지울까요?`,
+      body: '큐·플레이리스트·좋아요·재생 기록이 모두 지워지고 되돌릴 수 없어요.',
+      confirm: '삭제',
+      danger: true,
+    })
+    if (!ok) return
+    try {
+      await unwrap(api.admin.users({ id: String(u.id) }).delete())
+      toast(`${u.name} 계정을 지웠어요`)
+      if (issued()?.username === u.identity) setIssued(null)
+      void reload()
+    } catch (err) {
+      toastError(err)
+    }
+  }
+
+  const copy = async (i: Issued) => {
+    const text = `midify 계정\n주소: ${location.origin}\n아이디: ${i.username}\n비밀번호: ${i.password}`
+    if (await copyText(text)) toast('복사했어요')
+    else toast('복사하지 못했어요. 직접 골라서 복사해 주세요', { tone: 'error' })
+  }
+
+  const input = 'h-9 rounded-lg border border-line bg-raise px-3 text-sm outline-none focus:border-accent'
+  const badge = 'rounded-full px-1.5 py-0.5 text-[11px] font-semibold'
+
+  return (
+    <div class="mx-auto w-full max-w-3xl pb-10">
+      <PageTitle sub={me()?.admin ? '친구에게 아이디와 비밀번호를 만들어 주세요. 비밀번호는 만들 때 한 번만 보여요. 잊어버리면 재발급하면 돼요.' : undefined}>
+        계정 관리
+      </PageTitle>
+      <Show when={me() && !me()!.admin}>
+        <p class="px-4 text-sm text-faint md:px-8">관리자만 볼 수 있어요.</p>
+      </Show>
+      <Show when={me()?.admin}>
+        <div class="flex flex-col gap-5 px-4 md:px-8">
+          <Show when={issued()}>
+            {(i) => (
+              <div class="rounded-xl border border-[#c6ff3d]/35 bg-[#1a2010] p-4">
+                <div class="flex items-center gap-2">
+                  <KeyRound class="size-4 text-[#c6ff3d]" />
+                  <div class="flex-1 font-semibold">{i().isNew ? '계정을 만들었어요' : '비밀번호를 새로 만들었어요'}</div>
+                  <button class="grid size-7 place-items-center rounded-full text-dim hover:bg-white/10" onClick={() => setIssued(null)} aria-label="닫기">
+                    <X class="size-4" />
+                  </button>
+                </div>
+                <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                  <dt class="text-dim">아이디</dt>
+                  <dd class="font-mono text-[15px] font-semibold select-all">{i().username}</dd>
+                  <dt class="text-dim">비밀번호</dt>
+                  <dd class="font-mono text-[15px] font-semibold select-all" data-testid="issued-password">
+                    {i().password}
+                  </dd>
+                </dl>
+                <div class="mt-3 flex flex-wrap items-center gap-3">
+                  <button class="rounded-lg bg-fg px-3 py-1.5 text-sm font-semibold text-bg" onClick={() => void copy(i())}>
+                    복사해서 보내기
+                  </button>
+                  <span class="text-xs text-faint">닫으면 다시 볼 수 없어요</span>
+                </div>
+              </div>
+            )}
+          </Show>
+
+          <form onSubmit={create} class="rounded-xl border border-line bg-panel p-4">
+            <div class="mb-2.5 font-semibold">새 계정</div>
+            <div class="flex flex-wrap gap-2">
+              <input
+                class={`${input} w-56`}
+                placeholder="아이디 (영문 소문자·숫자)"
+                autocapitalize="none"
+                spellcheck={false}
+                value={username()}
+                onInput={(e) => setUsername(e.currentTarget.value)}
+              />
+              <input class={`${input} w-40`} placeholder="이름 (선택)" maxLength={40} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+              <button class="rounded-lg bg-fg px-4 text-sm font-semibold text-bg disabled:opacity-40" disabled={busy() || !username().trim()}>
+                {busy() ? '발급 중…' : '발급'}
+              </button>
+            </div>
+            <Show when={formError()}>
+              <p class="mt-2 text-sm text-red-300">{formError()}</p>
+            </Show>
+          </form>
+
+          <div>
+            <div class="mb-1 font-semibold">계정 {users.data?.length ?? ''}개</div>
+            <For each={users.data ?? []}>
+              {(u) => (
+                <div class="flex flex-wrap items-center gap-3 border-b border-line py-3">
+                  <div class={`grid size-9 place-items-center rounded-full text-sm font-semibold ${u.admin ? 'bg-accent-strong/35' : 'bg-raise'}`}>
+                    {u.name.slice(0, 1).toUpperCase()}
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="truncate font-medium">{u.name}</span>
+                      <Show when={u.admin}>
+                        <span class={`${badge} bg-accent/15 text-accent`}>관리자</span>
+                      </Show>
+                      <Show when={!u.hasPassword}>
+                        <span class={`${badge} bg-amber-400/15 text-amber-300`}>비밀번호 없음</span>
+                      </Show>
+                      <Show when={u.id === me()?.id}>
+                        <span class={`${badge} bg-white/10 text-dim`}>나</span>
+                      </Show>
+                    </div>
+                    <div class="truncate text-xs text-faint">
+                      {u.identity} · {seen(u.lastSeenAt, u.devices)}
+                    </div>
+                  </div>
+                  <div class="flex gap-2">
+                    <button class="rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]" onClick={() => void reset(u)}>
+                      {u.hasPassword ? '비밀번호 재발급' : '비밀번호 발급'}
+                    </button>
+                    <Show when={u.id !== me()?.id}>
+                      <button class="rounded-full bg-white/[0.07] px-3 py-1.5 text-sm text-red-300 hover:bg-white/[0.12]" onClick={() => void remove(u)}>
+                        삭제
+                      </button>
+                    </Show>
+                  </div>
+                </div>
+              )}
+            </For>
+          </div>
+        </div>
+      </Show>
+    </div>
+  )
+}

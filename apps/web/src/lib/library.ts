@@ -1,0 +1,128 @@
+/** 내 정보 · 좋아요 · 플레이리스트: 앱 어디서나 쓰는 전역 데이터 + 바꾸는 동작 */
+import type { PlaylistInfo, UserSettings } from '@midify/server'
+import { createMemo, createRoot } from 'solid-js'
+import { api, unwrap } from './api.ts'
+import { observeGlobal, queryClient } from './query.ts'
+import { askConfirm, askText, toast, toastError } from './ui.ts'
+
+export const meQuery = observeGlobal({ queryKey: ['me'], queryFn: () => unwrap(api.me.get()), staleTime: 5 * 60_000 })
+export const me = () => meQuery.data
+
+const likeIds = observeGlobal({ queryKey: ['likes', 'ids'], queryFn: () => unwrap(api.likes.ids.get()), staleTime: 60_000 })
+const likedSet = createRoot(() => createMemo(() => new Set(likeIds.data ?? [])))
+export const isLiked = (itunesId: number) => likedSet().has(itunesId)
+
+export const playlistsQuery = observeGlobal<PlaylistInfo[]>({
+  queryKey: ['playlists'],
+  queryFn: () => unwrap(api.playlists.get()),
+  staleTime: 60_000,
+})
+export const playlists = () => playlistsQuery.data ?? []
+
+const refreshLibrary = (playlistId?: number) => {
+  void queryClient.invalidateQueries({ queryKey: ['playlists'] })
+  void queryClient.invalidateQueries({ queryKey: ['home'] })
+  if (playlistId !== undefined) void queryClient.invalidateQueries({ queryKey: ['playlist', playlistId] })
+}
+
+// ---------------------------------------------------------------- 좋아요
+
+export async function toggleLike(itunesId: number) {
+  const liked = isLiked(itunesId)
+  // 낙관적 반영: 하트가 바로 바뀐다
+  queryClient.setQueryData<number[]>(['likes', 'ids'], (ids = []) => (liked ? ids.filter((i) => i !== itunesId) : [...ids, itunesId]))
+  try {
+    const r = liked ? await unwrap(api.likes({ itunesId }).delete()) : await unwrap(api.likes({ itunesId }).put())
+    if (!r.ok) throw new Error('곡 정보를 찾지 못했어요')
+    void queryClient.invalidateQueries({ queryKey: ['liked'] })
+  } catch (e) {
+    toastError(e)
+  } finally {
+    void queryClient.invalidateQueries({ queryKey: ['likes', 'ids'] })
+  }
+}
+
+// ---------------------------------------------------------------- 플레이리스트
+
+export async function createPlaylist(opts: { itunesIds?: number[]; fromQueue?: boolean } = {}): Promise<PlaylistInfo | null> {
+  const name = await askText({ title: '새 플레이리스트', placeholder: '이름', confirm: '만들기' })
+  if (!name?.trim()) return null
+  try {
+    const pl = await unwrap(api.playlists.post({ name: name.trim(), ...opts }))
+    refreshLibrary()
+    toast(`'${pl.name}' 만들었어요${pl.count ? ` · ${pl.count}곡` : ''}`)
+    return pl
+  } catch (e) {
+    toastError(e)
+    return null
+  }
+}
+
+export async function addToPlaylist(pl: Pick<PlaylistInfo, 'id' | 'name'>, itunesIds: number[]) {
+  try {
+    const r = await unwrap(api.playlists({ id: pl.id }).tracks.post({ itunesIds }))
+    refreshLibrary(pl.id)
+    toast(r.added ? `'${pl.name}'에 추가했어요` : `이미 '${pl.name}'에 있어요`)
+  } catch (e) {
+    toastError(e)
+  }
+}
+
+export async function renamePlaylist(pl: Pick<PlaylistInfo, 'id' | 'name'>) {
+  const name = await askText({ title: '이름 바꾸기', initial: pl.name, confirm: '저장' })
+  if (!name?.trim() || name.trim() === pl.name) return
+  try {
+    await unwrap(api.playlists({ id: pl.id }).patch({ name: name.trim() }))
+    refreshLibrary(pl.id)
+  } catch (e) {
+    toastError(e)
+  }
+}
+
+export async function deletePlaylist(pl: Pick<PlaylistInfo, 'id' | 'name'>): Promise<boolean> {
+  const ok = await askConfirm({ title: `'${pl.name}' 삭제`, body: '플레이리스트만 지워지고 곡은 그대로 남아요.', confirm: '삭제', danger: true })
+  if (!ok) return false
+  try {
+    await unwrap(api.playlists({ id: pl.id }).delete())
+    refreshLibrary(pl.id)
+    return true
+  } catch (e) {
+    toastError(e)
+    return false
+  }
+}
+
+export async function removeFromPlaylist(playlistId: number, index: number) {
+  try {
+    await unwrap(api.playlists({ id: playlistId }).tracks({ index }).delete())
+    refreshLibrary(playlistId)
+  } catch (e) {
+    toastError(e)
+  }
+}
+
+// ---------------------------------------------------------------- 내 설정
+
+/** 반복 모드: 화면·엔진에 바로 반영하고(낙관적) 서버에 저장 (기기 간 공유) */
+export async function setRepeat(mode: UserSettings['repeat']) {
+  queryClient.setQueryData(['me'], (old: { settings: UserSettings } | undefined) => old && { ...old, settings: { ...old.settings, repeat: mode } })
+  toast(mode === 'one' ? '한 곡 반복' : mode === 'all' ? '전체 반복' : '반복 끔')
+  await updateMe({ settings: { repeat: mode } })
+}
+
+/** 자동 재생 (끄면 큐·플레이리스트만 재생하고 멈춘다) */
+export async function setAutoplay(on: boolean) {
+  queryClient.setQueryData(['me'], (old: { settings: UserSettings } | undefined) => old && { ...old, settings: { ...old.settings, autoplay: on } })
+  toast(on ? '자동 재생 켬: 큐가 끝나면 어울리는 곡을 이어서' : '자동 재생 끔: 큐(플레이리스트)만 재생')
+  await updateMe({ settings: { autoplay: on } })
+}
+
+export async function updateMe(patch: { name?: string; settings?: Partial<UserSettings> }) {
+  try {
+    const next = await unwrap(api.me.patch(patch as never))
+    queryClient.setQueryData(['me'], (old: object | undefined) => ({ ...old, ...next }))
+    void queryClient.invalidateQueries({ queryKey: ['home'] })
+  } catch (e) {
+    toastError(e)
+  }
+}

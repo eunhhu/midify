@@ -1,0 +1,2 @@
+ALTER TABLE "users" ALTER COLUMN "settings" SET DEFAULT '{"autoplay":true,"chartCountry":"kr","repeat":"off"}'::jsonb;--> statement-breakpoint
+ALTER TABLE "queues" ADD COLUMN "base_track_ids" integer[];

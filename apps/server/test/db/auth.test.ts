@@ -1,0 +1,284 @@
+/** 로그인·관리자 (운영 모드): 관리자가 발급한 아이디·비밀번호로만 들어오고, 재발급·삭제하면 바로 끊긴다 */
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { app } from '../../src/app.ts'
+import { generatePassword, resetLoginFailures, setPassword } from '../../src/auth.ts'
+import { db } from '../../src/db/client.ts'
+import { users } from '../../src/db/schema.ts'
+import { env } from '../../src/env.ts'
+import { addToQueue, stateFor } from '../../src/queue/service.ts'
+import { userById } from '../../src/users.ts'
+import { workOnce } from '../../src/ingest/worker.ts'
+
+let base = ''
+beforeAll(() => {
+  app.listen({ port: 0, hostname: '127.0.0.1' })
+  base = `http://127.0.0.1:${app.server!.port}`
+  env.dev = false
+})
+afterAll(() => {
+  env.dev = true
+  app.stop(true)
+})
+beforeEach(() => resetLoginFailures())
+
+const suffix = crypto.randomUUID().slice(0, 6)
+
+/** 쿠키를 기억하는 간단한 클라이언트 (브라우저처럼) */
+function client(extra: Record<string, string> = {}) {
+  let cookie = ''
+  const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const res = await fetch(base + path, {
+      method,
+      headers: { ...extra, ...(cookie ? { cookie } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+    const set = res.headers.get('set-cookie')
+    const m = set?.match(/midify_session=([^;]*)/)
+    if (m) cookie = m[1] ? `midify_session=${m[1]}` : ''
+    const text = await res.text()
+    let data: any = text
+    try {
+      data = JSON.parse(text)
+    } catch {}
+    return { status: res.status, data, setCookie: set }
+  }
+  return {
+    get: (p: string, h?: Record<string, string>) => call('GET', p, undefined, h),
+    post: (p: string, b: unknown = {}) => call('POST', p, b),
+    del: (p: string) => call('DELETE', p),
+    login: (username: string, password: string) => call('POST', '/api/auth/login', { username, password }),
+    get cookie() {
+      return cookie
+    },
+  }
+}
+
+async function makeAdmin(username: string) {
+  const [u] = await db.insert(users).values({ identity: username, name: username, isAdmin: true }).returning()
+  const password = generatePassword()
+  await setPassword(u!, password)
+  return { user: u!, password }
+}
+
+let admin: ReturnType<typeof client>
+let adminUser: { id: number }
+beforeAll(async () => {
+  const a = await makeAdmin(`boss-${suffix}`)
+  adminUser = a.user
+  admin = client()
+  expect((await admin.login(`boss-${suffix}`, a.password)).status).toBe(200)
+})
+
+describe('로그인', () => {
+  test('로그인 안 하면 API·HLS 모두 401 (health만 열려 있음)', async () => {
+    const anon = client()
+    expect((await anon.get('/api/me')).status).toBe(401)
+    expect((await anon.get('/api/queue')).status).toBe(401)
+    expect((await anon.get('/api/admin/users')).status).toBe(401)
+    expect((await anon.get('/hls/tracks/1/init.mp4')).status).toBe(401)
+    expect((await anon.get('/hls/queue/abcdefghijkl/1/0/1/index.m3u8')).status).toBe(401)
+    expect((await anon.get('/api/health')).status).toBe(200)
+    // 운영 모드에선 개발 쿠키도 안 통한다
+    expect((await anon.get('/api/me', { cookie: 'midify_dev_user=local' })).status).toBe(401)
+  })
+
+  test('틀린 비밀번호·없는 아이디는 401, 맞으면 HttpOnly 쿠키 + 토큰', async () => {
+    const c = client()
+    expect((await c.login(`boss-${suffix}`, 'wrong-pass')).status).toBe(401)
+    expect((await c.login(`nobody-${suffix}`, 'whatever')).status).toBe(401)
+    const me = await admin.get('/api/me')
+    expect(me.data).toMatchObject({ identity: `boss-${suffix}`, admin: true })
+    expect(admin.cookie).toStartWith('midify_session=')
+  })
+
+  test('쿠키: http(127.0.0.1)면 Secure 없이, 터널(https)로 오면 Secure', async () => {
+    const { password } = await makeAdmin(`sec-${suffix}`)
+    const plain = await client().login(`sec-${suffix}`, password)
+    expect(plain.setCookie).toContain('HttpOnly')
+    expect(plain.setCookie).not.toContain('Secure')
+    const tunneled = await client({ 'x-forwarded-proto': 'https' }).login(`sec-${suffix}`, password)
+    expect(tunneled.setCookie).toContain('Secure')
+  })
+
+  test('맥 앱처럼 Bearer 토큰으로도', async () => {
+    const { password } = await makeAdmin(`bearer-${suffix}`)
+    const r = await client().login(`BEARER-${suffix}`, password) // 아이디는 대소문자 무시
+    expect(r.status).toBe(200)
+    const me = await client().get('/api/me', { authorization: `Bearer ${r.data.token}` })
+    expect(me.data.identity).toBe(`bearer-${suffix}`)
+  })
+
+  test('로그아웃하면 그 세션은 끝', async () => {
+    const { password } = await makeAdmin(`out-${suffix}`)
+    const c = client()
+    await c.login(`out-${suffix}`, password)
+    const saved = c.cookie
+    expect((await c.get('/api/me')).status).toBe(200)
+    expect((await c.post('/api/auth/logout')).status).toBe(200)
+    expect(c.cookie).toBe('')
+    expect((await client().get('/api/me', { cookie: saved })).status).toBe(401)
+  })
+
+  test('계속 틀리면 429로 잠시 막는다 (맞는 비밀번호여도)', async () => {
+    const { password } = await makeAdmin(`brute-${suffix}`)
+    const c = client({ 'cf-connecting-ip': '203.0.113.7' })
+    for (let i = 0; i < 10; i++) expect((await c.login(`brute-${suffix}`, `nope-${i}`)).status).toBe(401)
+    const blocked = await c.login(`brute-${suffix}`, password)
+    expect(blocked.status).toBe(429)
+    expect(blocked.data.retryAfterSec).toBeGreaterThan(0)
+  })
+})
+
+describe('관리자', () => {
+  test('친구 계정 발급 → 친구가 그 비밀번호로 로그인, 친구는 관리자 API 403', async () => {
+    const made = await admin.post('/api/admin/users', { username: `Friend-${suffix}`, name: '친구' })
+    expect(made.status).toBe(200)
+    expect(made.data.user).toMatchObject({ identity: `friend-${suffix}`, name: '친구', admin: false })
+    expect(made.data.password).toMatch(/^[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}$/)
+
+    const friend = client()
+    expect((await friend.login(`friend-${suffix}`, made.data.password)).status).toBe(200)
+    expect((await friend.get('/api/me')).data).toMatchObject({ name: '친구', admin: false })
+    expect((await friend.get('/api/admin/users')).status).toBe(403)
+    expect((await friend.post('/api/admin/users', { username: `x-${suffix}` })).status).toBe(403)
+
+    const list = await admin.get('/api/admin/users')
+    const row = list.data.find((u: any) => u.identity === `friend-${suffix}`)
+    expect(row).toMatchObject({ hasPassword: true, devices: 1, admin: false })
+    expect(row.lastSeenAt).toBeTruthy()
+  })
+
+  test('아이디 규칙과 중복', async () => {
+    expect((await admin.post('/api/admin/users', { username: 'a' })).status).toBe(422)
+    expect((await admin.post('/api/admin/users', { username: '한글아이디' })).status).toBe(422)
+    expect((await admin.post('/api/admin/users', { username: `boss-${suffix}` })).status).toBe(409)
+  })
+
+  test('비밀번호 재발급: 로그인돼 있던 기기는 바로 끊기고, 새 비밀번호로만', async () => {
+    const made = await admin.post('/api/admin/users', { username: `reset-${suffix}` })
+    const friend = client()
+    await friend.login(`reset-${suffix}`, made.data.password)
+    expect((await friend.get('/api/me')).status).toBe(200)
+
+    const r = await admin.post(`/api/admin/users/${made.data.user.id}/password`)
+    expect(r.status).toBe(200)
+    expect(r.data.password).not.toBe(made.data.password)
+    expect((await friend.get('/api/me')).status).toBe(401) // 캐시에 남아 있지 않다
+    expect((await client().login(`reset-${suffix}`, made.data.password)).status).toBe(401)
+    expect((await client().login(`reset-${suffix}`, r.data.password)).status).toBe(200)
+  })
+
+  test('계정 삭제: 그 사람은 바로 끊기고 다시 못 들어온다. 내 계정은 못 지운다', async () => {
+    const made = await admin.post('/api/admin/users', { username: `bye-${suffix}` })
+    const friend = client()
+    await friend.login(`bye-${suffix}`, made.data.password)
+    await friend.get('/api/queue') // 큐가 생긴 상태로 지워도 된다 (같이 지워짐)
+    expect((await admin.del(`/api/admin/users/${made.data.user.id}`)).status).toBe(200)
+    expect((await friend.get('/api/me')).status).toBe(401)
+    expect((await client().login(`bye-${suffix}`, made.data.password)).status).toBe(401)
+    expect(await userById(made.data.user.id)).toBeNull()
+
+    expect((await admin.del(`/api/admin/users/${adminUser.id}`)).status).toBe(400)
+    expect((await admin.del('/api/admin/users/999999999')).status).toBe(404)
+  })
+
+  test('개발 모드에서도 개발 쿠키로는 관리자가 될 수 없다', async () => {
+    env.dev = true
+    try {
+      const dev = client({ cookie: `midify_dev_user=devadmin-${suffix}` })
+      expect((await dev.get('/api/me')).data).toMatchObject({ admin: false })
+      expect((await dev.get('/api/admin/users')).status).toBe(403)
+    } finally {
+      env.dev = false
+    }
+  })
+})
+
+describe('내 비밀번호 바꾸기', () => {
+  test('지금 비밀번호가 맞아야 바뀌고, 다른 기기는 끊기고 이 기기는 이어진다', async () => {
+    const made = await admin.post('/api/admin/users', { username: `self-${suffix}` })
+    const old = made.data.password as string
+    const phone = client()
+    const laptop = client()
+    await phone.login(`self-${suffix}`, old)
+    await laptop.login(`self-${suffix}`, old)
+
+    const wrong = await phone.post('/api/me/password', { current: 'not-my-password', next: 'brand-new-pass' })
+    expect(wrong.status).toBe(403) // 401이면 웹이 로그인 풀림으로 착각한다
+    expect((await phone.get('/api/me')).status).toBe(200)
+    expect((await phone.post('/api/me/password', { current: old, next: 'short' })).status).toBe(422)
+    expect((await phone.post('/api/me/password', { current: old, next: old })).status).toBe(400)
+
+    const ok = await phone.post('/api/me/password', { current: old, next: 'brand-new-pass' })
+    expect(ok.status).toBe(200)
+    expect((await phone.get('/api/me')).status).toBe(200) // 새 쿠키로 이어감
+    expect((await client({ authorization: `Bearer ${ok.data.token}` }).get('/api/me')).status).toBe(200) // 맥 앱은 새 토큰으로
+    expect((await laptop.get('/api/me')).status).toBe(401)
+    expect((await client().login(`self-${suffix}`, old)).status).toBe(401)
+    expect((await client().login(`self-${suffix}`, 'brand-new-pass')).status).toBe(200)
+  })
+
+  test('지금 비밀번호를 계속 틀리면 로그인처럼 막힌다', async () => {
+    const made = await admin.post('/api/admin/users', { username: `guess-${suffix}` })
+    const c = client()
+    await c.login(`guess-${suffix}`, made.data.password)
+    for (let i = 0; i < 10; i++) await c.post('/api/me/password', { current: `guess-${i}`, next: 'brand-new-pass' })
+    expect((await c.post('/api/me/password', { current: made.data.password, next: 'brand-new-pass' })).status).toBe(429)
+  })
+})
+
+describe('모든 경로', () => {
+  test('로그인 안 하면 health·login·logout·맥 앱 받기·업데이트 말고는 전부 401 (새로 추가한 경로가 열린 채로 나가지 않게)', async () => {
+    const open = new Set(['GET /api/health', 'POST /api/auth/login', 'POST /api/auth/logout', 'GET /api/app/mac', 'GET /api/download/mac', 'GET /api/download/mac-update'])
+    const holes: string[] = []
+    let checked = 0
+    for (const r of app.routes) {
+      if (!r.path.startsWith('/api/') && !r.path.startsWith('/hls/')) continue
+      const key = `${r.method} ${r.path}`
+      if (open.has(key)) continue
+      const path = r.path.replace(/:[^/]+/g, '1').replace(/\*/g, 'x')
+      const hasBody = r.method !== 'GET' && r.method !== 'HEAD'
+      const res = await fetch(base + path, {
+        method: r.method,
+        headers: hasBody ? { 'content-type': 'application/json' } : {},
+        body: hasBody ? '{}' : undefined,
+      })
+      checked++
+      if (res.status !== 401) holes.push(`${key} → ${res.status}`)
+    }
+    expect(holes).toEqual([])
+    expect(checked).toBeGreaterThan(20)
+  })
+})
+
+describe('HLS', () => {
+  test('내 큐 스트림만 들을 수 있다 (남의 큐 id를 알아도 404)', async () => {
+    const a = await admin.post('/api/admin/users', { username: `owner-${suffix}` })
+    const b = await admin.post('/api/admin/users', { username: `other-${suffix}` })
+    const owner = client()
+    const other = client()
+    await owner.login(`owner-${suffix}`, a.data.password)
+    await other.login(`other-${suffix}`, b.data.password)
+
+    const u = (await userById(a.data.user.id))!
+    await addToQueue(u, [9001], 'replace')
+    while (await workOnce()) {}
+    const s = await stateFor(u)
+    expect(s.playlistUrl).toBeTruthy()
+
+    const mine = await owner.get(s.playlistUrl!)
+    expect(mine.status).toBe(200)
+    expect(mine.data).toContain('#EXTM3U')
+    expect((await other.get(s.playlistUrl!)).status).toBe(404)
+    expect((await client().get(s.playlistUrl!)).status).toBe(401)
+
+    const seg = String(mine.data).split('\n').find((l: string) => l.includes('.m4s'))!
+    const res = await fetch(base + seg, { headers: { cookie: owner.cookie } })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toStartWith('private') // 공유 캐시(Cloudflare)에 안 남게
+    const plRes = await fetch(base + s.playlistUrl!, { headers: { cookie: owner.cookie } })
+    expect(plRes.headers.get('cache-control')).toStartWith('private')
+    const init = String(mine.data).match(/URI="([^"]+)"/)?.[1]
+    if (init) expect((await fetch(base + init, { headers: { cookie: owner.cookie } })).headers.get('cache-control')).toStartWith('private')
+  })
+})
