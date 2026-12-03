@@ -34,7 +34,7 @@ export function HomePage() {
   const ids = (l: { itunesId: number }[]) => l.map((t) => t.itunesId)
 
   return (
-    <div class="flex flex-col gap-9 pb-10">
+    <div class="flex flex-col gap-9 pb-10" data-tab="/">
       <header class="mt-[calc(-1*var(--safe-top))] bg-gradient-to-b from-violet-500/15 to-transparent px-4 pt-[calc(var(--safe-top)+16px)] pb-2 md:px-8 md:pt-12">
         {/* 모바일엔 사이드바가 없으니 설정(계정·로그아웃·비밀번호)으로 가는 입구를 여기에 */}
         <div class="mb-6 flex items-center justify-between md:hidden">

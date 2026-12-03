@@ -63,6 +63,9 @@ let settled: (() => void) | null = null
 
 // ---------------------------------------------------------------- 옆 탭 미리보기 (스와이프)
 
+/** 지금 본문에 그려진 탭 화면 (각 탭 화면 맨 바깥에 data-tab) */
+const shownTab = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-tab]')?.dataset.tab
+
 /** 탭 화면을 떠날 때 찍어 둔 복사본과 그때 스크롤 */
 const shots = new Map<Tab, { node: HTMLElement; top: number }>()
 
@@ -149,8 +152,12 @@ export function installTabs(r: unknown) {
   router.subscribe('onBeforeNavigate', (e) => {
     const el = main()
     if (!e.fromLocation || !el || !e.pathChanged) return
-    scrolls.set(e.fromLocation.pathname, el.scrollTop)
-    if (isTab(e.fromLocation.pathname)) capture(e.fromLocation.pathname)
+    const from = e.fromLocation.pathname
+    // 주소가 아니라 실제로 그려진 화면 기준: 새 화면이 뜨자마자 주소를 고치면(검색어 되살리기) from은 아직 옛 탭인데
+    // 화면은 이미 새 탭이다 → 옛 탭 자리에 새 화면을 찍거나 스크롤을 덮어쓰지 않게
+    if (isTab(from) && shownTab(el) !== from) return
+    scrolls.set(from, el.scrollTop)
+    if (isTab(from)) capture(from)
   })
   router.subscribe('onResolved', (e) => {
     const path = e.toLocation.pathname

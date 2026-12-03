@@ -39,7 +39,7 @@ export function withMenu(items: () => MenuItem[], title: () => string) {
 
 export function LibraryPage() {
   return (
-    <div class="pb-10">
+    <div class="pb-10" data-tab="/library">
       <PageTitle
         right={
           <button

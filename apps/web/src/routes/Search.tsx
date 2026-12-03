@@ -116,7 +116,7 @@ export function SearchPage() {
   const tracks = () => (term() ? (results.data ?? []) : [])
 
   return (
-    <div class="pb-8">
+    <div class="pb-8" data-tab="/search">
       {/* 떠 있는 반투명 검색창: 결과가 뒤로 흐리게 지나간다. 위쪽은 살짝 어둡게 번져 글자가 겹쳐 보이지 않게 */}
       <div class="pointer-events-none sticky top-0 z-10 bg-gradient-to-b from-bg/90 via-bg/60 to-transparent px-3 pt-3 pb-5 md:px-8 md:pt-6">
         <label class="pointer-events-auto flex items-center gap-3 rounded-full border border-white/[0.08] bg-raise/70 px-4 shadow-lg shadow-black/40 ring-accent/60 backdrop-blur-xl backdrop-saturate-150 transition focus-within:bg-raise/85 focus-within:ring-2">

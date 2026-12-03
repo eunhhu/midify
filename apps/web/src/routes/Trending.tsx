@@ -41,7 +41,7 @@ export function TrendingPage() {
   const chart = createQ(() => ({ ...chartQuery(country()), placeholderData: keepPreviousData }))
 
   return (
-    <div class="pb-10">
+    <div class="pb-10" data-tab="/trending">
       <PageTitle sub="Apple Music 국가별 많이 재생된 곡">트렌딩</PageTitle>
       <div class="flex flex-col gap-3 px-4 md:px-8">
         <Chips
