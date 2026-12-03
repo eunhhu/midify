@@ -138,56 +138,110 @@ textarea,
   animation: var(--animate-shimmer);
 }
 
-/* 재생 위치 슬라이더 */
-input[type='range'].scrubber {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: 16px;
-  background: transparent;
+/* 재생 위치 막대 (components/PlayerBar.tsx Scrubber). 누를 자리(--hit)는 커도 화면 배치는 16px 그대로 */
+.scrub {
+  --hit: 16px;
+  --h: 4px;
+  --thumb: 12px;
+  position: relative;
+  height: var(--hit);
+  margin-block: calc((16px - var(--hit)) / 2);
+  touch-action: none;
   cursor: pointer;
-  --pct: 0%;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
-input[type='range'].scrubber::-webkit-slider-runnable-track {
-  height: 4px;
+.scrub[aria-disabled='true'] {
+  cursor: default;
+  pointer-events: none;
+  opacity: 0.5;
+}
+.scrub-track {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: var(--h);
+  translate: 0 -50%;
   border-radius: 999px;
-  background: linear-gradient(to right, var(--fill, #f4f4f6) var(--pct), #3a3a44 var(--pct));
+  background: #3a3a44;
+  overflow: hidden;
+  transition: height 0.15s ease;
 }
-input[type='range'].scrubber::-moz-range-track {
-  height: 4px;
-  border-radius: 999px;
-  background: linear-gradient(to right, var(--fill, #f4f4f6) var(--pct), #3a3a44 var(--pct));
+.scrub-fill {
+  height: 100%;
+  width: var(--pct, 0%);
+  background: var(--fill, var(--color-fg));
 }
-input[type='range'].scrubber::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  margin-top: -4px;
-  width: 12px;
-  height: 12px;
+.scrub-thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--pct, 0%);
+  width: var(--thumb);
+  height: var(--thumb);
+  translate: -50% -50%;
   border-radius: 999px;
   background: #fff;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.45);
   opacity: 0;
-  transition: opacity 0.15s;
+  transition:
+    width 0.15s ease,
+    height 0.15s ease,
+    opacity 0.15s;
 }
-input[type='range'].scrubber::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
-  border: 0;
-  border-radius: 999px;
-  background: #fff;
-  opacity: 0;
+.scrub-bubble {
+  position: absolute;
+  bottom: calc(50% + var(--thumb) / 2 + 6px);
+  translate: -50% 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--color-fg);
+  color: var(--color-bg);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
 }
-input[type='range'].scrubber:hover::-webkit-slider-thumb,
-input[type='range'].scrubber:active::-webkit-slider-thumb,
-input[type='range'].scrubber:focus-visible::-webkit-slider-thumb {
-  opacity: 1;
-}
-input[type='range'].scrubber:hover {
+.scrub[data-drag],
+.scrub:has(input:focus-visible) {
   --fill: var(--color-accent);
 }
-@media (hover: none) {
-  input[type='range'].scrubber::-webkit-slider-thumb {
+.scrub[data-drag] .scrub-thumb,
+.scrub:has(input:focus-visible) .scrub-thumb {
+  opacity: 1;
+}
+.scrub:has(input:focus-visible) .scrub-track {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
+}
+@media (hover: hover) {
+  .scrub:hover {
+    --fill: var(--color-accent);
+  }
+  .scrub:hover .scrub-thumb {
     opacity: 1;
   }
+}
+/* 손가락: 누를 자리를 넓히고 손잡이는 늘 보이게. 잡고 있으면 막대·손잡이가 커지고 시각은 손가락 위로 */
+@media (pointer: coarse) {
+  .scrub {
+    --hit: 28px;
+  }
+  .scrub-big {
+    --hit: 44px;
+  }
+  .scrub-thumb {
+    opacity: 1;
+  }
+}
+.scrub[data-touch] {
+  --h: 8px;
+  --thumb: 24px;
+}
+.scrub[data-touch] .scrub-bubble {
+  bottom: calc(50% + 40px);
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 13px;
 }
 
 /* 재생 중 표시 막대 */

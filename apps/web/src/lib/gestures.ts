@@ -30,6 +30,7 @@ export function installEdgeBack(opts: { canGoBack: () => boolean; back: () => vo
       const t = e.touches[0]
       state = 'idle'
       if (e.touches.length !== 1 || !t || t.clientX > EDGE || !opts.canGoBack()) return
+      if ((e.target as Element).closest?.('[data-no-swipe]')) return // 재생 위치 막대 등: 가장자리에서 잡아도 뒤로 가지 않게
       sx = t.clientX
       sy = t.clientY
       dx = 0

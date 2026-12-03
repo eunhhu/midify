@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { activeLine, parseLrc } from './lyrics.ts'
+import { snapToLines } from './scrub.ts'
 import { locate } from './timeline.ts'
 
 test('locate', () => {
@@ -26,5 +27,20 @@ describe('parseLrc', () => {
     expect(activeLine(lines, 0)).toBe(-1)
     expect(activeLine(lines, 3.2)).toBe(1)
     expect(activeLine(lines, 60)).toBe(3)
+  })
+})
+
+describe('snapToLines', () => {
+  const times = [10, 14, 18, 60]
+  test('가까운 줄 시작에 붙는다', () => {
+    expect(snapToLines(13.2, times, 3, 200)).toEqual({ sec: 14, line: 1 })
+    expect(snapToLines(10.4, times, 3, 200)).toEqual({ sec: 10, line: 0 })
+  })
+  test('간주처럼 긴 빈 구간의 가운데와 전주는 붙지 않는다', () => {
+    expect(snapToLines(39, times, 3, 200).line).toBe(-1)
+    expect(snapToLines(3, times, 3, 200).line).toBe(-1) // 첫 줄 전 전주
+  })
+  test('가사가 없으면 그대로', () => {
+    expect(snapToLines(42, [], 3, 200)).toEqual({ sec: 42, line: -1 })
   })
 })

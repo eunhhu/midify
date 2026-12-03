@@ -2,9 +2,13 @@ import { createEffect, createMemo, For, on, onCleanup, onMount, Show } from 'sol
 import { api, unwrap } from '../lib/api.ts'
 import { createQ } from '../lib/query.ts'
 import { activeLine, parseLrc } from '../player/lyrics.ts'
+import { addLyricSource, scrubTarget } from '../player/scrub.ts'
 import { engine, player } from '../player/store.ts'
 
-/** 싱크 가사면 지금 줄을 따라가고, 줄을 누르면 그 위치로. 일반 가사면 그냥 보여준다. */
+/**
+ * 싱크 가사면 지금 줄을 따라가고, 줄을 누르면 그 위치로. 일반 가사면 그냥 보여준다.
+ * 재생 위치 막대를 끄는 동안엔 놓을 자리의 줄을 따라가고(강조색), 막대는 보이는 가사의 줄 시작에 붙는다 (player/scrub.ts).
+ */
 export function Lyrics(p: { class?: string; big?: boolean }) {
   const trackId = () => player.item?.trackId
   const q = createQ(() => ({
@@ -15,7 +19,8 @@ export function Lyrics(p: { class?: string; big?: boolean }) {
     retry: 1,
   }))
   const lines = createMemo(() => (q.data?.synced ? parseLrc(q.data.synced) : []))
-  const current = createMemo(() => activeLine(lines(), player.position))
+  const current = createMemo(() => activeLine(lines(), scrubTarget() ?? player.position))
+  const scrubbing = () => scrubTarget() !== null
 
   /*
    * 스크롤은 '지금 줄'에서 매번 계산한다. 이전 곡·이전 화면의 스크롤 위치를 들고 있지 않는다.
@@ -60,10 +65,20 @@ export function Lyrics(p: { class?: string; big?: boolean }) {
   )
   // 가사가 (새로) 그려짐 → 바로 지금 줄
   createEffect(on(lines, () => scrollToCurrent(false)))
-  // 줄이 바뀜 → 부드럽게
-  createEffect(on(current, () => scrollToCurrent(true), { defer: true }))
+  // 줄이 바뀜 → 부드럽게. 막대를 끄는 중엔 손을 바로 따라가게 즉시
+  createEffect(on(current, () => scrollToCurrent(!scrubbing()), { defer: true }))
+  // 막대를 잡으면 가사를 손으로 스크롤해 둔 상태는 버린다 (끄는 위치를 따라가야 하니까)
+  createEffect(
+    on(scrubbing, (active) => {
+      if (!active) return
+      userScrolling = false
+      clearTimeout(resumeTimer)
+      scrollToCurrent(false)
+    }),
+  )
 
   onMount(() => {
+    onCleanup(addLyricSource({ el: () => box, times: () => lines().map((l) => l.time) }))
     // 숨어 있다가 보이게 됐거나(display:none → 보임) 크기가 바뀌면 다시 맞춘다
     const ro = new ResizeObserver(() => scrollToCurrent(false))
     ro.observe(box!)
@@ -96,7 +111,7 @@ export function Lyrics(p: { class?: string; big?: boolean }) {
                   <button
                     data-line={i()}
                     class={`lyric-line text-left font-semibold ${p.big ? 'text-2xl leading-snug md:text-3xl' : 'text-lg leading-snug'} ${
-                      i() === current() ? 'text-fg' : i() < current() ? 'text-fg/35' : 'text-fg/45 hover:text-fg/70'
+                      i() === current() ? (scrubbing() ? 'text-accent' : 'text-fg') : i() < current() ? 'text-fg/35' : 'text-fg/45 hover:text-fg/70'
                     }`}
                     onClick={() => engine().seekTrack(l.time)}
                   >

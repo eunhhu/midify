@@ -140,6 +140,8 @@ export class PlayerEngine {
   #extendPending = false
   /** #extendPending 동안 지금 곡의 최신 큐 인덱스 (스트림의 timeline.index는 옛 큐 기준이라 같은 곡이 여러 번이면 헷갈린다) */
   #pendingIndex = -1
+  /** 아직 스트림을 안 불렀을 때(앱을 막 열어 이어 들을 곡만 보일 때) 막대로 옮겨 둔 위치. 재생을 누르면 여기서부터 */
+  #resumeAt: { trackId: number; sec: number } | null = null
   #repeat: RepeatMode = 'off'
   #lastPositionPush = 0
   #lastProgress = 0
@@ -248,7 +250,7 @@ export class PlayerEngine {
     const latest = this.#latest
     if (!latest || latest.items.length === 0) return
     const start = this.#waitingFor ?? Math.min(latest.cursorIndex, latest.items.length - 1)
-    const offset = this.#waitingFor === null && start === latest.cursorIndex ? latest.cursorSec : 0
+    const offset = this.#waitingFor === null && start === latest.cursorIndex ? (this.#resumeFor(latest.items[start]?.trackId) ?? latest.cursorSec) : 0
     const p = streamPos(latest, start)
     if (p >= 0) this.#load(latest, p, offset, true)
     else this.#waitFor(start, latest)
@@ -303,7 +305,7 @@ export class PlayerEngine {
   /** 곡 안에서 위치 이동 (초) */
   seekTrack(sec: number) {
     const cur = this.#loaded?.timeline[this.#pos]
-    if (!cur) return
+    if (!cur) return this.#moveResume(sec)
     this.#seekStream(cur.start + Math.min(Math.max(sec, 0), Math.max(cur.duration - 0.25, 0)))
   }
 
@@ -344,8 +346,30 @@ export class PlayerEngine {
   #showCursor(state: QueueState) {
     const i = Math.min(state.cursorIndex, state.items.length - 1)
     const item = state.items[i] ?? null
-    const duration = state.timeline[i]?.duration ?? (item?.durationMs ? item.durationMs / 1000 : 0)
-    this.emit({ item, index: -1, position: item ? state.cursorSec : 0, duration })
+    const duration = this.#durationAt(state, i)
+    this.emit({ item, index: -1, position: item ? (this.#resumeFor(item.trackId) ?? state.cursorSec) : 0, duration })
+  }
+
+  #durationAt(state: QueueState, i: number) {
+    const item = state.items[i]
+    return state.timeline[streamPos(state, i)]?.duration ?? (item?.durationMs ? item.durationMs / 1000 : 0)
+  }
+
+  /** 옮겨 둔 이어 듣기 위치 (그 곡일 때만) */
+  #resumeFor(trackId: number | undefined): number | null {
+    return this.#resumeAt && this.#resumeAt.trackId === trackId ? this.#resumeAt.sec : null
+  }
+
+  /** 스트림을 부르기 전: 보이는 곡(이어 들을 곡)의 시작 위치만 옮긴다 */
+  #moveResume(sec: number) {
+    const latest = this.#latest
+    if (this.#loaded || this.#waitingFor !== null || !latest || latest.items.length === 0) return
+    const i = Math.min(latest.cursorIndex, latest.items.length - 1)
+    const item = latest.items[i]
+    if (!item) return
+    const s = Math.min(Math.max(sec, 0), Math.max(this.#durationAt(latest, i) - 0.25, 0))
+    this.#resumeAt = { trackId: item.trackId, sec: s }
+    this.emit({ position: s })
   }
 
   /**
@@ -411,6 +435,7 @@ export class PlayerEngine {
     this.#waitingFor = null
     this.#extendPending = false
     this.#pendingIndex = -1
+    this.#resumeAt = null
     this.#reloadOnVisible = false
     const target = entry.start + offset
 

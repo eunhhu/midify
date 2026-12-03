@@ -10,41 +10,143 @@ import Repeat1 from 'lucide-solid/icons/repeat-1'
 import Shuffle from 'lucide-solid/icons/shuffle'
 import SkipBack from 'lucide-solid/icons/skip-back'
 import SkipForward from 'lucide-solid/icons/skip-forward'
-import { createSignal, type JSX, Show } from 'solid-js'
+import { createSignal, type JSX, onCleanup, Show } from 'solid-js'
 import { fmtTime } from '../lib/format.ts'
 import { swipe } from '../lib/gestures.ts'
 import { me, setRepeat } from '../lib/library.ts'
 import { queue, setShuffle, shuffleOn } from '../lib/queue.ts'
 import { panel, togglePanel } from '../lib/ui.ts'
+import { setScrubTarget, snapToLines, visibleLyricTimes } from '../player/scrub.ts'
 import { engine, player } from '../player/store.ts'
 import { Artwork } from './Artwork.tsx'
 import { LikeButton } from './TrackRow.tsx'
 
+/**
+ * 재생 위치 막대. 마우스·터치 모두 막대 어디를 눌러도 그 자리로 가고, 끌면 따라온다
+ * (네이티브 range는 iOS에서 손잡이를 잡아야만 움직여 탭이 안 먹었다).
+ * - 마우스: 얇은 막대. 올리면 손잡이·강조색, 커서 자리의 시각
+ * - 터치: 손가락 크기의 누를 자리, 손잡이가 늘 보이고 잡고 있으면 커진다. 시각은 손가락에 가리지 않게 위에
+ * - 가사가 보이면 놓을 자리가 가사 줄 시작에 붙고, 가사는 그 줄로 따라간다 (player/scrub.ts)
+ * - 키보드·스크린 리더는 안에 숨긴 range로 (5초씩)
+ * - 아직 스트림을 안 불렀어도(앱을 막 열어 이어 들을 곡만 보일 때) 시작 위치를 옮길 수 있다
+ */
 export function Scrubber(p: { class?: string; big?: boolean }) {
+  /** 끄는 중 손·커서 아래 위치(초): 손잡이·채움은 여기 */
   const [drag, setDrag] = createSignal<number | null>(null)
-  const pos = () => drag() ?? player.position
-  const pct = () => (player.duration ? Math.min(100, (pos() / player.duration) * 100) : 0)
+  /** 놓으면 갈 위치(초, 가사 줄에 붙인 값): 시각·가사·이동은 여기 */
+  const [aim, setAim] = createSignal<number | null>(null)
+  const [touching, setTouching] = createSignal(false)
+  const [hover, setHover] = createSignal<number | null>(null)
+  const dur = () => player.duration || 0
+  const enabled = () => !!player.item && !player.waiting && dur() > 0
+  const shown = () => aim() ?? player.position
+  const pct = (sec: number) => (dur() ? Math.min(100, Math.max(0, (sec / dur()) * 100)) : 0)
+  const bubble = () => {
+    const d = drag()
+    if (d !== null) return { at: d, sec: aim() ?? d }
+    const h = hover()
+    return h !== null ? { at: h, sec: h } : null
+  }
+
+  let track!: HTMLDivElement
+  let times: number[] = []
+  let lastLine = -1
+  let stop: (() => void) | null = null
+
+  const secAt = (x: number) => {
+    const r = track.getBoundingClientRect()
+    return r.width ? Math.min(1, Math.max(0, (x - r.left) / r.width)) * dur() : 0
+  }
+  const follow = (x: number, touch: boolean) => {
+    const raw = secAt(x)
+    // 붙는 거리: 화면에서 손가락 14px / 커서 8px 안쪽, 그래도 3초까지 (폰 막대는 짧아 14px이 10초 가까이 된다)
+    const radius = Math.min(3, ((touch ? 14 : 8) / Math.max(track.getBoundingClientRect().width, 1)) * dur())
+    const s = snapToLines(raw, times, radius, dur())
+    setDrag(raw)
+    setAim(s.sec)
+    setScrubTarget(s.sec)
+    if (touch && s.line >= 0 && s.line !== lastLine) navigator.vibrate?.(5) // 줄에 붙을 때 톡 (안드로이드)
+    lastLine = s.line
+  }
+  const finish = (commit: boolean) => {
+    stop?.()
+    stop = null
+    const to = aim()
+    // 먼저 옮기고 끄는 상태를 푼다: 반대로 하면 가사가 옛 줄로 한 번 깜빡인다
+    if (commit && to !== null) engine().seekTrack(to)
+    setDrag(null)
+    setAim(null)
+    setScrubTarget(null)
+    setTouching(false)
+    lastLine = -1
+  }
+  onCleanup(() => stop && finish(false))
+
+  const onPointerDown = (e: PointerEvent) => {
+    if (!enabled() || stop || (e.pointerType === 'mouse' && e.button !== 0)) return
+    e.preventDefault()
+    const id = e.pointerId
+    const touch = e.pointerType !== 'mouse'
+    try {
+      ;(e.currentTarget as HTMLElement).setPointerCapture(id)
+    } catch {
+      /* 합성 이벤트 등: 아래 window 리스너로 충분 */
+    }
+    times = visibleLyricTimes()
+    setTouching(touch)
+    setHover(null)
+    follow(e.clientX, touch)
+    const move = (ev: PointerEvent) => ev.pointerId === id && follow(ev.clientX, touch)
+    const up = (ev: PointerEvent) => ev.pointerId === id && finish(ev.type === 'pointerup')
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    stop = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+    }
+  }
+
   return (
     <div class={`tabular flex items-center gap-2 text-[11px] text-faint ${p.class ?? ''}`}>
-      <span class={`text-right ${p.big ? 'order-2 w-auto' : 'w-9'}`}>{fmtTime(pos())}</span>
-      <input
-        type="range"
-        class={`scrubber ${p.big ? 'order-1 basis-full' : ''}`}
-        min="0"
-        max={player.duration || 0}
-        step="0.1"
-        value={pos()}
-        style={{ '--pct': `${pct()}%` }}
-        disabled={!player.loaded}
-        aria-label="재생 위치"
-        aria-valuetext={`${fmtTime(pos())} / ${fmtTime(player.duration)}`}
-        onInput={(e) => setDrag(Number(e.currentTarget.value))}
-        onChange={(e) => {
-          engine().seekTrack(Number(e.currentTarget.value))
-          setDrag(null)
-        }}
-      />
-      <span class={p.big ? 'order-3 ml-auto' : 'w-9'}>{fmtTime(player.duration)}</span>
+      <span class={`text-right transition-colors ${p.big ? 'order-2 w-auto' : 'w-9'} ${drag() !== null ? 'text-fg' : ''}`}>{fmtTime(shown())}</span>
+      <div
+        class={`scrub ${p.big ? 'scrub-big order-1 basis-full' : 'min-w-0 flex-1'}`}
+        data-no-swipe
+        data-drag={drag() !== null ? '' : undefined}
+        data-touch={touching() ? '' : undefined}
+        aria-disabled={!enabled()}
+        style={{ '--pct': `${pct(drag() ?? player.position)}%` }}
+        onPointerDown={onPointerDown}
+        onPointerMove={(e) => e.pointerType === 'mouse' && !stop && enabled() && setHover(secAt(e.clientX))}
+        onPointerLeave={() => setHover(null)}
+      >
+        <div ref={track} class="scrub-track">
+          <div class="scrub-fill" />
+        </div>
+        <div class="scrub-thumb" />
+        <Show when={bubble()}>
+          {(b) => (
+            <div class="scrub-bubble" style={{ left: `clamp(20px, ${pct(b().at)}%, calc(100% - 20px))` }}>
+              {fmtTime(b().sec)}
+            </div>
+          )}
+        </Show>
+        <input
+          type="range"
+          class="sr-only"
+          min="0"
+          max={dur()}
+          step="5"
+          value={shown()}
+          disabled={!enabled()}
+          aria-label="재생 위치"
+          aria-valuetext={`${fmtTime(shown())} / ${fmtTime(dur())}`}
+          onChange={(e) => engine().seekTrack(Number(e.currentTarget.value))}
+        />
+      </div>
+      <span class={p.big ? 'order-3 ml-auto' : 'w-9'}>{fmtTime(dur())}</span>
     </div>
   )
 }
