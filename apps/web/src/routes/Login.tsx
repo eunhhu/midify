@@ -13,7 +13,11 @@ import { fetchMacApp, fmtMB, isMacDesktop, type MacApp } from '../lib/platform.t
 import './landing.css'
 
 const INTRO_KEY = 'midify.introSeen'
-const MOODS = ['late-night drive', '새벽 두 시', 'on repeat', '비 오는 창가', 'after hours', '출근길', 'side A', '같이 듣자', 'slow dance', '한강 산책', '일요일 오후']
+/** 쓰고 싶은 사람은 메일로 계정을 요청한다 (가입 없음) */
+const CONTACT = 'midify@qucord.com'
+const CONTACT_HREF = `mailto:${CONTACT}?subject=${encodeURIComponent('midify 초대 요청')}`
+/** 아래 흐르는 띠. 영어만: 한글은 Instrument Serif에 글자가 없어 다른 글꼴로 섞여 보인다 */
+const MOODS = ['late-night drive', '2 a.m.', 'on repeat', 'rainy window', 'after hours', 'morning commute', 'side A', 'listen together', 'slow dance', 'river walk', 'sunday afternoon']
 
 const seoulTime = () =>
   new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date())
@@ -106,14 +110,16 @@ function LoginPage() {
 
   return (
     <div ref={root} class="landing h-app" classList={{ play, leaving: leaving() }}>
-      {/* 배경: 오로라 · 레코드판 · 그레인 · 비네팅 */}
-      <div class="aura" aria-hidden="true">
+      {/* 배경: 오로라 · 레코드판 · 그레인 · 비네팅. 카메라(들어갈 때 점으로 다가감) > 장면(천천히 다가가는 돌리) */}
+      <div class="camera" aria-hidden="true">
+      <div class="scene">
+      <div class="aura">
         <div class="orb orb-t" />
         <div class="orb orb-v" />
         <div class="orb orb-a" />
         <div class="orb orb-e" />
       </div>
-      <div class="vinyl-wrap max-md:!top-[-10%] max-md:!right-[-62vw] max-md:!w-[128vw]" aria-hidden="true">
+      <div class="vinyl-wrap max-md:!top-[-10%] max-md:!right-[-62vw] max-md:!w-[128vw]">
         <div class="vinyl">
           <div class="label" ref={label}>
             <svg viewBox="0 0 200 200">
@@ -129,6 +135,8 @@ function LoginPage() {
             </svg>
           </div>
         </div>
+      </div>
+      </div>
       </div>
       <div class="grain" aria-hidden="true" />
       <div class="vignette" aria-hidden="true" />
@@ -147,7 +155,7 @@ function LoginPage() {
 
         <main class="flex flex-1 flex-col justify-between gap-10 px-5 pt-[9vh] pb-6 md:flex-row md:items-end md:px-10 md:pt-0 md:pb-12">
           {/* 큰 제목 */}
-          <section class="md:mb-2 md:self-center md:pt-[6vh]">
+          <section class="title md:mb-2 md:self-center md:pt-[6vh]">
             <p class="r-fade mono mb-5 text-cream/55 md:mb-7" style={{ '--d': '0.2s' }}>
               No.01 — invite only
             </p>
@@ -228,7 +236,13 @@ function LoginPage() {
                   →
                 </span>
               </button>
-              <p class="mt-4 text-[12px] leading-relaxed text-cream/40">계정이 없으면 midify를 운영하는 친구에게 만들어 달라고 하세요.</p>
+              <p class="mt-4 text-[12.5px] leading-relaxed text-cream/50">
+                쓰고 싶다면{' '}
+                <a href={CONTACT_HREF} class="mail">
+                  {CONTACT}
+                </a>
+                으로 메일 주세요. 계정을 만들어 드려요.
+              </p>
             </form>
 
             <Show when={mac()}>
@@ -275,6 +289,12 @@ function LoginPage() {
         </footer>
       </div>
 
+      {/* 여는 장면 (처음 한 번): 검은 막이 가운데서 갈라져 시네마스코프 띠로 멈췄다가 걷힌다. 갈라질 때 틈으로 빛줄기 */}
+      <div class="letterbox" aria-hidden="true">
+        <i class="bar bar-t" />
+        <i class="bar bar-b" />
+        <i class="flare" />
+      </div>
       <div class="iris" aria-hidden="true" />
     </div>
   )
