@@ -65,6 +65,8 @@ iOS PWA는 백그라운드에서 `곡 끝 → src 교체 → play()`가 막히�
 > - iTunes KR 스토어는 음원 검색 결과가 0개(음원 미판매) → 검색은 US, 표시명만 KR lookup. **US 스토어에 없는 곡은 못 찾는다**
 > - 다운로드: ANDROID_VR·IOS 클라이언트는 PO 토큰 없이 처음 ~1MB 이후 403. **전체 다운로드가 되는 건 VISIONOS 하나뿐** → 막히면 PO 토큰 생성(bgutils-js 등, 키 없음)을 붙여야 한다
 > - youtubei.js는 YouTube 응답 변화를 늦게 따라간다 (이번 세션에서만 4번 어긋남: 노래 필터, 앨범 videoId, 영상 필터, 새 결과 레이아웃). yt-dlp보다 깨지기 쉬운 대신 외부 CLI가 필요 없다
+>
+> **막혔을 때 어떻게 알아채고 고치는지, 지금까지 막히고 뚫린 기록은 [docs/youtube.md](docs/youtube.md)**
 
 ## 개발
 
@@ -138,6 +140,7 @@ YouTube 요청은 집 회선에서 바로 나가므로 터널과 무관하다 (�
 - 맥 앱 자동 업데이트 (0.4부터): 배포할 때마다 빌드 번호(UTC yyyymmddHHMM)를 박고 앱 묶음(`midify-mac.aar`, Apple Archive)을 Ed25519로 서명해 같이 올린다. 깔린 앱은 켜고 15초 뒤·6시간마다 `GET /api/app/mac`의 build를 비교해, 새 빌드면 받아서 서명·sha256·번들 ID·빌드 번호·코드 서명을 확인한 뒤 끌 때 바꿔 끼운다 (설정·미니 플레이어의 '지금 다시 시작'으로 바로도). 받은 파일엔 격리 표시가 없어 '그래도 열기'를 다시 묻지 않는다. 서명 비밀 키는 이 맥의 `~/.config/midify/update-signing.key`(처음 배포 때 생김, `MIDIFY_UPDATE_KEY_FILE`로 바꿈)에만 있고 공개 키가 앱에 박힌다 → 공유 Pi의 파일이 바뀌어도 설치되지 않는다. **이 키를 잃어버리면** 깔린 앱이 새 업데이트를 거부하니 친구들은 dmg로 한 번 다시 받아야 한다 (백업해 둘 것). macOS '앱 관리' 보호가 바꿔 끼우기를 막으면 앱이 안내(시스템 설정 › 개인정보 보호 및 보안 › 앱 관리)와 dmg 받기를 보여 준다
 - 매칭 다시 맞추기: `ssh rpi 'cd ~/work/midify/apps/server && bun run rematch'` (보기) / `... rematch --apply` (적용)
 - 로그: `ssh rpi journalctl --user-unit midify -f` / 상태: `ssh rpi systemctl --user status midify midify-db`
+- 곡 받기(YouTube) 점검·막혔을 때 대응: [docs/youtube.md](docs/youtube.md) (일주일에 한 번 실패 기록 확인)
 - 관리자 비밀번호 재발급: `ssh -t rpi 'cd ~/work/midify/apps/server && bun run admin admin'`
 
 ## iPhone에서 먼저 확인할 것 (실기기, 홈 화면에 추가한 PWA, 잠금 상태)
