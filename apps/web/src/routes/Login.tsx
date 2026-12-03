@@ -30,10 +30,11 @@ function firstVisit() {
   return true
 }
 
-function LoginPage() {
+/** notice: 처음부터 보여 줄 말 (로그인 링크가 만료됐을 때 등, main.tsx) */
+function LoginPage(props: { notice?: string }) {
   const [username, setUsername] = createSignal('')
   const [password, setPassword] = createSignal('')
-  const [error, setError] = createSignal<string | null>(null)
+  const [error, setError] = createSignal<string | null>(props.notice ?? null)
   const [busy, setBusy] = createSignal(false)
   const [shake, setShake] = createSignal(false)
   const [leaving, setLeaving] = createSignal(false)
@@ -300,8 +301,8 @@ function LoginPage() {
   )
 }
 
-export function showLogin() {
+export function showLogin(notice?: string) {
   const root = document.getElementById('app')!
   root.textContent = ''
-  render(() => <LoginPage />, root)
+  render(() => <LoginPage notice={notice} />, root)
 }

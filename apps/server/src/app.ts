@@ -47,7 +47,7 @@ const web = new Elysia().get('/*', async ({ params, path, status, set }) => {
  * 기본은 잠금: /api·/hls는 이것들(헬스·로그인·맥 앱 받기) 말고 전부 로그인이 필요하다. 라우트 묶음마다 거는 denyAnonymous는 입력 검증 뒤에 돌아서,
  * 로그인 안 한 요청에 422(스키마 설명)를 돌려주거나 새 묶음에 깜빡 안 걸면 열린 채로 나간다 → 라우팅 전에 한 번 더 막는다
  */
-const PUBLIC_PATHS = new Set(['/api/health', '/api/auth/login', '/api/auth/logout', ...PUBLIC_DOWNLOADS])
+const PUBLIC_PATHS = new Set(['/api/health', '/api/auth/login', '/api/auth/link', '/api/auth/logout', ...PUBLIC_DOWNLOADS])
 
 export const app = new Elysia()
   .onRequest(async ({ request }) => {

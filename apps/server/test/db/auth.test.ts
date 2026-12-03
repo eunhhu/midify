@@ -2,8 +2,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { app } from '../../src/app.ts'
 import { generatePassword, resetLoginFailures, setPassword } from '../../src/auth.ts'
+import { eq } from 'drizzle-orm'
 import { db } from '../../src/db/client.ts'
-import { users } from '../../src/db/schema.ts'
+import { loginLinks, users } from '../../src/db/schema.ts'
 import { env } from '../../src/env.ts'
 import { addToQueue, stateFor } from '../../src/queue/service.ts'
 import { userById } from '../../src/users.ts'
@@ -227,9 +228,67 @@ describe('내 비밀번호 바꾸기', () => {
   })
 })
 
+describe('로그인 링크', () => {
+  const useLink = (c: ReturnType<typeof client>, token: string) => c.post('/api/auth/link', { token })
+
+  test('발급하면 링크 토큰도 온다 → 누르면 그 사람으로 로그인(쿠키), 두 번째는 401', async () => {
+    const made = await admin.post('/api/admin/users', { username: `link-${suffix}` })
+    expect(made.data.loginToken).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    const phone = client()
+    const r = await useLink(phone, made.data.loginToken)
+    expect(r.status).toBe(200)
+    expect(r.setCookie).toContain('HttpOnly')
+    expect(r.data.user.identity).toBe(`link-${suffix}`)
+    expect((await phone.get('/api/me')).data.identity).toBe(`link-${suffix}`)
+    // 비밀번호는 그대로 쓸 수 있다
+    expect((await client().login(`link-${suffix}`, made.data.password)).status).toBe(200)
+
+    const again = await useLink(client(), made.data.loginToken)
+    expect(again.status).toBe(401)
+    expect(again.data.error).toBe('bad_link')
+  })
+
+  test('비밀번호 재발급: 예전 링크는 무효, 새 링크만', async () => {
+    const made = await admin.post('/api/admin/users', { username: `relink-${suffix}` })
+    const r = await admin.post(`/api/admin/users/${made.data.user.id}/password`)
+    expect(r.data.loginToken).toBeTruthy()
+    expect(r.data.loginToken).not.toBe(made.data.loginToken)
+    expect((await useLink(client(), made.data.loginToken)).status).toBe(401)
+    expect((await useLink(client(), r.data.loginToken)).status).toBe(200)
+  })
+
+  test('만료된 링크·지운 계정의 링크·엉뚱한 토큰은 401', async () => {
+    const old = await admin.post('/api/admin/users', { username: `stale-${suffix}` })
+    await db.update(loginLinks).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(loginLinks.userId, old.data.user.id))
+    expect((await useLink(client(), old.data.loginToken)).status).toBe(401)
+
+    const gone = await admin.post('/api/admin/users', { username: `gone-${suffix}` })
+    expect((await admin.del(`/api/admin/users/${gone.data.user.id}`)).status).toBe(200)
+    expect((await useLink(client(), gone.data.loginToken)).status).toBe(401)
+
+    expect((await useLink(client(), 'short')).status).toBe(401)
+    expect((await useLink(client(), 'x'.repeat(43))).status).toBe(401)
+  })
+
+  test('같은 링크를 동시에 눌러도 한쪽만 로그인된다', async () => {
+    const made = await admin.post('/api/admin/users', { username: `race-${suffix}` })
+    const results = await Promise.all([1, 2, 3, 4].map(() => useLink(client(), made.data.loginToken)))
+    expect(results.map((r) => r.status).sort()).toEqual([200, 401, 401, 401])
+  })
+
+  test('엉뚱한 토큰을 계속 넣으면 그 IP는 잠시 막힌다 (맞는 링크여도)', async () => {
+    const made = await admin.post('/api/admin/users', { username: `guesslink-${suffix}` })
+    for (let i = 0; i < 30; i++) await useLink(client(), `${'g'.repeat(40)}${i}`)
+    const blocked = await useLink(client(), made.data.loginToken)
+    expect(blocked.status).toBe(429)
+    resetLoginFailures()
+    expect((await useLink(client(), made.data.loginToken)).status).toBe(200) // 막혀 있는 동안 쓰이지 않았다
+  })
+})
+
 describe('모든 경로', () => {
   test('로그인 안 하면 health·login·logout·맥 앱 받기·업데이트 말고는 전부 401 (새로 추가한 경로가 열린 채로 나가지 않게)', async () => {
-    const open = new Set(['GET /api/health', 'POST /api/auth/login', 'POST /api/auth/logout', 'GET /api/app/mac', 'GET /api/download/mac', 'GET /api/download/mac-update'])
+    const open = new Set(['GET /api/health', 'POST /api/auth/login', 'POST /api/auth/link', 'POST /api/auth/logout', 'GET /api/app/mac', 'GET /api/download/mac', 'GET /api/download/mac-update'])
     const holes: string[] = []
     let checked = 0
     for (const r of app.routes) {

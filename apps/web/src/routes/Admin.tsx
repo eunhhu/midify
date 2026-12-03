@@ -1,14 +1,20 @@
-/** 계정 관리 (관리자만): 친구에게 아이디·비밀번호 발급, 비밀번호 재발급, 삭제. 비밀번호는 발급할 때 한 번만 보인다 */
+/**
+ * 계정 관리 (관리자만): 친구에게 아이디·비밀번호 발급, 비밀번호 재발급, 삭제. 비밀번호는 발급할 때 한 번만 보인다.
+ * 발급·재발급하면 누르기만 하면 로그인되는 1회용 링크(lib/loginLink.ts)도 같이 받아 복사할 때 넣는다
+ */
 import KeyRound from 'lucide-solid/icons/key-round'
 import X from 'lucide-solid/icons/x'
 import { createSignal, For, Show } from 'solid-js'
 import { PageTitle } from '../components/Shelf.tsx'
 import { api, unwrap } from '../lib/api.ts'
 import { me } from '../lib/library.ts'
+import { loginLinkUrl } from '../lib/loginLink.ts'
 import { createQ, queryClient } from '../lib/query.ts'
 import { askConfirm, toast, toastError } from '../lib/ui.ts'
 
-type Issued = { username: string; password: string; isNew: boolean }
+/** loginToken: 1회용 로그인 링크 토큰 (7일). 예전 서버면 없다 */
+type Issued = { username: string; password: string; isNew: boolean; loginToken?: string }
+const linkOf = (i: Issued) => (i.loginToken ? loginLinkUrl(location.origin, i.loginToken) : null)
 
 const seenFmt = new Intl.RelativeTimeFormat('ko', { numeric: 'auto' })
 function seen(iso: string | null, devices: number) {
@@ -53,7 +59,7 @@ export function AdminPage() {
     setFormError(null)
     try {
       const r = await unwrap(api.admin.users.post({ username: id, name: name().trim() || undefined }))
-      setIssued({ username: r.user.identity, password: r.password, isNew: true })
+      setIssued({ username: r.user.identity, password: r.password, isNew: true, loginToken: r.loginToken })
       setUsername('')
       setName('')
       void reload()
@@ -73,7 +79,7 @@ export function AdminPage() {
     if (!ok) return
     try {
       const r = await unwrap(api.admin.users({ id: String(u.id) }).password.post())
-      setIssued({ username: u.identity, password: r.password, isNew: false })
+      setIssued({ username: u.identity, password: r.password, isNew: false, loginToken: r.loginToken })
       void reload()
     } catch (err) {
       toastError(err)
@@ -99,7 +105,16 @@ export function AdminPage() {
   }
 
   const copy = async (i: Issued) => {
-    const text = `midify 계정\n주소: ${location.origin}\n아이디: ${i.username}\n비밀번호: ${i.password}`
+    const link = linkOf(i)
+    const text = [
+      'midify 계정',
+      ...(link
+        ? [`바로 로그인: ${link}`, '(7일 안에 한 번만 쓸 수 있어요. 아이폰은 홈 화면에 추가한 앱에서 아래 아이디·비밀번호로 로그인해요)', '']
+        : []),
+      `주소: ${location.origin}`,
+      `아이디: ${i.username}`,
+      `비밀번호: ${i.password}`,
+    ].join('\n')
     if (await copyText(text)) toast('복사했어요')
     else toast('복사하지 못했어요. 직접 골라서 복사해 주세요', { tone: 'error' })
   }
@@ -134,6 +149,19 @@ export function AdminPage() {
                   <dd class="font-mono text-[15px] font-semibold select-all" data-testid="issued-password">
                     {i().password}
                   </dd>
+                  <Show when={linkOf(i())}>
+                    {(link) => (
+                      <>
+                        <dt class="text-dim">로그인 링크</dt>
+                        <dd class="min-w-0">
+                          <div class="truncate font-mono text-[13px] text-dim select-all" data-testid="issued-link">
+                            {link()}
+                          </div>
+                          <div class="text-xs text-faint">누르면 바로 로그인돼요 · 7일 안에 한 번</div>
+                        </dd>
+                      </>
+                    )}
+                  </Show>
                 </dl>
                 <div class="mt-3 flex flex-wrap items-center gap-3">
                   <button class="rounded-lg bg-fg px-3 py-1.5 text-sm font-semibold text-bg" onClick={() => void copy(i())}>

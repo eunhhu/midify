@@ -18,6 +18,7 @@ import { createSignal, For, type JSX, onCleanup, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { Wordmark } from '../components/Brand.tsx'
 import { type Browser, detectBrowser, detectOS, IN_APP, type InstallPrompt, onInstallPrompt, type OS } from '../lib/platform.ts'
+import { linkToken, loginLinkUrl } from '../lib/loginLink.ts'
 import './landing.css'
 
 type Icon = (p: { class?: string }) => JSX.Element
@@ -238,11 +239,17 @@ function pick(os: OS, b: Browser): GuideId {
   )
 }
 
-/** 앱 안 브라우저에서 바깥 브라우저로 */
+/** 넘겨줄 주소: 로그인 링크로 들어왔으면(아직 안 쓴 토큰이 주소에 남아 있으면) 그 링크째로 */
+function hereUrl() {
+  const token = linkToken()
+  return token ? loginLinkUrl(location.origin, token) : location.origin + '/'
+}
+
+/** 앱 안 브라우저에서 바깥 브라우저로 (안드로이드 intent는 # 자리를 쓰므로 로그인 토큰은 ?login= 으로) */
 function externalUrl(b: Browser, os: OS): string | null {
-  const here = location.origin + '/'
-  if (b === 'kakao') return `kakaotalk://web/openExternal?url=${encodeURIComponent(here)}`
-  if (os === 'android') return `intent://${location.host}/#Intent;scheme=https;package=com.android.chrome;end`
+  if (b === 'kakao') return `kakaotalk://web/openExternal?url=${encodeURIComponent(hereUrl())}`
+  const token = linkToken()
+  if (os === 'android') return `intent://${location.host}/${token ? `?login=${token}` : ''}#Intent;scheme=https;package=com.android.chrome;end`
   return null
 }
 
@@ -255,6 +262,8 @@ function InstallPage() {
   const [installed, setInstalled] = createSignal(false)
   const [copied, setCopied] = createSignal(false)
   const ext = externalUrl(browser, os)
+  // 아이폰의 홈 화면 앱은 사파리와 저장소가 따로라 링크 로그인이 넘어가지 않는다 → 앱에서 한 번 로그인하라고 미리 알려 준다
+  const relogin = os === 'ios' && !!linkToken() && !IN_APP.includes(browser)
 
   onCleanup(
     onInstallPrompt((s) => {
@@ -273,7 +282,7 @@ function InstallPage() {
   }
 
   const copy = async () => {
-    const url = location.origin + '/'
+    const url = hereUrl()
     try {
       await navigator.clipboard.writeText(url)
     } catch {
@@ -330,6 +339,11 @@ function InstallPage() {
         <p class="mt-2 text-[14px] leading-relaxed text-cream/60">
           폰에선 midify를 앱으로만 열어요. 30초면 돼요 — 화면을 꺼도 이어지는 재생, 잠금 화면 컨트롤, 꽉 찬 화면은 앱에서만 제대로 돼요.
         </p>
+        <Show when={relogin}>
+          <p class="mt-3 text-[14px] leading-relaxed text-[#d7ff3a]/85">
+            설치한 앱을 처음 열면 한 번만 로그인해 주세요. 링크와 같이 받은 아이디·비밀번호를 쓰면 돼요.
+          </p>
+        </Show>
 
         <Show when={installed()}>
           <div class="glass mt-6 flex items-center gap-3 rounded-[22px] p-4 text-[15px]" role="status">

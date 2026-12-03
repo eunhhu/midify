@@ -1,6 +1,32 @@
 import AppKit
 import SwiftUI
 
+/// 방금 발급한 계정 (지금 한 번만 보여준다). loginToken이 있으면 누르기만 하면 로그인되는 링크도 같이 보낸다
+private struct IssuedAccount {
+    let username: String
+    let password: String
+    let isNew: Bool
+    let loginToken: String?
+
+    /// 웹 주소/#login=토큰 (웹 lib/loginLink.ts와 같은 모양. # 뒤라 채팅 앱 미리보기가 먼저 써 버리지 않는다)
+    var link: String? {
+        guard let loginToken else { return nil }
+        var origin = Settings.serverURL.absoluteString
+        while origin.hasSuffix("/") { origin.removeLast() }
+        return "\(origin)/#login=\(loginToken)"
+    }
+
+    /// 친구에게 보낼 글 (웹 계정 관리의 '복사해서 보내기'와 같은 내용)
+    var message: String {
+        var lines = ["midify 계정"]
+        if let link {
+            lines += ["바로 로그인: \(link)", "(7일 안에 한 번만 쓸 수 있어요. 아이폰은 홈 화면에 추가한 앱에서 아래 아이디·비밀번호로 로그인해요)", ""]
+        }
+        lines += ["주소: \(Settings.serverURL.absoluteString)", "아이디: \(username)", "비밀번호: \(password)"]
+        return lines.joined(separator: "\n")
+    }
+}
+
 /// 계정 관리 (관리자만): 친구에게 아이디·비밀번호 발급, 비밀번호 재발급, 삭제. 웹의 /admin과 같은 화면
 struct AdminView: View {
     @Environment(AppStore.self) private var store
@@ -10,8 +36,8 @@ struct AdminView: View {
     @State private var name = ""
     @State private var busy = false
     @State private var formError: String?
-    /// 방금 발급한 아이디·비밀번호 (지금 한 번만 보여준다)
-    @State private var issued: (username: String, password: String, isNew: Bool)?
+    /// 방금 발급한 아이디·비밀번호·로그인 링크 (지금 한 번만 보여준다)
+    @State private var issued: IssuedAccount?
 
     var body: some View {
         ScrollView {
@@ -61,7 +87,7 @@ struct AdminView: View {
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
     }
 
-    private func issuedCard(_ i: (username: String, password: String, isNew: Bool)) -> some View {
+    private func issuedCard(_ i: IssuedAccount) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Image(systemName: "key.fill").foregroundStyle(Color(hex: 0xC6FF3D))
@@ -79,13 +105,23 @@ struct AdminView: View {
                     Text(i.password).font(.system(size: 15, weight: .semibold, design: .monospaced)).textSelection(.enabled)
                         .accessibilityIdentifier("admin-issued-password")
                 }
+                if let link = i.link {
+                    GridRow(alignment: .firstTextBaseline) {
+                        Text("로그인 링크").foregroundStyle(Theme.dim)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(link).font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.dim)
+                                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                                .accessibilityIdentifier("admin-issued-link")
+                            Text("누르면 바로 로그인돼요 · 7일 안에 한 번").font(.pd(12)).foregroundStyle(Theme.faint)
+                        }
+                    }
+                }
             }
             .font(.pd(14))
             HStack(spacing: 8) {
                 Button("복사해서 보내기") {
-                    let text = "midify 계정\n서버: \(Settings.serverURL.absoluteString)\n아이디: \(i.username)\n비밀번호: \(i.password)"
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
+                    NSPasteboard.general.setString(i.message, forType: .string)
                     store.toast("복사했어요")
                 }
                 .buttonStyle(SolidButton())
@@ -178,7 +214,7 @@ struct AdminView: View {
             defer { busy = false }
             do {
                 let r = try await APIClient.current.createUser(username: id, name: name.trimmingCharacters(in: .whitespaces).isEmpty ? nil : name)
-                issued = (r.user.identity, r.password, true)
+                issued = IssuedAccount(username: r.user.identity, password: r.password, isNew: true, loginToken: r.loginToken)
                 username = ""
                 name = ""
                 await load()
@@ -196,8 +232,8 @@ struct AdminView: View {
         )
         guard ok else { return }
         do {
-            let password = try await APIClient.current.resetPassword(userId: u.id)
-            issued = (u.identity, password, false)
+            let r = try await APIClient.current.resetPassword(userId: u.id)
+            issued = IssuedAccount(username: u.identity, password: r.password, isNew: false, loginToken: r.loginToken)
             await load()
         } catch { store.toastError(error) }
     }

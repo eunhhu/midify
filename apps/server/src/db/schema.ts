@@ -63,6 +63,23 @@ export const sessions = pgTable(
   (t) => [index('sessions_user_idx').on(t.userId)],
 )
 
+/**
+ * 로그인 링크: 관리자가 계정을 발급·재발급할 때 같이 만든다. 누르면 바로 로그인되고, 한 번 쓰면 지운다.
+ * 토큰 원문은 링크(# 뒤)에만 있고 여기엔 SHA-256만. 사람마다 하나 (새로 만들면 예전 건 지운다)
+ */
+export const loginLinks = pgTable(
+  'login_links',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('login_links_user_idx').on(t.userId)],
+)
+
 /** iTunes 메타데이터 (정본) */
 export const tracks = pgTable('tracks', {
   id: serial('id').primaryKey(),

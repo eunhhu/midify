@@ -237,14 +237,15 @@ struct APIClient: Sendable {
     // MARK: - 관리자 (계정 발급)
 
     func adminUsers() async throws -> [AdminUser] { try await get("/api/admin/users") }
-    struct Issued: Decodable { let user: Me; let password: String }
+    /// loginToken: 누르면 바로 로그인되는 1회용 링크 토큰 (7일, 웹 lib/loginLink.ts). 예전 서버면 nil
+    struct Issued: Decodable { let user: Me; let password: String; let loginToken: String? }
     private struct NewUser: Encodable { let username: String; let name: String? }
     func createUser(username: String, name: String?) async throws -> Issued {
         try await call("POST", "/api/admin/users", NewUser(username: username, name: name))
     }
-    private struct NewPassword: Decodable { let password: String }
-    func resetPassword(userId: Int) async throws -> String {
-        try await call("POST", "/api/admin/users/\(userId)/password", as: NewPassword.self).password
+    struct NewPassword: Decodable { let password: String; let loginToken: String? }
+    func resetPassword(userId: Int) async throws -> NewPassword {
+        try await call("POST", "/api/admin/users/\(userId)/password", as: NewPassword.self)
     }
     func deleteUser(_ userId: Int) async throws { _ = try await call("DELETE", "/api/admin/users/\(userId)", as: Ok.self) }
 

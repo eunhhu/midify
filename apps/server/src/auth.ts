@@ -2,11 +2,12 @@
  * 계정·로그인: 관리자가 아이디와 비밀번호를 발급하고, 친구는 그걸로 로그인한다 (가입 없음).
  * - 비밀번호: Bun.password (argon2id). 발급하는 비밀번호는 서버가 만든다 (읽기 쉬운 12자)
  * - 세션: 로그인하면 무작위 토큰을 주고 DB엔 SHA-256만. 웹은 HttpOnly 쿠키, 맥 앱은 같은 쿠키를 직접 붙인다
+ * - 로그인 링크: 발급할 때 같이 주는 1회용 토큰 (#login=…). 누르면 비밀번호 없이 세션을 받는다
  * - 무차별 대입: 아이디별·IP별 실패 횟수 제한 (해시 계산 전에 막는다)
  */
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, gt, lt, or, sql } from 'drizzle-orm'
 import { db } from './db/client.ts'
-import { sessions, users } from './db/schema.ts'
+import { loginLinks, sessions, users } from './db/schema.ts'
 import { invalidateUser, userById, userByIdentity, type User } from './users.ts'
 
 export const SESSION_COOKIE = 'midify_session'
@@ -43,14 +44,18 @@ const sessionCache = new Map<string, { at: number; userId: number }>()
 const SESSION_TTL = 30_000
 const TOUCH_EVERY = 10 * 60_000
 
+const randomToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
+/** 세션·링크 토큰은 base64url 43자. 이 범위를 벗어나면 DB를 보지 않는다 */
+const plausible = (token: string) => token.length >= 20 && token.length <= 100
+
 export async function createSession(userId: number, client: string | null): Promise<string> {
-  const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
+  const token = randomToken()
   await db.insert(sessions).values({ tokenHash: sha256(token), userId, client: client?.slice(0, 200) ?? null })
   return token
 }
 
 export async function userForToken(token: string): Promise<User | null> {
-  if (token.length < 20 || token.length > 100) return null
+  if (!plausible(token)) return null
   const hash = sha256(token)
   const hit = sessionCache.get(hash)
   let userId = hit && Date.now() - hit.at < SESSION_TTL ? hit.userId : null
@@ -76,9 +81,10 @@ export async function deleteSession(token: string) {
   await db.delete(sessions).where(eq(sessions.tokenHash, hash))
 }
 
-/** 비밀번호 재발급·계정 삭제: 그 사람의 모든 기기를 바로 로그아웃 */
+/** 비밀번호 재발급·계정 삭제: 그 사람의 모든 기기를 바로 로그아웃 (아직 안 쓴 로그인 링크도 같이 무효) */
 export async function revokeSessions(user: Pick<User, 'id' | 'identity'>) {
   await db.delete(sessions).where(eq(sessions.userId, user.id))
+  await db.delete(loginLinks).where(eq(loginLinks.userId, user.id))
   for (const [hash, e] of sessionCache) if (e.userId === user.id) sessionCache.delete(hash)
   invalidateUser(user)
 }
@@ -122,6 +128,43 @@ export async function checkLogin(username: string, password: string, ip: string)
     return null
   }
   failures.delete(`u:${id}`)
+  return user
+}
+
+// ---- 로그인 링크
+
+/** 링크를 받고 바로 못 누를 수도 있으니 넉넉히 */
+export const LOGIN_LINK_TTL = 7 * 24 * 60 * 60_000
+
+/**
+ * 계정 발급·비밀번호 재발급 때 같이: 누르면 바로 로그인되는 1회용 링크의 토큰.
+ * 사람마다 하나만 (예전 링크는 지운다). 비밀번호를 바꾸면(setPassword) 지워지므로 그 뒤에 만든다
+ */
+export async function createLoginLink(userId: number): Promise<string> {
+  const token = randomToken()
+  await db.delete(loginLinks).where(or(eq(loginLinks.userId, userId), lt(loginLinks.expiresAt, new Date())))
+  await db.insert(loginLinks).values({ tokenHash: sha256(token), userId, expiresAt: new Date(Date.now() + LOGIN_LINK_TTL) })
+  return token
+}
+
+/**
+ * 링크로 로그인: 맞으면 그 자리에서 지우고(한 번만) 사용자, 만료·이미 씀·없음이면 null.
+ * 지우면서 꺼내므로 같은 링크를 동시에 눌러도 한쪽만 성공한다. 틀린 토큰은 IP별 실패로 센다
+ */
+export async function consumeLoginLink(token: string, ip: string): Promise<User | null> {
+  const wait = blockedFor(`ip:${ip}`, MAX_PER_IP)
+  if (wait > 0) throw new LoginBlockedError(wait)
+  const [row] = plausible(token)
+    ? await db
+        .delete(loginLinks)
+        .where(and(eq(loginLinks.tokenHash, sha256(token)), gt(loginLinks.expiresAt, new Date())))
+        .returning({ userId: loginLinks.userId })
+    : []
+  const user = row ? await userById(row.userId) : null
+  if (!user) {
+    fail(`ip:${ip}`)
+    return null
+  }
   return user
 }
 

@@ -76,6 +76,13 @@ export function detectBrowser(): Browser {
 
 export const IN_APP: Browser[] = ['kakao', 'naver', 'instagram', 'facebook', 'line', 'daum']
 
+/**
+ * 이 브라우저 탭에서 로그인해 두면 설치한 홈 화면 앱도 그 로그인을 쓰는지: 안드로이드의 진짜 브라우저 (같은 쿠키).
+ * 아이폰의 홈 화면 앱은 사파리와 저장소가 따로고, 앱 안 브라우저(카톡 등)는 바깥 브라우저로 넘어가야 한다
+ */
+export const sharesLoginWithInstalledApp = () =>
+  detectOS() === 'android' && (['chrome', 'samsung', 'edge', 'firefox', 'whale', 'opera'] as Browser[]).includes(detectBrowser())
+
 /** 크롬 계열의 '앱 설치' 창. 일찍 오기도 해서 main.tsx가 시작하자마자 잡아 둔다 */
 export interface InstallPrompt extends Event {
   prompt: () => Promise<void>
