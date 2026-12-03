@@ -240,3 +240,15 @@ struct ChipStyle: ButtonStyle {
             .contentShape(Capsule())
     }
 }
+
+/// 채운 버튼 (관리 화면의 발급·저장)
+struct SolidButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.pd(14, .semibold))
+            .foregroundStyle(Theme.bg)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.fg))
+            .opacity(configuration.isPressed ? 0.8 : 1)
+    }
+}

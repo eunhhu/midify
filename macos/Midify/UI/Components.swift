@@ -237,7 +237,7 @@ struct PageTitle<Right: View>: View {
             Spacer(minLength: 0)
             right
         }
-        .padding(.horizontal, 32).padding(.top, 40).padding(.bottom, 16)
+        .padding(.horizontal, 32).padding(.top, 56).padding(.bottom, 16) // 56: 창 맨 위 도구 막대(뒤로 단추) 아래
     }
 }
 

@@ -35,7 +35,7 @@ struct NowView: View {
                         Color.clear.frame(width: 40, height: 40)
                     }
                 }
-                .padding(.horizontal, 32).padding(.top, 28).padding(.bottom, 12)
+                .padding(.horizontal, 32).padding(.top, 52).padding(.bottom, 12) // 52: 창 맨 위 도구 막대(신호등·뒤로) 아래
 
                 if let item {
                     HStack(alignment: .center, spacing: 56) {

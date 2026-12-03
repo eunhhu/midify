@@ -1,10 +1,15 @@
 import SwiftUI
 
-/// 창 전체: 사이드바 | 본문 | (오른쪽 패널) / 아래 플레이어 바. 재생 화면은 위에 덮는다 (웹 데스크톱 레이아웃과 같음)
+/// 창 전체: 맥 기본 분할 보기(사이드바 | 본문 | 오른쪽 패널) / 아래 플레이어 바. 재생 화면은 위에 덮는다
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var mainWidth: CGFloat = 1000
+    @State private var columns: NavigationSplitViewVisibility = .all
+    /// 확인·이름 입력 알림창: 떠 있는지(SwiftUI가 닫을 때 직접 끈다)와 입력한 글자
+    @State private var promptShown = false
+    @State private var promptText = ""
 
     var body: some View {
         ZStack {
@@ -19,16 +24,6 @@ struct RootView: View {
         .background(Theme.bg)
         .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .top) { WindowDragArea().frame(height: 28).ignoresSafeArea(.container, edges: .top) }
-        .overlay(alignment: .topLeading) {
-            // 뒤로: 제목 막대 띠 안, 사이드바 바로 오른쪽. 창 옮기기 영역보다 위에 둬야 눌린다
-            if inApp && store.canGoBack && !store.showNow && store.prompt == nil {
-                BackButton { store.back() }
-                    .padding(.leading, 252).padding(.top, 2)
-                    .ignoresSafeArea(.container, edges: .top)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.15), value: store.canGoBack)
         .animation(.easeOut(duration: 0.2), value: store.needsLogin)
         .foregroundStyle(Theme.fg)
         .font(.pd(14))
@@ -36,35 +31,98 @@ struct RootView: View {
         .preferredColorScheme(.dark)
         .task {
             store.openMainWindow = { [openWindow] in openWindow(id: "main") }
+            store.openSettingsWindow = { [openSettings] in openSettings() }
             await store.bootstrap()
         }
     }
 
     private var app: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
+            NavigationSplitView(columnVisibility: $columns) {
                 Sidebar()
-                main
-                if let panel = store.panel {
-                    SidePanel(panel: panel)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
+                    // 크게 보기는 창 전체를 덮는다: 도구 막대 단추(사이드바 접기·뒤로)가 그 위에 떠 보이지 않게 뺀다.
+                    // 막대 자체는 남겨 신호등 자리가 움직이지 않게
+                    .toolbar(removing: store.showNow ? .sidebarToggle : nil)
+            } detail: {
+                HStack(spacing: 0) {
+                    main
+                    if let panel = store.panel {
+                        SidePanel(panel: panel)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
                 }
+                .background(Theme.bg)
+                .ignoresSafeArea(.container, edges: .top) // 도구 막대 밑까지 그린다 (웹처럼 위 끝까지 그라데이션)
+                // 뒤로: 맥 앱처럼 본문 위 도구 막대 맨 앞 (Finder·음악 앱 자리). 갈 곳이 없으면 흐리게, 크게 보기에선 그걸 닫는다
+                .toolbar { backItem }
             }
             PlayerBar()
         }
         .background(Theme.bg)
         .overlay {
             if store.showNow {
-                NowView().transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
+                NowView()
+                    .ignoresSafeArea(.container, edges: .top)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
             }
         }
-        .ignoresSafeArea(.container, edges: .top) // 제목 막대 자리까지 그린다 (웹처럼 위 끝까지 그라데이션)
         .overlay(alignment: .bottom) { ToastHost().padding(.bottom, 100) }
-        .overlay { PromptHost() }
         .background { EscapeKey() }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: store.showNow)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: store.panel)
         .sheet(isPresented: Bindable(store).showShortcuts) { ShortcutHelp() }
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        // 확인·이름 입력: 맥 기본 알림창. 버튼이 답하고, 버튼 없이 닫히면 취소로 친다
+        .alert(store.prompt?.title ?? "", isPresented: $promptShown, presenting: store.prompt) { p in
+            if case .text(_, let placeholder) = p.kind {
+                TextField(placeholder, text: $promptText)
+                    .accessibilityIdentifier("prompt-field")
+            }
+            Button("취소", role: .cancel) { finishPrompt(nil) }
+            Button(p.confirm, role: p.isDanger ? .destructive : nil) { finishPrompt(promptText) }
+                .accessibilityIdentifier("prompt-confirm")
+        } message: { p in
+            if let m = p.message { Text(m) }
+        }
+        .onChange(of: store.prompt?.id) {
+            if case .text(let initial, _) = store.prompt?.kind { promptText = initial } else { promptText = "" }
+            promptShown = store.prompt != nil
+        }
+        .onChange(of: promptShown) { _, shown in
+            guard !shown, let id = store.prompt?.id else { return }
+            // 버튼을 눌러 닫혔으면 그 버튼이 이미 답했다. 다음 차례에도 같은 창이 남아 있으면 버튼 없이 닫힌 것
+            DispatchQueue.main.async { if store.prompt?.id == id { finishPrompt(nil) } }
+        }
+    }
+
+    /// 뒤로 단추 자리. 크게 보기에선 단추를 빼되 막대가 비어 접히지 않게 투명한 1pt를 둔다 (접히면 신호등이 위로 튄다).
+    /// 맥OS 26은 막대 단추마다 유리 바탕을 깔아서 그 1pt가 세로줄로 보이니 바탕을 끈다
+    @ToolbarContentBuilder private var backItem: some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .navigation) { backButton }
+                .sharedBackgroundVisibility(store.showNow ? .hidden : .automatic)
+        } else {
+            ToolbarItem(placement: .navigation) { backButton }
+        }
+    }
+
+    @ViewBuilder private var backButton: some View {
+        if store.showNow {
+            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+        } else {
+            Button { store.back() } label: { Image(systemName: "chevron.left") }
+                .disabled(!store.canGoBack || store.prompt != nil)
+                .help("뒤로 (⌘[)")
+                .accessibilityLabel("뒤로")
+                .accessibilityIdentifier("back")
+        }
+    }
+
+    private func finishPrompt(_ value: String?) {
+        guard let p = store.prompt else { return }
+        store.prompt = nil
+        p.resume(value)
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -87,7 +145,6 @@ struct RootView: View {
         case .library: LibraryView()
         case .liked: LikedView()
         case .playlist(let id): PlaylistView(id: id)
-        case .settings: SettingsView()
         case .admin: AdminView()
         case .queue:
             ScrollView {
@@ -116,27 +173,6 @@ private struct EscapeKey: View {
             .opacity(0)
             .accessibilityHidden(true)
         }
-    }
-}
-
-/// 뒤로 가기 (⌘[). 제목 막대 높이에 맞춘 둥근 칩
-struct BackButton: View {
-    let action: () -> Void
-    @State private var hovering = false
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "chevron.left")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(hovering ? Theme.fg : Theme.dim)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(Color.white.opacity(hovering ? 0.14 : 0.07)))
-                .contentShape(Circle())
-        }
-        .buttonStyle(PressStyle(pressed: 0.9))
-        .onHover { hovering = $0 }
-        .help("뒤로 (⌘[)")
-        .accessibilityLabel("뒤로")
-        .accessibilityIdentifier("back")
     }
 }
 
@@ -213,74 +249,5 @@ struct ToastHost: View {
             }
         }
         .allowsHitTesting(false)
-    }
-}
-
-/// 이름 입력 · 삭제 확인 (웹 DialogHost)
-struct PromptHost: View {
-    @Environment(AppStore.self) private var store
-    @State private var text = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        if let p = store.prompt {
-            ZStack {
-                Color.black.opacity(0.55).ignoresSafeArea().onTapGesture { finish(nil) }
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(p.title).font(.pd(17, .semibold))
-                    if let m = p.message { Text(m).font(.pd(14)).foregroundStyle(Theme.dim) }
-                    if case .text(_, let placeholder) = p.kind {
-                        TextField(placeholder, text: $text)
-                            .textFieldStyle(.plain)
-                            .font(.pd(15))
-                            .padding(.horizontal, 12).padding(.vertical, 9)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.raise))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(focused ? Theme.accent : Theme.line))
-                            .focused($focused)
-                            .onSubmit { finish(text) }
-                            .accessibilityIdentifier("prompt-field")
-                    }
-                    HStack(spacing: 8) {
-                        Spacer()
-                        Button { finish(nil) } label: {
-                            Text("취소").font(.pd(14, .medium)).padding(.horizontal, 14).padding(.vertical, 7)
-                                .background(Capsule().fill(Theme.chip)).contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.cancelAction)
-                        Button { finish(text) } label: {
-                            Text(p.confirm).font(.pd(14, .semibold))
-                                .foregroundStyle(isDanger(p) ? .white : Theme.bg)
-                                .padding(.horizontal, 14).padding(.vertical, 7)
-                                .background(Capsule().fill(isDanger(p) ? Theme.danger : Theme.fg)).contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.defaultAction)
-                        .accessibilityIdentifier("prompt-confirm")
-                    }
-                }
-                .padding(20)
-                .frame(width: 380)
-                .background(RoundedRectangle(cornerRadius: 16).fill(Theme.panel))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
-                .shadow(color: .black.opacity(0.5), radius: 30, y: 12)
-            }
-            .onAppear {
-                if case .text(let initial, _) = p.kind { text = initial } else { text = "" }
-                focused = true
-            }
-            .onExitCommand { finish(nil) }
-        }
-    }
-
-    private func isDanger(_ p: Prompt) -> Bool {
-        if case .confirm(let d) = p.kind { return d }
-        return false
-    }
-
-    private func finish(_ value: String?) {
-        guard let p = store.prompt else { return }
-        store.prompt = nil
-        p.resume(value)
     }
 }

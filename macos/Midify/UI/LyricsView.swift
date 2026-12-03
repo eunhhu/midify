@@ -6,6 +6,8 @@ import SwiftUI
 /// - 줄이 바뀔 때 → 부드럽게 따라감
 /// - 사용자가 스크롤하면 그동안은 안 따라가고, 손을 뗀 지 4초 뒤 지금 줄로 돌아감
 /// - 일반 가사는 따라갈 줄이 없으니 사용자가 둔 위치 그대로 (곡이 바뀔 때만 맨 위로)
+/// - 재생 위치 막대를 끄는 중이면 놓을 자리의 줄로 바로 따라가고(강조색), 손으로 스크롤해 둔 건 버린다.
+///   보이는 동안 줄 시각을 store에 알려 막대가 그 줄에 붙게 한다 (웹 player/scrub.ts)
 struct LyricsView: View {
     @Environment(AppStore.self) private var store
     var big = false
@@ -13,12 +15,17 @@ struct LyricsView: View {
     @State private var loading = false
     @State private var userScrolling = false
     @State private var resume: Task<Void, Never>?
+    /// store.lyricTimes에 등록하는 열쇠 (가사 화면이 둘 떠 있을 수 있다: 오른쪽 패널, 크게 보기)
+    @State private var sourceId = UUID()
+    /// 읽어 둔 싱크 가사 (막대를 끄는 동안 화면이 자주 다시 그려져도 LRC를 매번 다시 읽지 않게)
+    @State private var parsed = ParsedLrc()
 
     private var trackId: Int? { store.engine.currentItem?.trackId }
 
     var body: some View {
-        let lines = lyrics?.synced.map(parseLrc) ?? []
-        let current = activeLine(lines, store.engine.position)
+        let lines = parsed.lines(lyrics?.synced)
+        let scrubbing = store.scrubTarget != nil
+        let current = activeLine(lines, store.scrubTarget ?? store.engine.position)
         ScrollViewReader { proxy in
             ScrollView {
                 Group {
@@ -33,7 +40,7 @@ struct LyricsView: View {
                                     Text(l.text.isEmpty ? "♪" : l.text)
                                         .font(.pd(big ? 30 : 18, .semibold))
                                         .lineSpacing(2)
-                                        .foregroundStyle(i == current ? Theme.fg : Theme.fg.opacity(i < current ? 0.35 : 0.45))
+                                        .foregroundStyle(i == current ? (scrubbing ? Theme.accent : Theme.fg) : Theme.fg.opacity(i < current ? 0.35 : 0.45))
                                         .multilineTextAlignment(.leading)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .contentShape(Rectangle())
@@ -73,9 +80,22 @@ struct LyricsView: View {
                     }
                 }
             }
-            .onChange(of: current) { _, i in follow(proxy, current: i, lines: lines, animated: true) }
+            // 줄이 바뀜 → 부드럽게. 막대를 끄는 중엔 커서를 바로 따라가게 즉시
+            .onChange(of: current) { _, i in follow(proxy, current: i, lines: lines, animated: store.scrubTarget == nil) }
+            // 막대를 잡으면 손으로 스크롤해 둔 상태는 버린다 (끄는 위치를 따라가야 하니까)
+            .onChange(of: scrubbing) { _, on in
+                guard on else { return }
+                userScrolling = false
+                resume?.cancel()
+                follow(proxy, current: current, lines: lines, animated: false)
+            }
+            .onChange(of: lines, initial: true) { _, l in store.lyricTimes[sourceId] = l.map(\.time) }
+            .onDisappear { store.lyricTimes[sourceId] = nil }
             .onChange(of: lines.count) { _, _ in follow(proxy, current: current, lines: lines, animated: false) }
-            .onAppear { follow(proxy, current: current, lines: lines, animated: false) }
+            .onAppear {
+                store.lyricTimes[sourceId] = lines.map(\.time)
+                follow(proxy, current: current, lines: lines, animated: false)
+            }
             .task(id: trackId) {
                 // 곡이 바뀜: 이전 곡에서 한 스크롤은 의미 없음 → 맨 위, 새로 불러오기
                 userScrolling = false
@@ -94,7 +114,8 @@ struct LyricsView: View {
                     if let l { ResponseCache.values["lyrics:\(id)"] = l }
                 }
                 try? await Task.sleep(for: .milliseconds(50)) // 줄이 그려진 뒤
-                follow(proxy, current: activeLine(lyrics?.synced.map(parseLrc) ?? [], store.engine.position), lines: lyrics?.synced.map(parseLrc) ?? [], animated: false)
+                let l = parsed.lines(lyrics?.synced)
+                follow(proxy, current: activeLine(l, store.engine.position), lines: l, animated: false)
             }
         }
         .accessibilityIdentifier("lyrics")
@@ -116,5 +137,19 @@ struct LyricsView: View {
 
     private func empty(_ text: String) -> some View {
         Text(text).font(.pd(14)).foregroundStyle(Theme.faint).frame(maxWidth: .infinity, minHeight: 160)
+    }
+}
+
+/// 같은 LRC면 읽어 둔 줄을 그대로 (화면을 그리는 중에 바꿔도 다시 그리게 하지 않는 보관함)
+private final class ParsedLrc {
+    private var key: String?
+    private var cached: [LyricLine] = []
+    func lines(_ lrc: String?) -> [LyricLine] {
+        guard let lrc else { return [] }
+        if lrc != key {
+            key = lrc
+            cached = parseLrc(lrc)
+        }
+        return cached
     }
 }

@@ -1,17 +1,29 @@
+import AppKit
 import SwiftUI
 
-/// 재생 위치 막대 (웹 .scrubber: 4pt 막대, 호버하면 보라색 + 손잡이)
+/// 재생 위치 막대 (웹 .scrubber: 4pt 막대, 호버하면 보라색 + 손잡이).
+/// 가사가 보이면 놓을 자리가 가사 줄 시작에 붙고(웹 player/scrub.ts와 같은 규칙), 가사는 그 줄로 따라간다.
+/// 줄에 붙을 때마다 트랙패드가 톡 (포스 터치 트랙패드에서 끌 때만. 마우스는 조용하다)
 struct Scrubber: View {
     @Environment(AppStore.self) private var store
     var big = false
+    /// 가사 줄에 붙기 (메뉴바 창처럼 가사가 옆에 없는 막대는 끈다)
+    var snaps = true
+    /// 끄는 중 커서 아래 위치(초): 손잡이·채움은 여기
     @State private var drag: Double?
+    /// 놓으면 갈 위치(초, 가사 줄에 붙인 값): 시각·가사·이동은 여기
+    @State private var aim: Double?
+    @State private var times: [Double] = []
+    @State private var lastLine = -1
     @State private var hovering = false
+    /// 끄는 중 (끌기가 놓기 없이 취소돼도 — 창이 비활성이 되는 등 — 풀리게)
+    @GestureState private var pressing = false
 
     var body: some View {
         let e = store.engine
         let dur = e.duration
-        let pos = drag ?? e.position
-        let pct = dur > 0 ? min(1, max(0, pos / dur)) : 0
+        let shown = aim ?? e.position
+        let pct = dur > 0 ? min(1, max(0, (drag ?? e.position) / dur)) : 0
         let lit = hovering || drag != nil
         let bar = GeometryReader { g in
             ZStack(alignment: .leading) {
@@ -23,19 +35,24 @@ struct Scrubber: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { v in drag = min(1, max(0, v.location.x / max(g.size.width, 1))) * dur }
+                    .updating($pressing) { _, s, _ in s = true }
+                    .onChanged { v in follow(v.location.x, width: g.size.width, dur: dur) }
                     .onEnded { v in
-                        e.seekTrack(min(1, max(0, v.location.x / max(g.size.width, 1))) * dur)
-                        drag = nil
+                        let to = follow(v.location.x, width: g.size.width, dur: dur)
+                        // 먼저 옮기고 끄는 상태를 푼다: 반대로 하면 가사가 옛 줄로 한 번 깜빡인다
+                        e.seekTrack(to)
+                        release()
                     }
             )
         }
+        .onChange(of: pressing) { _, p in if !p && drag != nil { release() } } // 놓기 없이 끝남 → 옮기지 않고 푼다
+        .onDisappear { if drag != nil { release() } }
         .frame(height: 16)
         .onHover { hovering = $0 }
         .disabled(e.loaded == nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("재생 위치")
-        .accessibilityValue("\(fmtTime(pos)) / \(fmtTime(dur))")
+        .accessibilityValue("\(fmtTime(shown)) / \(fmtTime(dur))")
         .accessibilityAdjustableAction { dir in
             // 보이스오버로 올리고 내리면 5초씩
             switch dir {
@@ -50,14 +67,14 @@ struct Scrubber: View {
                 VStack(spacing: 4) {
                     bar
                     HStack {
-                        Text(fmtTime(pos))
+                        Text(fmtTime(shown)).foregroundStyle(drag != nil ? Theme.fg : Theme.faint)
                         Spacer()
                         Text(fmtTime(dur))
                     }
                 }
             } else {
                 HStack(spacing: 8) {
-                    Text(fmtTime(pos)).frame(width: 36, alignment: .trailing)
+                    Text(fmtTime(shown)).foregroundStyle(drag != nil ? Theme.fg : Theme.faint).frame(width: 36, alignment: .trailing)
                     bar
                     Text(fmtTime(dur)).frame(width: 36, alignment: .leading)
                 }
@@ -65,6 +82,36 @@ struct Scrubber: View {
         }
         .font(.pd(11).monospacedDigit())
         .foregroundStyle(Theme.faint)
+    }
+
+    private func release() {
+        drag = nil
+        aim = nil
+        store.scrubTarget = nil
+        lastLine = -1
+    }
+
+    /// 커서 x를 따라간다: 손잡이는 커서 그대로, 놓을 자리는 가까운 가사 줄에 붙인 값 (돌려준다)
+    @discardableResult
+    private func follow(_ x: CGFloat, width: CGFloat, dur: Double) -> Double {
+        if drag == nil {
+            // 끌기 시작: 지금 보이는 가사의 줄 시각을 잡아 둔다
+            times = snaps ? store.visibleLyricTimes : []
+            lastLine = -1
+        }
+        let raw = min(1, max(0, x / max(width, 1))) * dur
+        // 붙는 거리: 막대 위 8pt 안쪽, 그래도 3초까지 (웹 마우스와 같음)
+        let radius = min(3, 8 / max(width, 1) * dur)
+        let s = snapToLines(raw, times, radius: radius, duration: dur)
+        drag = raw
+        aim = s.sec
+        store.scrubTarget = s.sec
+        if s.line >= 0 && s.line != lastLine {
+            // 줄에 붙을 때 톡. 포스 터치 트랙패드에 손가락이 닿아 있을 때만 느껴진다 (마우스면 아무 일 없음)
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        lastLine = s.line
+        return s.sec
     }
 }
 

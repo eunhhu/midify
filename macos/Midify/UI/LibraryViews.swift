@@ -104,16 +104,18 @@ struct CollectionHeader<Cover: View, Extra: View>: View {
                     .buttonStyle(PressStyle(pressed: 0.95))
                     .help("재생")
                     .accessibilityLabel("재생")
+                    .disabled(disabled)
+                    .opacity(disabled ? 0.4 : 1)
                     IconButton(systemName: "shuffle", size: 44, icon: 18, help: "셔플 재생", action: onShuffle)
-                    extra
+                        .disabled(disabled)
+                        .opacity(disabled ? 0.4 : 1)
+                    extra // 이름 바꾸기·삭제는 빈 플레이리스트에서도 된다
                 }
-                .disabled(disabled)
-                .opacity(disabled ? 0.4 : 1)
                 .padding(.top, 20)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 32).padding(.top, 48).padding(.bottom, 20)
+        .padding(.horizontal, 32).padding(.top, 64).padding(.bottom, 20)
         .background(LinearGradient(colors: [Color.white.opacity(0.07), .clear], startPoint: .top, endPoint: .bottom))
     }
 }
@@ -132,7 +134,7 @@ struct PlaylistView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let e = pl.error, pl.data == nil {
-                    ErrorNote(error: e).padding(.top, 48)
+                    ErrorNote(error: e).padding(.top, 64)
                 } else if let d = pl.data {
                     let total = d.tracks.reduce(0.0) { $0 + Double($1.durationMs ?? 0) / 1000 }
                     CollectionHeader(kind: "플레이리스트", title: d.name, sub: "\(d.count)곡" + (d.count > 0 ? " · \(fmtTotal(total))" : ""),
@@ -159,7 +161,7 @@ struct PlaylistView: View {
                     }
                     .padding(.horizontal, 24)
                 } else {
-                    TrackListSkeleton().padding(.horizontal, 32).padding(.top, 48)
+                    TrackListSkeleton().padding(.horizontal, 32).padding(.top, 64)
                 }
             }
             .padding(.bottom, 40)

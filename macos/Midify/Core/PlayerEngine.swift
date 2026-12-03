@@ -108,7 +108,8 @@ final class PlayerEngine {
         statusWatch = player.publisher(for: \.timeControlStatus)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.refreshPlaybackState() } }
-        setupRemoteCommands()
+        // 자동 점검 앱은 미디어 키를 가져가지 않는다 (같이 켜 둔 진짜 앱의 재생을 멈추게 했다)
+        if !E2E.enabled { setupRemoteCommands() }
         startPolling()
     }
 

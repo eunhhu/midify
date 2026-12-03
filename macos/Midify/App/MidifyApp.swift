@@ -23,11 +23,18 @@ struct MidifyApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1320, height: 860)
         .commands { AppCommands(store: store) }
+
+        // ⌘, 설정 창 (앱의 Settings(서버 주소 등)와 이름이 겹쳐 SwiftUI.Settings로)
+        SwiftUI.Settings {
+            SettingsView()
+                .environment(store)
+        }
     }
 }
 
 struct AppCommands: Commands {
     let store: AppStore
+    @Environment(\.openSettings) private var openSettings
 
     var body: some Commands {
         CommandMenu("재생") {
@@ -66,13 +73,12 @@ struct AppCommands: Commands {
         }
         CommandGroup(after: .appInfo) {
             Button("업데이트 확인…") {
-                store.showMainWindow()
-                store.go(.settings)
+                openSettings()
                 Task { await store.updater.check(userInitiated: true) }
             }
         }
         CommandGroup(replacing: .appSettings) {
-            Button("설정…") { store.go(.settings) }.keyboardShortcut(",", modifiers: .command)
+            SettingsLink { Text("설정…") }.keyboardShortcut(",", modifiers: .command)
         }
         CommandGroup(replacing: .help) {
             Button("키보드 단축키") {

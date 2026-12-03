@@ -72,8 +72,8 @@ enum E2E {
         case "repeat": await s.setRepeat(RepeatMode(rawValue: arg) ?? .off)
         case "autoplay": await s.setAutoplay(arg == "on")
         case "nav":
-            let routes: [String: Route] = ["home": .home, "search": .search, "trending": .trending, "library": .library, "liked": .liked, "settings": .settings, "queue": .queue, "admin": .admin]
-            if arg == "now" { s.showNow = true } else if arg.hasPrefix("playlist:"), let id = Int(arg.dropFirst(9)) { s.go(.playlist(id)) } else if let r = routes[arg] { s.go(r) }
+            let routes: [String: Route] = ["home": .home, "search": .search, "trending": .trending, "library": .library, "liked": .liked, "queue": .queue, "admin": .admin]
+            if arg == "now" { s.showNow = true } else if arg == "settings" { s.openSettingsWindow?() } else if arg.hasPrefix("playlist:"), let id = Int(arg.dropFirst(9)) { s.go(.playlist(id)) } else if let r = routes[arg] { s.go(r) }
         case "panel": s.panel = Panel(rawValue: arg)
         case "shot": shot(arg)
         case "island": AppDelegate.island?.force(arg == "open" ? true : arg == "close" ? false : nil)
@@ -170,6 +170,7 @@ enum E2E {
             "liked": s.likedIds.count,
             "playlists": s.playlists.map(\.name),
             "toasts": s.toasts.map(\.text),
+            "prompt": s.prompt?.title ?? "-",
             "err": e.errorText ?? NSNull(),
         ])
     }

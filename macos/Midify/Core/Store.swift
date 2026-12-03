@@ -4,8 +4,16 @@ import Observation
 import SwiftUI
 
 enum Route: Hashable {
-    case home, search, trending, library, liked, settings, queue, admin
+    case home, search, trending, library, liked, queue, admin
     case playlist(Int)
+
+    /// 사이드바 목록에 있는 화면 (재생 목록·관리는 다른 데서 연다)
+    var inSidebar: Bool {
+        switch self {
+        case .home, .search, .trending, .library, .liked, .playlist: true
+        case .queue, .admin: false
+        }
+    }
 }
 
 enum Panel: String { case queue, lyrics }
@@ -25,6 +33,11 @@ struct Prompt: Identifiable {
     let message: String?
     let confirm: String
     let resume: @MainActor (String?) -> Void
+
+    var isDanger: Bool {
+        if case .confirm(let d) = kind { return d }
+        return false
+    }
 }
 
 /// 앱 전체 상태 (웹의 lib/library.ts + lib/queue.ts + lib/ui.ts).
@@ -54,6 +67,12 @@ final class AppStore {
         didSet { UserDefaults.standard.set(panel?.rawValue ?? "", forKey: "midify.panel") }
     }
     var showNow = false
+    /// 재생 위치 막대를 끄는 중이면 놓았을 때 갈 위치(초, 가사 줄에 붙인 값). 가사가 이 줄로 따라간다 (웹 player/scrub.ts)
+    var scrubTarget: Double?
+    /// 지금 떠 있는 싱크 가사 화면들의 줄 시각 (LyricsView가 보일 때 등록, 사라지면 지움). 막대가 여기에 붙는다.
+    /// 막대가 끌기 시작할 때만 읽으므로 화면을 다시 그리게 하지 않는다
+    @ObservationIgnored var lyricTimes: [UUID: [Double]] = [:]
+    var visibleLyricTimes: [Double] { lyricTimes.values.first { !$0.isEmpty } ?? [] }
     /// 키보드 단축키 창 (도움말 › 키보드 단축키, ⌘/)
     var showShortcuts = false
     var toasts: [Toast] = []
@@ -74,6 +93,8 @@ final class AppStore {
     }
     /// 메인 창 열기 (창을 닫아도 메뉴바·노치에서 다시 연다)
     @ObservationIgnored var openMainWindow: (() -> Void)?
+    /// 설정 창 열기 (SwiftUI openSettings. RootView가 채운다)
+    @ObservationIgnored var openSettingsWindow: (() -> Void)?
 
     func showMainWindow(now: Bool = false) {
         // 창을 닫으면 Dock에서 빠진다 (AppDelegate) → 다시 열 땐 Dock·메뉴 막대를 먼저 되살린다
@@ -122,9 +143,14 @@ final class AppStore {
         route = r
     }
 
-    var canGoBack: Bool { !history.isEmpty }
+    /// 뒤로 갈 곳: 크게 보기가 떠 있으면 그걸 닫는 게 뒤로
+    var canGoBack: Bool { showNow || !history.isEmpty }
 
     func back() {
+        if showNow {
+            showNow = false
+            return
+        }
         guard let r = history.popLast() else { return }
         route = r
     }

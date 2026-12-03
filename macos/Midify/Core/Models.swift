@@ -221,6 +221,18 @@ func parseLrc(_ lrc: String) -> [LyricLine] {
     return out.sorted { $0.time < $1.time }
 }
 
+/// raw초를 가까운 가사 줄 시작에 붙인다 (웹 player/scrub.ts snapToLines와 같은 규칙).
+/// 붙는 거리는 radius 이내이면서 옆 줄까지 간격의 절반 이내: 줄이 촘촘하면 줄 단위로 움직이고,
+/// 전주·간주처럼 긴 빈 구간의 가운데는 붙지 않아 자유롭게 고를 수 있다. line은 붙은 줄 번호 (안 붙으면 -1)
+func snapToLines(_ raw: Double, _ times: [Double], radius: Double, duration: Double) -> (sec: Double, line: Int) {
+    guard !times.isEmpty else { return (raw, -1) }
+    var best = 0
+    for i in times.indices.dropFirst() where abs(times[i] - raw) < abs(times[best] - raw) { best = i }
+    let t = times[best]
+    let gap = raw < t ? t - (times[safe: best - 1] ?? 0) : (times[safe: best + 1] ?? duration) - t
+    return abs(raw - t) <= min(radius, gap / 2) ? (t, best) : (raw, -1)
+}
+
 func activeLine(_ lines: [LyricLine], _ t: Double) -> Int {
     var idx = -1
     for (i, l) in lines.enumerated() {

@@ -16,7 +16,7 @@ struct MenuView: View {
                 Spacer(minLength: 0)
                 if let item = e.currentItem { LikeButton(itunesId: item.itunesId) }
             }
-            Scrubber()
+            Scrubber(snaps: false) // 가사가 옆에 없다
             Transport().frame(maxWidth: .infinity)
             if let error = e.errorText {
                 Text(error).font(.pd(12)).foregroundStyle(Theme.danger).lineLimit(2)

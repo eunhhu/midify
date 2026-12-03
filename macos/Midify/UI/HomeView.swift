@@ -46,7 +46,7 @@ struct HomeView: View {
             }
             .padding(.top, 24)
         }
-        .padding(.horizontal, 32).padding(.top, 48).padding(.bottom, 8)
+        .padding(.horizontal, 32).padding(.top, 60).padding(.bottom, 8)
         .background(LinearGradient(colors: [Theme.accentStrong.opacity(0.15), .clear], startPoint: .top, endPoint: .bottom))
     }
 

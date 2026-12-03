@@ -1,5 +1,8 @@
 import SwiftUI
 
+/// 맥 기본 사이드바 (RootView의 NavigationSplitView 왼쪽 열).
+/// 반투명 바탕·선택 표시·방향키 이동·접기(도구 막대 버튼, ⌃⌘S)는 시스템이 그린다.
+/// 위: 이동 4개 · 가운데: 좋아요한 곡 + 내 플레이리스트 · 맨 아래: 지금 곡 카드 + 내 이름(설정 창)
 struct Sidebar: View {
     @Environment(AppStore.self) private var store
 
@@ -10,119 +13,76 @@ struct Sidebar: View {
         (.library, "보관함", "books.vertical"),
     ]
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Logo(size: 30).padding(.horizontal, 12).padding(.top, 40).padding(.bottom, 12)
+    /// 목록 선택 = 지금 화면. 사이드바에 없는 화면(재생 목록·관리)이면 아무것도 고르지 않은 상태
+    private var selection: Binding<Route?> {
+        Binding(
+            get: { store.route.inSidebar ? store.route : nil },
+            set: { if let r = $0 { store.go(r) } }
+        )
+    }
 
-            VStack(spacing: 2) {
+    var body: some View {
+        List(selection: selection) {
+            Section {
                 ForEach(nav, id: \.1) { route, label, icon in
-                    NavRow(label: label, icon: icon, active: store.route == route) { store.go(route) }
+                    Label(label, systemImage: icon)
+                        .tag(route)
+                        .accessibilityIdentifier("nav-\(label)")
                 }
             }
 
-            HStack {
-                Text("내 플레이리스트").font(.pd(12, .semibold)).tracking(0.3).foregroundStyle(Theme.faint)
-                Spacer()
-                IconButton(systemName: "plus", size: 24, icon: 13, tint: Theme.faint, help: "새 플레이리스트") {
-                    Task { await store.createPlaylist() }
+            Section {
+                Label {
+                    Text("좋아요한 곡")
+                } icon: {
+                    RoundedRectangle(cornerRadius: 4).fill(Theme.likedGradient)
+                        .overlay { Image(systemName: "heart.fill").font(.system(size: 9)).foregroundStyle(.white) }
+                        .frame(width: 20, height: 20)
                 }
-            }
-            .padding(.horizontal, 12).padding(.top, 16)
+                .tag(Route.liked)
 
-            ScrollView {
-                VStack(spacing: 2) {
-                    LibraryRow(active: store.route == .liked, action: { store.go(.liked) }) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 6).fill(Theme.likedGradient)
-                            Image(systemName: "heart.fill").font(.system(size: 14)).foregroundStyle(.white)
-                        }
-                        .frame(width: 36, height: 36)
-                    } text: {
-                        Text("좋아요한 곡").font(.pd(14))
+                ForEach(store.playlists) { pl in
+                    Label {
+                        Text(pl.name).lineLimit(1)
+                    } icon: {
+                        Mosaic(urls: pl.artwork).frame(width: 20, height: 20).clipShape(RoundedRectangle(cornerRadius: 4))
                     }
-                    ForEach(store.playlists) { pl in
-                        LibraryRow(active: store.route == .playlist(pl.id), action: { store.go(.playlist(pl.id)) }) {
-                            Mosaic(urls: pl.artwork).frame(width: 36, height: 36)
-                        } text: {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(pl.name).font(.pd(14)).lineLimit(1)
-                                Text("\(pl.count)곡").font(.pd(12)).foregroundStyle(Theme.faint)
-                            }
-                        }
-                    }
+                    .badge(pl.count)
+                    .tag(Route.playlist(pl.id))
                 }
-            }
-            .scrollIndicators(.never)
-
-            NowPlayingCard()
-
-            Button { store.go(.settings) } label: {
-                HStack(spacing: 12) {
-                    Text(String((store.me?.name ?? "?").prefix(1)).uppercased())
-                        .font(.pd(12, .semibold))
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(Theme.raise))
-                    Text(store.me?.name ?? "…").font(.pd(14)).lineLimit(1)
+            } header: {
+                HStack {
+                    Text("내 플레이리스트")
                     Spacer()
-                    Image(systemName: "gearshape").font(.system(size: 14))
+                    Button { Task { await store.createPlaylist() } } label: { Image(systemName: "plus") }
+                        .buttonStyle(.borderless)
+                        .help("새 플레이리스트 (⌘N)")
+                        .accessibilityLabel("새 플레이리스트")
                 }
-                .foregroundStyle(store.route == .settings ? Theme.fg : Theme.dim)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .contentShape(Rectangle())
-                .hoverBackground(active: store.route == .settings)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("설정 · \(store.me?.name ?? "")")
-            .padding(.top, 4)
         }
-        .padding(12)
-        .frame(width: 240)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(Theme.panel.opacity(0.6))
-        .overlay(alignment: .trailing) { Rectangle().fill(Theme.line).frame(width: 1) }
-    }
-}
-
-private struct NavRow: View {
-    let label: String
-    let icon: String
-    let active: Bool
-    let action: () -> Void
-    @State private var hovering = false
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon).font(.system(size: 17)).frame(width: 22)
-                Text(label).font(.pd(15, .medium))
-                Spacer()
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 4) {
+                NowPlayingCard()
+                SettingsLink {
+                    HStack(spacing: 10) {
+                        Text(String((store.me?.name ?? "?").prefix(1)).uppercased())
+                            .font(.pd(11, .semibold))
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(Theme.raise))
+                        Text(store.me?.name ?? "…").lineLimit(1)
+                        Spacer()
+                        Image(systemName: "gearshape").foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("설정 (⌘,)")
+                .accessibilityLabel("설정 · \(store.me?.name ?? "")")
             }
-            .foregroundStyle(active || hovering ? Theme.fg : Theme.dim)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 8).fill(active ? Color.white.opacity(0.06) : .clear))
-            .contentShape(Rectangle())
+            .padding(10)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .accessibilityIdentifier("nav-\(label)")
-    }
-}
-
-private struct LibraryRow<Icon: View, Label: View>: View {
-    let active: Bool
-    let action: () -> Void
-    @ViewBuilder var icon: Icon
-    @ViewBuilder var text: Label
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                icon
-                text
-                Spacer(minLength: 0)
-            }
-            .padding(6)
-            .contentShape(Rectangle())
-            .hoverBackground(active: active)
-        }
-        .buttonStyle(.plain)
     }
 }

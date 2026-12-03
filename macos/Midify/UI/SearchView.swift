@@ -15,7 +15,7 @@ struct SearchView: View {
     var body: some View {
         VStack(spacing: 0) {
             field
-                .padding(.horizontal, 32).padding(.top, 40).padding(.bottom, 12)
+                .padding(.horizontal, 32).padding(.top, 56).padding(.bottom, 12)
                 .background(Theme.bg.opacity(0.85))
 
             ScrollView {
