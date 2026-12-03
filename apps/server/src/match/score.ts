@@ -36,27 +36,57 @@ const LABEL_CHANNEL =
   /(\bvevo$|\blabels?$|entertainment$|\brecords?$|^smtown$|^1thek|원더케이|stone music entertainment|genie ?music|^kakao ?m$|warner music|sony music|universal music|^avex)/i
 /** 원곡을 올리지 않는 채널: 노래방·커버·편곡·속도 변경 */
 const BAD_CHANNEL = /(karaoke|노래방|\btj\b|금영|sing ?king|cover|커버|nightcore|sped ?up|slowed|8d|piano|피아노|instrumental|1 ?hour|1시간|playlist|플레이리스트)/i
+/** 방송사 음악 채널: 무대 영상만 올린다 (원곡 음원이 아니다) */
+const BROADCAST_CHANNEL = /^(mnet k-?pop|m2|kbs kpop|kbs world tv|mbckpop|mbc kpop|sbs kpop( x inkigayo)?|the k-?pop|kocowa|arirang)$/i
 
-/** 원곡이 아닐 가능성이 높은 표식. 타깃 제목에 없는데 후보에만 있으면 감점. */
+/** 원곡이 아닐 가능성이 높은 표식. 타깃 제목에 없는데 후보에만 있으면 감점. ('… ver.'는 아래 versionTags) */
 const PENALTY = [
   'live', 'cover', 'karaoke', 'instrumental', 'inst', 'remix', 'sped up', 'speed up', 'slowed', 'nightcore',
-  '8d', 'acoustic', 'mr', 'piano ver', 'reverb', 'orchestra', 'band', 'reaction', 'teaser', 'shorts',
-  'practice', 'fancam', 'stage', 'performance', 'concert', 'open mic', 'hidden singer', 'tutorial', 'lesson',
-  'english version', 'english ver', 'eng ver', 'japanese version', 'japanese ver', 'jpn ver', 'jp ver', 'chinese version',
-  'chinese ver', 'korean version', 'korean ver', 'kor ver', 'spanish version', 'remake',
+  '8d', 'acoustic', 'mr', 'reverb', 'orchestra', 'band', 'reaction', 'teaser', 'shorts',
+  'practice', 'fancam', 'stage', 'performance', 'concert', 'showcase', 'festival', 'open mic', 'hidden singer', 'tutorial', 'lesson',
+  'remake', 'live clip', 'killing voice', 'relay dance', 'originally', 'in the style of', 'tribute', 'studio choom',
+  // 음악 방송 무대 (공식 채널이 올려도 현장 음향이라 원곡이 아니다)
+  'm countdown', 'music bank', 'inkigayo', 'music core', 'show champion', 'the show',
+  // 리듬 게임 플레이 영상 (원곡에 타격음·편집이 섞인다)
+  'beat saber', 'osu', 'gameplay', 'full combo', 'expert', 'sdvx', 'chunithm', 'maimai', 'arcaea', 'phigros',
   '라이브', '커버', '반주', '노래방', '밴드', '무대', '직캠', '히든싱어', '비긴어게인', '불후의 명곡', '복면가왕',
-  '오픈마이크', '교차편집', '연습',
+  '오픈마이크', '교차편집', '연습', '쇼케이스', '페스티벌', '콘서트', '킬링보이스', '릴레이댄스',
+  '엠카운트다운', '뮤직뱅크', '인기가요', '음악중심', '쇼챔피언', '더쇼', '미방분', '방송', '譜面',
 ]
 
+/** '(HUENINGKAI Ver.)', '(English Version)', '(한국어 버전)' → 'hueningkai', 'english', '한국어'. 원곡과 같은 뜻인 표기는 뺀다 */
+const SAME_AS_ORIGINAL = new Set(['original', 'album', 'full', 'single', 'mv', 'official', 'normal'])
+function versionTags(normalized: string): Set<string> {
+  const out = new Set<string>()
+  for (const m of normalized.matchAll(/([\p{L}\p{N}]+) (?:ver|version|버전)(?=$|\s|\d)/gu)) {
+    if (!SAME_AS_ORIGINAL.has(m[1]!)) out.add(m[1]!)
+  }
+  return out
+}
+
+/** 꾸밈 글자: 'UmbЯal'처럼 로마자 낱말에 섞어 쓴 키릴·그리스 문자를 생긴 대로 로마자로 */
+const LOOKALIKE: Record<string, string> = {
+  я: 'r', и: 'n', д: 'a', ш: 'w', ё: 'e', е: 'e', а: 'a', о: 'o', с: 'c', р: 'p', х: 'x', у: 'y', к: 'k', м: 'm', т: 't', в: 'b', н: 'h',
+  λ: 'a', σ: 'e', ε: 'e', ο: 'o', α: 'a', ρ: 'p', τ: 't', υ: 'u', ν: 'v', ω: 'w', κ: 'k', ι: 'i', χ: 'x', δ: 'd',
+}
+const foldLookalikes = (word: string) =>
+  /[a-z]/.test(word) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(word) ? [...word].map((ch) => LOOKALIKE[ch] ?? ch).join('') : word
+
 export function normalize(s: string): string {
-  return s
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/\s*[([{].*?(feat|ft\.|with|prod|remaster|from|ost|op\.|ed\.)[^)\]}]*[)\]}]/g, ' ')
-    .replace(/\s+-\s+(.*remaster.*|single version|radio edit)$/g, ' ')
-    .replace(/\b(feat|ft)\.?\s.*$/g, ' ')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
+  return (
+    s
+      .normalize('NFKC')
+      .toLowerCase()
+      // 괄호 하나 안에서만: '(Inst.) (Prod. GRAY)'를 통째로 지우면 반주 버전이 원곡으로 통과한다 (2026-12 비오).
+      // 낱말 단위로: 'Without', 'Ghost' 속의 with·ost는 아니다
+      .replace(/\s*[([{][^)\]}]*?\b(?:feat|ft\.|with\b|prod\b|remaster|from\b|ost\b|op\.|ed\.)[^)\]}]*[)\]}]/g, ' ')
+      .replace(/\s+-\s+(.*remaster.*|single version|radio edit)$/g, ' ')
+      // 괄호 없는 feat는 다음 괄호 전까지만: 끝까지 지우면 뒤의 '(MEGA SUMMER FESTIVAL)' 같은 표식도 사라진다
+      .replace(/\b(feat|ft)\.?\s[^([{]*/g, ' ')
+      .replace(/\p{L}+/gu, foldLookalikes)
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim()
+  )
 }
 
 const tokens = (s: string) => new Set(normalize(s).split(' ').filter(Boolean))
@@ -161,6 +191,9 @@ export function scoreCandidate(target: MatchTarget, c: Candidate): Scored {
   if (chName && BAD_CHANNEL.test(chName)) {
     score -= 25
     reasons.push('karaoke/cover channel -25')
+  } else if (BROADCAST_CHANNEL.test(chName.trim())) {
+    score -= 25
+    reasons.push('broadcast channel -25')
   } else if (relates && /\s-\s*Topic$/i.test(chName)) {
     score += 15
     reasons.push('topic channel +15')
@@ -182,11 +215,38 @@ export function scoreCandidate(target: MatchTarget, c: Candidate): Scored {
 
   // 7) 감점
   const targetTitles = target.titles.map(normalize).join(' ')
+  // 아티스트 이름 속 낱말은 빼고 본다 ('Rematch Band'의 band, 'Live'라는 밴드)
+  const ctTitleOnly = tArtists.reduce((s, a) => (a.length >= 2 ? ` ${s} `.replaceAll(` ${a} `, ' ').trim() : s), ct)
   for (const w of PENALTY) {
-    if (has(ct, w) && !has(targetTitles, w)) {
-      score -= 30 // 무관한 채널(-10)의 원곡 재업로드보다 공식 채널의 라이브·리믹스가 앞서지 않게
-      reasons.push(`"${w}" -30`)
+    if (has(ctTitleOnly, w) && !has(targetTitles, w)) {
+      // 다른 녹음(반주·라이브·리믹스…)이다. 공식 채널이 올렸어도 그것만 있으면 기준 아래로, 무관한 채널의 원곡 재업로드보다 뒤로
+      score -= 40
+      reasons.push(`"${w}" -40`)
     }
+  }
+  // '… @ 인기가요', '@ PRESS START' 처럼 장소·행사를 붙인 제목은 무대 영상
+  if (/\s@\s?\S/.test(c.title) && !target.titles.some((t) => t.includes('@'))) {
+    score -= 40
+    reasons.push('"@ venue" -40')
+  }
+  // 리듬 게임 점수 표기 ('451.32pp')
+  if (/(^|\s)\d+pp($|\s)/.test(ct)) {
+    score -= 40
+    reasons.push('"pp" -40')
+  }
+  // 다른 버전: 후보에만 있는 '○○ ver.'(멤버 솔로·다른 언어·편곡)는 크게, 타깃에만 있는 건(영어 버전을 찾는데 원래 버전) 조금 감점
+  const tTags = new Set(target.titles.flatMap((t) => [...versionTags(normalize(t))]))
+  const cTags = versionTags(ct)
+  const extra = [...cTags].filter((v) => !tTags.has(v))
+  if (extra.length) {
+    score -= 40
+    reasons.push(`"${extra[0]} ver" -40`)
+  }
+  // 타깃의 다른 표기(한글·영문)에 같은 버전이 다른 말로 있을 수 있어, 표기 중 하나라도 버전 표기가 다 들어 있으면 감점하지 않는다
+  const missing = target.titles.length > 0 && target.titles.every((t) => [...versionTags(normalize(t))].some((v) => !cTags.has(v)))
+  if (missing) {
+    score -= 20
+    reasons.push('missing version -20')
   }
 
   return { candidate: c, score: Math.max(0, Math.min(100, score)), reasons }

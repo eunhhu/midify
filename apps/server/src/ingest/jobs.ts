@@ -1,6 +1,6 @@
 import { and, eq, inArray, notInArray, sql } from 'drizzle-orm'
 import { db } from '../db/client.ts'
-import { assets, jobs } from '../db/schema.ts'
+import { assets, jobs, queues } from '../db/schema.ts'
 
 export const PRIORITY = { now: 0, next: 10, normal: 100 } as const
 
@@ -39,6 +39,15 @@ export async function ensureWindow(trackIds: number[], cursor: number) {
   const now = trackIds[at]
   if (now !== undefined) await enqueueIngest([now], PRIORITY.now)
   await enqueueIngest(trackIds.slice(at + 1, at + 1 + PREFETCH_AHEAD), PRIORITY.next)
+}
+
+/** 누군가의 큐에서 지금 곡 근처(바로 앞 곡 ~ 미리 받는 곡)에 있는 곡: 지우거나 바꿔 끼우지 않는다 */
+export async function nearCursorTrackIds(): Promise<Set<number>> {
+  const ids = new Set<number>()
+  for (const q of await db.select({ ids: queues.trackIds, cursor: queues.cursorIndex }).from(queues)) {
+    for (const id of q.ids.slice(Math.max(0, q.cursor - 1), q.cursor + 1 + PREFETCH_AHEAD)) ids.add(id)
+  }
+  return ids
 }
 
 /** 실패한 트랙을 다시 시도 (수동 재시도, 소스 수동 지정 후) */

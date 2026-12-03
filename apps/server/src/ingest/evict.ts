@@ -6,10 +6,10 @@
 import { rm } from 'node:fs/promises'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import { db } from '../db/client.ts'
-import { assets, queues } from '../db/schema.ts'
+import { assets } from '../db/schema.ts'
 import { env } from '../env.ts'
 import { invalidateTrack, trackDir } from '../hls/store.ts'
-import { PREFETCH_AHEAD } from './jobs.ts'
+import { nearCursorTrackIds } from './jobs.ts'
 
 export async function evictIfNeeded(): Promise<number> {
   if (!env.mediaMaxBytes) return 0
@@ -20,10 +20,7 @@ export async function evictIfNeeded(): Promise<number> {
   let total = Number(row?.total ?? 0)
   if (total <= env.mediaMaxBytes) return 0
 
-  const protectedIds = new Set<number>()
-  for (const q of await db.select({ ids: queues.trackIds, cursor: queues.cursorIndex }).from(queues)) {
-    for (const id of q.ids.slice(Math.max(0, q.cursor - 1), q.cursor + 1 + PREFETCH_AHEAD)) protectedIds.add(id)
-  }
+  const protectedIds = await nearCursorTrackIds()
 
   const candidates = await db
     .select({ trackId: assets.trackId, size: assets.sizeBytes })

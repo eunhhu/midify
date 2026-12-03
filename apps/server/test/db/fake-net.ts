@@ -39,6 +39,8 @@ export const SONGS: Song[] = [
   { id: 9001, artistId: 10, us: ['Login Song', 'Auth Band'], album: 'Auth', genre: 'Pop', ms: 180_000 },
   // 목록 중간 건너뛰기 테스트 전용
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ id: 7100 + n, artistId: 9, us: [`Step ${n}`, 'Jump Crew'] as [string, string], album: 'Jump', genre: 'Dance', ms: 200_000 })),
+  // 매칭 다시 하기 테스트 전용
+  ...[1, 2, 3, 4, 5].map((n) => ({ id: 7200 + n, artistId: 11, us: [`Redo ${n}`, 'Rematch Band'] as [string, string], album: 'Again', genre: 'Indie', ms: 180_000 })),
   // 캐시 정리 테스트 전용 (다른 테스트의 큐·차트·추천에 안 걸리게)
   ...[1, 2, 3, 4, 5].map((n) => ({ id: 7000 + n, artistId: 7, us: [`Track ${n}`, 'Evict Band'] as [string, string], album: 'LRU', genre: 'Indie', ms: 180_000 })),
 ]

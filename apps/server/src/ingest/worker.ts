@@ -12,7 +12,7 @@ import { env } from '../env.ts'
 import { writeHls } from '../hls/fmp4.ts'
 import { dirSize, invalidateTrack, trackDir, tracksDir } from '../hls/store.ts'
 import { ensureLyrics } from '../library/lyrics.ts'
-import { matchTrack } from '../match/index.ts'
+import { MATCHER_VERSION, matchTrack } from '../match/index.ts'
 import { downloadAudio } from '../sources/youtube.ts'
 import { evictIfNeeded } from './evict.ts'
 
@@ -62,7 +62,9 @@ async function ensureSource(track: typeof tracks.$inferSelect): Promise<Source> 
       title: best.candidate.title,
       artists: best.candidate.artists.join(', '),
       durationSec: best.candidate.durationSec ?? null,
+      channel: best.candidate.channel ?? null,
       score: best.score,
+      matcherVersion: MATCHER_VERSION,
     })
     .onConflictDoNothing()
   const [saved] = await db.select().from(sources).where(eq(sources.trackId, track.id))

@@ -90,9 +90,13 @@ export const sources = pgTable('sources', {
   title: text('title').notNull(),
   artists: text('artists').notNull(),
   durationSec: integer('duration_sec'),
+  /** 올린 채널 이름 그대로 ("BIBI - Topic"). 매칭 방식이 바뀌었을 때 지금 영상을 새 방식으로 다시 채점하는 데 쓴다 */
+  channel: text('channel'),
   /** 0~100. 수동 지정이면 100 */
   score: real('score').notNull(),
   manual: boolean('manual').notNull().default(false),
+  /** 이 매칭을 고른 매칭 방식 (match/index.ts MATCHER_VERSION). 낮으면 서버가 천천히 다시 맞춘다 (match/refresh.ts) */
+  matcherVersion: integer('matcher_version').notNull().default(1),
   matchedAt: createdAt(),
 })
 

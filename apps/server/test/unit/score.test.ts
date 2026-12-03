@@ -123,3 +123,81 @@ describe('채널 관련도', () => {
     expect(pickBest(t, [live, audio])?.candidate.videoId).toBe('qqqqqqqqqqq')
   })
 })
+
+describe('Pi에서 나온 오답 사례 (2026-12, 매칭 방식 v2)', () => {
+  test('괄호 둘이 붙은 반주 버전 "(Inst.) (Prod. …)"을 원곡으로 고르지 않는다', () => {
+    expect(normalize('Without You (Inst.) (Prod. GRAY)')).toBe('without you inst')
+    const t = { titles: ['네가 없는 밤 (feat. ASH ISLAND)', 'Without You (feat. ASH ISLAND)'], artists: ['비오', "BE'O"], durationSec: 196 }
+    const inst = { videoId: 'aaaaaaaaaa1', title: 'Without You (Inst.) (Prod. GRAY)', artists: ["BE'O_"], channel: "BE'O_", durationSec: 196 }
+    const song = { videoId: 'aaaaaaaaaa2', title: 'Without You (Feat. ASH ISLAND) (Prod. GRAY)', artists: ["BE'O_"], channel: "BE'O_", durationSec: 196 }
+    expect(scoreCandidate(t, inst).score).toBeLessThan(ACCEPT_SCORE)
+    expect(pickBest(t, [inst, song])?.candidate.videoId).toBe('aaaaaaaaaa2')
+  })
+
+  test('음악 방송 무대는 길이가 맞아도 탈락', () => {
+    const t = { titles: ['FOCUS'], artists: ['Hearts2Hearts'], durationSec: 190 }
+    const stage = {
+      videoId: 'bbbbbbbbbb1',
+      title: '[미방분/4K] Hearts2Hearts - FOCUS | 엠카운트다운 X 메가콘서트 | #엠카운트다운 EP.931 | Mnet 260604 방송',
+      artists: ['Mnet K-POP'],
+      channel: 'Mnet K-POP',
+      durationSec: 190,
+    }
+    expect(scoreCandidate(t, stage).score).toBeLessThan(ACCEPT_SCORE)
+  })
+
+  test("'@ 행사' 제목은 아티스트 채널이 올려도 무대 영상", () => {
+    const t = { titles: ['NOT CUTE ANYMORE'], artists: ['아일릿', 'ILLIT'], durationSec: 130 }
+    const s = scoreCandidate(t, { videoId: 'ccccccccc01', title: 'ILLIT (아일릿) ‘NOT CUTE ANYMORE ’ @ PRESS START♥', artists: ['ILLIT'], channel: 'ILLIT', durationSec: 133 })
+    expect(s.score).toBeLessThan(ACCEPT_SCORE)
+  })
+
+  test('리듬 게임 플레이 영상은 탈락', () => {
+    const t = { titles: ['UmbRal'], artists: ['카멜리아', 'Camellia'], durationSec: 150 }
+    const s = scoreCandidate(t, { videoId: 'dddddddddd1', title: 'Camellia - umbRal (expert) l 451.32pp', artists: ['WaspBs'], channel: 'WaspBs', durationSec: 152 })
+    expect(s.score).toBeLessThan(ACCEPT_SCORE)
+  })
+
+  test('멤버 솔로·다른 언어 버전(후보에만 있는 ○○ Ver.)은 원곡보다 뒤', () => {
+    const t = { titles: ['Angel Bite'], artists: ['투모로우바이투게더', 'TOMORROW X TOGETHER'], durationSec: 180 }
+    const solo = { videoId: 'eeeeeeeeee1', title: 'Angel Bite (HUENINGKAI Ver.)', artists: ['TOMORROW X TOGETHER'], channel: 'TOMORROW X TOGETHER - Topic', durationSec: 182 }
+    const orig = { videoId: 'eeeeeeeeee2', title: 'Angel Bite', artists: ['TOMORROW X TOGETHER'], channel: 'TOMORROW X TOGETHER - Topic', durationSec: 180 }
+    expect(scoreCandidate(t, solo).score).toBeLessThan(ACCEPT_SCORE)
+    expect(pickBest(t, [solo, orig])?.candidate.videoId).toBe('eeeeeeeeee2')
+  })
+
+  test('영어 버전을 찾으면 같은 버전 표기가 있는 쪽, 원곡과 같은 뜻의 표기는 감점 없음', () => {
+    const t = { titles: ['Bestie (English Version)'], artists: ['Jay Park'], durationSec: 170 }
+    const kor = { videoId: 'fffffffff01', title: 'Bestie', artists: ['JAY PARK'], channel: 'JAY PARK - Topic', durationSec: 171 }
+    const eng = { videoId: 'fffffffff02', title: 'Bestie (English Version)', artists: ['JAY PARK'], channel: 'JAY PARK - Topic', durationSec: 170 }
+    expect(pickBest(t, [kor, eng])?.candidate.videoId).toBe('fffffffff02')
+    const mv = scoreCandidate({ titles: ['REDRED'], artists: ['CORTIS'], durationSec: 160 }, { videoId: 'fffffffff03', title: "CORTIS (코르티스) 'REDRED' MV (Original Ver.)", artists: ['CORTIS'], channel: 'CORTIS', durationSec: 162 })
+    expect(mv.reasons.some((r) => r.includes('ver'))).toBe(false)
+  })
+
+  test("꾸밈 글자 제목 'UmbЯal'도 같은 제목 (공식 채널 음원을 고른다)", () => {
+    expect(normalize('UmbЯal')).toBe('umbral')
+    expect(normalize('ПРИВЕТ')).toBe('привет') // 키릴 문자만 쓴 제목은 그대로
+    const t = { titles: ['UmbRal'], artists: ['카멜리아', 'Camellia'], durationSec: 290 }
+    const official = { videoId: 'ggggggggg01', title: 'UmbЯal', artists: ['Camellia'], channel: 'Camellia Official', durationSec: 290 }
+    expect(scoreCandidate(t, official).score).toBeGreaterThanOrEqual(90)
+  })
+
+  test('괄호 없는 feat 뒤의 표식도 남긴다 (페스티벌 무대)', () => {
+    expect(normalize("네가 없는 밤 : Be'O feat. ASH ISLAND (MEGA SUMMER FESTIVAL)")).toBe('네가 없는 밤 be o mega summer festival')
+    expect(normalize('Save Yourself - litmus ft miori celesta')).toBe('save yourself litmus')
+    expect(normalize('네가 없는 밤 (Without You)')).toBe('네가 없는 밤 without you') // 'Without' 속 with는 feat 표기가 아니다
+  })
+
+  test("'Originally Performed By' 커버 음원은 Topic 채널이어도 탈락", () => {
+    const t = { titles: ['Enemy (From Arcane: League of Legends)'], artists: ['Imagine Dragons & JID'], durationSec: 173 }
+    const s = scoreCandidate(t, {
+      videoId: 'hhhhhhhhh01',
+      title: 'Enemy (From "the series Arcane League of Legends") (Originally Perfomed By Imagine Dragons,...', // 실제 제목 (오타·잘림 그대로)
+      artists: ['Release'],
+      channel: 'Release - Topic',
+      durationSec: 172,
+    })
+    expect(s.score).toBeLessThan(ACCEPT_SCORE)
+  })
+})

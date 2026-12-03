@@ -285,7 +285,7 @@ async function setCursorNow(user: User, v: { version: number; index: number; pos
   const moved = v.index !== q.cursorIndex
   const done = await db
     .update(queues)
-    .set({ cursorIndex: v.index, cursorSec: Math.max(0, v.positionSec) })
+    .set({ cursorIndex: v.index, cursorSec: Math.max(0, v.positionSec), updatedAt: new Date() }) // updatedAt = 마지막으로 움직인 때 (match/refresh.ts)
     .where(and(eq(queues.id, q.id), eq(queues.version, v.version)))
     .returning({ id: queues.id })
   if (done.length === 0) return false
