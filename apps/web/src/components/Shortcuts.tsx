@@ -51,7 +51,7 @@ export function ShortcutHelp() {
                 )}
               </For>
             </div>
-            <p class="mt-5 text-xs text-faint">글을 쓰는 중에는 한 글자 단축키가 꺼져요. Tab으로 곡을 고르고 Enter로 재생해요.</p>
+            <p class="mt-5 text-xs text-faint">글을 쓰는 중에는 한 글자 단축키가 꺼져요. 설정에서 아예 끌 수도 있어요. Tab으로 곡을 고르고 Enter로 재생해요.</p>
           </section>
         </div>
       </Portal>

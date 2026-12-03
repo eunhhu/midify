@@ -263,12 +263,12 @@ export function Subline(p: { class?: string }) {
 }
 
 /** 데스크톱: 하단 전체 플레이어 바 */
-export function PlayerBar() {
+export function PlayerBar(p: { inert?: boolean }) {
   const navigate = useNavigate()
   const iconBtn = (on: boolean) =>
     `grid size-8 place-items-center rounded-full transition-colors hover:bg-white/10 ${on ? 'text-accent' : 'text-dim hover:text-fg'}`
   return (
-    <div class="hidden h-[84px] grid-cols-[minmax(0,1fr)_minmax(0,600px)_minmax(0,1fr)] items-center gap-6 border-t border-line bg-panel/95 px-4 backdrop-blur md:grid">
+    <div class="hidden h-[84px] grid-cols-[minmax(0,1fr)_minmax(0,600px)_minmax(0,1fr)] items-center gap-6 border-t border-line bg-panel/95 px-4 backdrop-blur md:grid" inert={p.inert || undefined}>
       <div class="flex min-w-0 items-center gap-3">
         <Show
           when={player.item}
@@ -318,7 +318,7 @@ export function MiniPlayer() {
       {(item) => (
         <div class="px-2 pb-1.5 md:hidden">
           <div
-            class="relative flex animate-rise items-center gap-3 overflow-hidden rounded-xl border border-white/5 bg-raise/95 p-2 pr-3 shadow-lg shadow-black/40 backdrop-blur-xl"
+            class="relative flex animate-rise items-center gap-3 overflow-hidden rounded-xl border border-white/5 bg-raise/95 p-2 shadow-lg shadow-black/40 backdrop-blur-xl"
             onClick={() => navigate({ to: '/now' })}
             ref={(el) =>
               swipe(el, { up: () => navigate({ to: '/now' }), left: () => engine().next(), right: () => engine().prev() }, el)
@@ -330,15 +330,18 @@ export function MiniPlayer() {
               <div class="truncate text-sm font-medium">{item().title}</div>
               <Subline class="text-xs" />
             </div>
-            <LikeButton itunesId={item().itunesId} />
-            <PlayButton class="size-9" />
-            <button
-              class="grid size-8 place-items-center text-dim active:scale-90"
-              onClick={(e) => (e.stopPropagation(), engine().next())}
-              aria-label="다음 곡"
-            >
-              <SkipForward class="size-[18px]" fill="currentColor" />
-            </button>
+            {/* 손가락으로 누르는 자리는 44px (보이는 크기는 그대로). 위아래로 넘치는 만큼 -my-1로 카드 높이를 지킨다 */}
+            <div class="-my-1 flex shrink-0 items-center gap-1">
+              <LikeButton itunesId={item().itunesId} class="h-11 w-10" />
+              <PlayButton class="relative size-9 after:absolute after:-inset-1" />
+              <button
+                class="grid h-11 w-10 place-items-center text-dim active:scale-90"
+                onClick={(e) => (e.stopPropagation(), engine().next())}
+                aria-label="다음 곡"
+              >
+                <SkipForward class="size-[18px]" fill="currentColor" />
+              </button>
+            </div>
             <div class="absolute inset-x-2 bottom-0 h-0.5 overflow-hidden rounded-full bg-white/10">
               <div class="h-full bg-fg/80" style={{ width: `${pct()}%` }} />
             </div>

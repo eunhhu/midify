@@ -24,10 +24,10 @@ export function Logo(p: { class?: string }) {
   return <Wordmark class={`text-[30px] text-cream ${p.class ?? ''}`} />
 }
 
-export function Sidebar() {
+export function Sidebar(p: { inert?: boolean }) {
   const item = 'flex items-center gap-3 rounded-lg px-3 py-2 text-[15px] font-medium text-dim transition-colors hover:text-fg'
   return (
-    <aside class="hidden w-60 shrink-0 flex-col gap-2 border-r border-line bg-panel/60 p-3 md:flex lg:w-64" aria-label="사이드바">
+    <aside class="hidden w-60 shrink-0 flex-col gap-2 border-r border-line bg-panel/60 p-3 md:flex lg:w-64" aria-label="사이드바" inert={p.inert || undefined}>
       <div class="px-3 pt-2 pb-4">
         <Logo />
       </div>
@@ -86,9 +86,9 @@ export function Sidebar() {
  * 휴대폰 아래 탭. 플레이리스트·설정처럼 탭 아래 화면에 있어도 그 탭을 밝힌다.
  * 다른 탭으로 가면 그 탭에서 보던 자리(검색어·스크롤)로, 지금 탭을 다시 누르면 맨 위로 (lib/tabs.ts)
  */
-export function TabBar() {
+export function TabBar(p: { inert?: boolean }) {
   return (
-    <nav class="pb-safe grid grid-cols-4 border-t border-line bg-bg/90 backdrop-blur-xl md:hidden" aria-label="탭">
+    <nav class="pb-safe grid grid-cols-4 border-t border-line bg-bg/90 backdrop-blur-xl md:hidden" aria-label="탭" inert={p.inert || undefined}>
       <For each={NAV}>
         {(n) => (
           <Link

@@ -6,6 +6,7 @@ import { COUNTRIES } from '../lib/format.ts'
 import { me, updateMe } from '../lib/library.ts'
 import { fetchMacApp, fmtMB, isMacDesktop } from '../lib/platform.ts'
 import { createQ } from '../lib/query.ts'
+import { setHelpOpen, setSingleKeys, singleKeys } from '../lib/keys.ts'
 import { askConfirm, toast } from '../lib/ui.ts'
 import { QueueView } from '../components/QueueView.tsx'
 import { player } from '../player/store.ts'
@@ -55,9 +56,9 @@ function PasswordForm(p: { onDone: () => void }) {
   return (
     <form class="flex flex-col gap-2 border-b border-line pt-1 pb-4" onSubmit={submit}>
       <input type="text" name="username" autocomplete="username" value={me()?.identity ?? ''} readOnly hidden />
-      <input class={input} type="password" autocomplete="current-password" placeholder="지금 비밀번호" value={current()} onInput={(e) => setCurrent(e.currentTarget.value)} />
-      <input class={input} type="password" autocomplete="new-password" placeholder="새 비밀번호 (8자 이상)" value={next()} onInput={(e) => setNext(e.currentTarget.value)} />
-      <input class={input} type="password" autocomplete="new-password" placeholder="새 비밀번호 한 번 더" value={again()} onInput={(e) => setAgain(e.currentTarget.value)} />
+      <input class={input} type="password" autocomplete="current-password" aria-label="지금 비밀번호" placeholder="지금 비밀번호" value={current()} onInput={(e) => setCurrent(e.currentTarget.value)} />
+      <input class={input} type="password" autocomplete="new-password" aria-label="새 비밀번호" placeholder="새 비밀번호 (8자 이상)" value={next()} onInput={(e) => setNext(e.currentTarget.value)} />
+      <input class={input} type="password" autocomplete="new-password" aria-label="새 비밀번호 확인" placeholder="새 비밀번호 한 번 더" value={again()} onInput={(e) => setAgain(e.currentTarget.value)} />
       <Show when={error()}>
         <p class="text-sm text-red-300">{error()}</p>
       </Show>
@@ -146,6 +147,7 @@ export function SettingsPage() {
               class="w-40 rounded-lg border border-line bg-raise px-3 py-1.5 text-sm outline-none focus:border-accent"
               value={me()?.name ?? ''}
               onInput={(e) => setName(e.currentTarget.value)}
+              aria-label="이름"
               maxLength={40}
             />
             <Show when={name() !== null && name() !== me()?.name}>
@@ -175,10 +177,30 @@ export function SettingsPage() {
           <select
             class="rounded-lg border border-line bg-raise px-3 py-1.5 text-sm outline-none"
             value={me()?.settings.chartCountry ?? 'kr'}
+            aria-label="홈 차트 국가"
             onChange={(e) => void updateMe({ settings: { chartCountry: e.currentTarget.value as never } })}
           >
             <For each={Object.entries(COUNTRIES)}>{([c, v]) => <option value={c}>{`${v.flag} ${v.name}`}</option>}</For>
           </select>
+        </div>
+
+        {/* 키보드가 있는 화면에서만 (휴대폰엔 단축키가 없다) */}
+        <div class={`${row.replace(/^flex /, '')} hidden md:flex`}>
+          <label class="flex min-w-0 flex-1 items-center justify-between gap-4">
+            <div>
+              <div class="font-medium">한 글자 단축키</div>
+              <div class="text-sm text-faint">K·L·F·Q·Y·/ 같은 키 하나로 조작해요. 끄면 스페이스·방향키만 남아요</div>
+            </div>
+            <input
+              type="checkbox"
+              class="size-5 shrink-0 accent-[var(--color-accent-strong)]"
+              checked={singleKeys()}
+              onChange={(e) => setSingleKeys(e.currentTarget.checked)}
+            />
+          </label>
+          <button class="shrink-0 rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]" onClick={() => setHelpOpen(true)}>
+            단축키 보기
+          </button>
         </div>
 
         <Show when={macApp()}>

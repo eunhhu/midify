@@ -110,6 +110,7 @@ export function Lyrics(p: { class?: string; big?: boolean }) {
                 {(l, i) => (
                   <button
                     data-line={i()}
+                    aria-current={i() === current() ? 'true' : undefined}
                     class={`lyric-line text-left font-semibold ${p.big ? 'text-2xl leading-snug md:text-3xl' : 'text-lg leading-snug'} ${
                       i() === current() ? (scrubbing() ? 'text-accent' : 'text-fg') : i() < current() ? 'text-fg/35' : 'text-fg/45 hover:text-fg/70'
                     }`}

@@ -38,7 +38,7 @@ export function QueueView(p: { compact?: boolean }) {
       ]}
       trailing={
         <button
-          class="hidden size-8 shrink-0 place-items-center rounded-full text-faint hover:bg-white/10 hover:text-fg group-hover:grid"
+          class="hidden size-8 shrink-0 place-items-center rounded-full text-faint hover:bg-white/10 hover:text-fg group-hover:grid group-focus-within:grid pointer-coarse:grid"
           onClick={(e) => (e.stopPropagation(), void removeAt(x.i))}
           aria-label="큐에서 빼기"
         >

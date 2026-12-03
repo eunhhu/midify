@@ -3,7 +3,7 @@ import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, use
 import ListMusic from 'lucide-solid/icons/list-music'
 import MicVocal from 'lucide-solid/icons/mic-vocal'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createRoot, createSignal, Match, Show, Switch } from 'solid-js'
+import { createEffect, createRoot, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { render } from 'solid-js/web'
 import { Lyrics } from './components/Lyrics.tsx'
 import { MenuHost } from './components/Menu.tsx'
@@ -29,46 +29,68 @@ import { QueuePage, SettingsPage } from './routes/Settings.tsx'
 import { TrendingPage } from './routes/Trending.tsx'
 import './styles.css'
 
-/** 데스크톱 오른쪽 패널: 재생 목록 / 가사 */
-function SidePanel() {
+const PANEL_TABS = [
+  { id: 'queue', label: '재생 목록', key: 'Q', icon: ListMusic },
+  { id: 'lyrics', label: '가사', key: 'Y', icon: MicVocal },
+] as const
+
+/**
+ * 데스크톱 오른쪽 패널: 재생 목록 / 가사.
+ * 탭 묶음은 Tab 한 번으로 지나가고(고른 탭만 Tab에 걸린다), ←→로 옆 탭을 고른다
+ */
+function SidePanel(p: { inert?: boolean }) {
+  const tabs: HTMLButtonElement[] = []
+  const onKey = (e: KeyboardEvent, i: number) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    e.preventDefault() // 앞뒤 5초 이동 단축키(lib/keys.ts)는 이미 처리된 키를 건너뛴다
+    const n = (i + (e.key === 'ArrowRight' ? 1 : -1) + PANEL_TABS.length) % PANEL_TABS.length
+    setPanel(PANEL_TABS[n]!.id)
+    tabs[n]?.focus()
+  }
   return (
     <Show when={panel()}>
-      <aside class="hidden w-[340px] shrink-0 flex-col border-l border-line bg-panel/60 lg:flex xl:w-[380px]" aria-label={panel() === 'queue' ? '재생 목록' : '가사'}>
+      <aside
+        class="hidden w-[340px] shrink-0 flex-col border-l border-line bg-panel/60 lg:flex xl:w-[380px]"
+        aria-label={panel() === 'queue' ? '재생 목록' : '가사'}
+        inert={p.inert || undefined}
+      >
         <div class="flex items-center justify-between px-4 pt-4 pb-2">
           <div class="flex gap-1" role="tablist" aria-label="오른쪽 패널">
-            <button
-              role="tab"
-              aria-selected={panel() === 'queue'}
-              class={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium ${panel() === 'queue' ? 'bg-white/10' : 'text-dim hover:text-fg'}`}
-              onClick={() => setPanel('queue')}
-              title="재생 목록 (Q)"
-            >
-              <ListMusic class="size-4" /> 재생 목록
-            </button>
-            <button
-              role="tab"
-              aria-selected={panel() === 'lyrics'}
-              class={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium ${panel() === 'lyrics' ? 'bg-white/10' : 'text-dim hover:text-fg'}`}
-              onClick={() => setPanel('lyrics')}
-              title="가사 (Y)"
-            >
-              <MicVocal class="size-4" /> 가사
-            </button>
+            <For each={PANEL_TABS}>
+              {(t, i) => (
+                <button
+                  ref={(el) => (tabs[i()] = el)}
+                  role="tab"
+                  id={`panel-tab-${t.id}`}
+                  aria-controls="panel-body"
+                  aria-selected={panel() === t.id}
+                  tabIndex={panel() === t.id ? 0 : -1}
+                  class={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium ${panel() === t.id ? 'bg-white/10' : 'text-dim hover:text-fg'}`}
+                  onClick={() => setPanel(t.id)}
+                  onKeyDown={(e) => onKey(e, i())}
+                  title={`${t.label} (${t.key})`}
+                >
+                  <t.icon class="size-4" /> {t.label}
+                </button>
+              )}
+            </For>
           </div>
           <button class="grid size-8 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg" onClick={() => setPanel(null)} aria-label="패널 닫기" title="닫기 (Esc)">
             <X class="size-4" />
           </button>
         </div>
-        <Switch>
-          <Match when={panel() === 'queue'}>
-            <div class="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-              <QueueView compact />
-            </div>
-          </Match>
-          <Match when={panel() === 'lyrics'}>
-            <Lyrics class="min-h-0 flex-1 px-6 [mask-image:linear-gradient(to_bottom,transparent,black_12%,black_88%,transparent)]" />
-          </Match>
-        </Switch>
+        <div id="panel-body" role="tabpanel" aria-labelledby={`panel-tab-${panel()}`} class="flex min-h-0 flex-1 flex-col">
+          <Switch>
+            <Match when={panel() === 'queue'}>
+              <div class="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+                <QueueView compact />
+              </div>
+            </Match>
+            <Match when={panel() === 'lyrics'}>
+              <Lyrics class="min-h-0 flex-1 px-6 [mask-image:linear-gradient(to_bottom,transparent,black_12%,black_88%,transparent)]" />
+            </Match>
+          </Switch>
+        </div>
       </aside>
     </Show>
   )
@@ -92,6 +114,8 @@ const titleOf = (path: string) => TITLES.find(([re]) => re.test(path))?.[1] ?? '
 function Root() {
   const path = useRouterState({ select: (s) => s.location.pathname })
   const [announce, setAnnounce] = createSignal('')
+  // 크게 보기는 화면 전체를 덮는다: 가려진 사이드바·하단 막대·탭으로 Tab·화면 읽기가 새지 않게
+  const covered = () => path() === '/now'
   // 본문이 위로 밀려 올라가면 상태 표시줄(시계·노치) 자리를 흐리게 덮는다 (홈 화면 앱)
   const [scrolled, setScrolled] = createSignal(false)
   let first = true
@@ -119,7 +143,7 @@ function Root() {
       </div>
       {/* 탭을 밀 때 본문이 옆으로 빠져도 페이지가 가로로 넓어지지 않게 */}
       <div class="flex min-h-0 flex-1 overflow-hidden">
-        <Sidebar />
+        <Sidebar inert={covered()} />
         <main
           class="thin-scrollbar pt-safe relative min-w-0 flex-1 overflow-y-auto outline-none"
           id="main"
@@ -129,7 +153,7 @@ function Root() {
         >
           <Outlet />
         </main>
-        <SidePanel />
+        <SidePanel inert={covered()} />
       </div>
       {/* #main 밖에 둔다: 탭을 밀 때 #main이 옆으로 움직인다 */}
       <div
@@ -139,8 +163,8 @@ function Root() {
       <Show when={path() !== '/now'}>
         <MiniPlayer />
       </Show>
-      <PlayerBar />
-      <TabBar />
+      <PlayerBar inert={covered()} />
+      <TabBar inert={covered()} />
       <MenuHost />
       <Toaster />
       <DialogHost />

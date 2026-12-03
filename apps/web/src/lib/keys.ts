@@ -42,6 +42,30 @@ export const SHORTCUTS: Shortcut[] = [
 
 export const [helpOpen, setHelpOpen] = createSignal(false)
 
+/**
+ * 한 글자 단축키(K·L·F·Q·Y·/·?·Shift+N/P) 켜기. 음성 입력이나 키를 잘못 누르기 쉬운 사람은 끌 수 있게 (WCAG 2.1.4).
+ * 스페이스·방향키·Esc·⌘K·⌥ 조합은 글자 키가 아니라 그대로 둔다. 기기마다 (키보드 습관은 기기 따라 다르다)
+ */
+const SINGLE_KEYS = 'midify.singleKeys'
+const [singleKeys, setSingleKeysSignal] = createSignal(readSingleKeys())
+export { singleKeys }
+function readSingleKeys() {
+  try {
+    return localStorage.getItem(SINGLE_KEYS) !== 'off'
+  } catch {
+    return true
+  }
+}
+export function setSingleKeys(on: boolean) {
+  setSingleKeysSignal(on)
+  try {
+    if (on) localStorage.removeItem(SINGLE_KEYS)
+    else localStorage.setItem(SINGLE_KEYS, 'off')
+  } catch {
+    /* 저장 못 해도 이번엔 적용 */
+  }
+}
+
 type Go = (to: '/' | '/search' | '/trending' | '/library' | '/liked' | '/settings' | '/now') => void
 
 /** 글을 쓰는 자리 (여기선 한 글자 단축키를 먹으면 안 된다) */
@@ -96,6 +120,9 @@ export function installShortcuts(o: { go: Go; path: () => string; back: () => vo
       return
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return // 나머지 조합은 브라우저 몫
+
+    // 한 글자 단축키를 꺼 뒀으면 글자 아닌 키(스페이스·방향키)만
+    if (!singleKeys() && key !== ' ' && !key.startsWith('Arrow')) return
 
     // 글자 키는 e.code(자판 위치)로 본다: 한글 입력 상태면 e.key가 'ㅏ' 같은 자모라 e.key로는 안 걸린다
     if (e.shiftKey && code === 'KeyN') return (e.preventDefault(), engine().next())

@@ -126,6 +126,7 @@ export function SearchPage() {
           <input
             ref={input}
             type="search"
+            aria-label="검색"
             enterkeyhint="search"
             autocomplete="off"
             autocorrect="off"

@@ -24,6 +24,7 @@ export function NowPage() {
     <button
       class={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${tab() === t ? 'bg-white/15 text-fg' : 'text-dim hover:text-fg'}`}
       onClick={() => setTab(tab() === t ? 'art' : t)}
+      aria-pressed={tab() === t}
     >
       {label}
     </button>
@@ -94,7 +95,9 @@ export function NowPage() {
                 {tabBtn('queue', '다음 곡')}
               </div>
               <Show when={player.error}>
-                <p class="text-center text-sm text-danger">{player.error}</p>
+                <p class="text-center text-sm text-danger" role="alert">
+                  {player.error}
+                </p>
               </Show>
             </div>
 
