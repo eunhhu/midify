@@ -1,16 +1,44 @@
+import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Play from 'lucide-solid/icons/play'
-import { For, type JSX, Show } from 'solid-js'
+import { createSignal, For, type JSX, onCleanup, onMount, Show } from 'solid-js'
+import { Motion } from 'solid-motionone'
 import { longPress } from '../lib/gestures.ts'
+import { fx, scrollGlide } from '../lib/motion.ts'
 import { player } from '../player/store.ts'
 import { Artwork } from './Artwork.tsx'
 import { Eq, type Track, trackMenu } from './TrackRow.tsx'
 import { openMenu } from './Menu.tsx'
 import { UpButton } from './UpButton.tsx'
 
-/** 가로로 넘기는 선반 (홈) */
+/**
+ * 가로로 넘기는 선반 (홈). 마우스 기기엔 머리 오른쪽에 ‹ › (휠만 있는 마우스로는 가로로 못 넘긴다)
+ */
 export function Shelf(p: { title: string; sub?: string; action?: JSX.Element; children: JSX.Element }) {
+  let row!: HTMLDivElement
+  const [edge, setEdge] = createSignal({ start: true, end: true })
+  const update = () => setEdge({ start: row.scrollLeft <= 4, end: row.scrollLeft + row.clientWidth >= row.scrollWidth - 4 })
+  onMount(() => {
+    update()
+    // 카드가 나중에 채워지거나 창 크기가 바뀌면 다시
+    const ro = new ResizeObserver(update)
+    ro.observe(row)
+    const mo = new MutationObserver(update)
+    mo.observe(row, { childList: true })
+    onCleanup(() => (ro.disconnect(), mo.disconnect()))
+  })
+  /** 한 화면 가까이 넘기되 카드 시작(scroll-snap 자리)에 맞춰 멈춘다 */
+  const page = (dir: -1 | 1) => {
+    const pad = parseFloat(getComputedStyle(row).scrollPaddingLeft) || 0
+    const base = row.getBoundingClientRect().left - row.scrollLeft + pad
+    const want = row.scrollLeft + dir * row.clientWidth * 0.85
+    const starts = [...row.children].map((c) => c.getBoundingClientRect().left - base)
+    const left = starts.reduce((best, x) => (Math.abs(x - want) < Math.abs(best - want) ? x : best), want)
+    void scrollGlide(row, { left })
+  }
+  const arrow = 'grid size-8 place-items-center rounded-full bg-white/[0.06] text-dim transition-colors hover:bg-white/[0.12] hover:text-fg disabled:opacity-30 disabled:hover:bg-white/[0.06]'
   return (
-    <section class="animate-fade-in">
+    <Motion.section {...fx.fade}>
       <div class="mb-3 flex items-end justify-between gap-3 px-4 md:px-8">
         <div class="min-w-0">
           <h2 class="truncate text-xl font-bold tracking-tight">{p.title}</h2>
@@ -18,10 +46,24 @@ export function Shelf(p: { title: string; sub?: string; action?: JSX.Element; ch
             <p class="mt-0.5 truncate text-sm text-faint">{p.sub}</p>
           </Show>
         </div>
-        {p.action}
+        <div class="flex shrink-0 items-center gap-2">
+          {p.action}
+          <Show when={!(edge().start && edge().end)}>
+            <div class="hidden gap-1 [@media(hover:hover)]:flex">
+              <button class={arrow} onClick={() => page(-1)} disabled={edge().start} aria-label={`${p.title} 앞으로 넘기기`}>
+                <ChevronLeft class="size-[18px]" />
+              </button>
+              <button class={arrow} onClick={() => page(1)} disabled={edge().end} aria-label={`${p.title} 뒤로 넘기기`}>
+                <ChevronRight class="size-[18px]" />
+              </button>
+            </div>
+          </Show>
+        </div>
       </div>
-      <div class="no-scrollbar flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 md:scroll-px-8 md:gap-4 md:px-8">{p.children}</div>
-    </section>
+      <div ref={row} onScroll={update} class="no-scrollbar flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 md:scroll-px-8 md:gap-4 md:px-8">
+        {p.children}
+      </div>
+    </Motion.section>
   )
 }
 

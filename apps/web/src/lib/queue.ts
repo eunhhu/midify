@@ -10,7 +10,7 @@ import type { CurrentTrack, PlayReport } from '../player/engine.ts'
 import { engine, player, setEngineHooks } from '../player/store.ts'
 import { api, unwrap } from './api.ts'
 import { observeGlobal, queryClient } from './query.ts'
-import { toast, toastError } from './ui.ts'
+import { toast, toastError, undoable } from './ui.ts'
 
 const QK = ['queue'] as const
 const busy = (q: QueueState | undefined) => !!q?.items.some((i) => i.status !== 'ready' && i.status !== 'failed')
@@ -139,13 +139,35 @@ export async function enqueue(itunesIds: number[], mode: 'next' | 'append') {
   }
 }
 
+/** 큐의 index 자리에 곡들을 끼운다 (빼기·비우기 되돌리기) */
+async function insertAt(index: number, itunesIds: number[]) {
+  if (!itunesIds.length) return
+  apply(await unwrap(api.queue.items.post({ itunesIds, mode: 'next', after: index - 1 })))
+}
+
 export async function removeAt(index: number) {
   const q = latest()
-  if (!q) return
+  const it = q?.items[index]
+  if (!q || !it) return
+  const gone = { itunesId: it.itunesId, title: it.title } // 빼고 나면 그 자리엔 다음 곡이 온다
   try {
     apply(await unwrap(api.queue.items({ index }).delete(undefined, { query: { version: q.version } })))
+    undoable(`큐에서 뺌: ${gone.title}`, () => insertAt(index, [gone.itunesId]).catch((e) => toastError(e)))
   } catch {
     await queryClient.refetchQueries({ queryKey: QK, exact: true })
+  }
+}
+
+/** 끌어서 순서 바꾸기 (큐 안 위치) */
+export async function moveInQueue(from: number, to: number) {
+  const q = latest()
+  if (!q || from === to) return
+  try {
+    apply(await unwrap(api.queue.move.post({ version: q.version, from, to })))
+  } catch {
+    // 그사이 큐가 바뀜(자동 재생·다른 기기) → 최신 큐로
+    await queryClient.refetchQueries({ queryKey: QK, exact: true })
+    toast('큐가 바뀌어서 다시 불러왔어요')
   }
 }
 
@@ -162,8 +184,25 @@ export async function setShuffle(on: boolean) {
 export const shuffleOn = () => !!queue()?.shuffle
 
 export async function clearUpcoming() {
+  const q = latest()
+  // 서버는 커서 자리의 곡을 남긴다 (엔진이 아는 지금 곡과 같다. 아직 아무것도 안 틀었으면 커서)
+  const playing = indexInLatest(engine().current, q)
+  const cur = playing >= 0 ? playing : (q?.cursorIndex ?? 0)
+  const before = q?.items.slice(0, cur).map((i) => i.itunesId) ?? []
+  const after = q?.items.slice(cur + 1).map((i) => i.itunesId) ?? []
   try {
     apply(await unwrap(api.queue.clear.post()))
+    if (before.length || after.length) {
+      undoable(`큐를 비움: ${before.length + after.length}곡`, async () => {
+        try {
+          // 남은 건 지금 곡 하나: 뒤에 다음 곡들, 앞에 들은 곡들을 제자리로
+          await insertAt(1, after)
+          await insertAt(0, before)
+        } catch (e) {
+          toastError(e)
+        }
+      })
+    }
   } catch (e) {
     toastError(e)
   }

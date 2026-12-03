@@ -1,7 +1,9 @@
 /** 단축키 도움말 (? 키). 목록은 lib/keys.ts의 SHORTCUTS 그대로 */
 import X from 'lucide-solid/icons/x'
-import { For, Show } from 'solid-js'
+import { For } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { Motion } from 'solid-motionone'
+import { fx, Reveal } from '../lib/motion.ts'
 import { helpOpen, setHelpOpen, SHORTCUTS } from '../lib/keys.ts'
 import { useModal } from './Overlays.tsx'
 
@@ -9,15 +11,16 @@ const GROUPS = ['재생', '이동', '화면'] as const
 
 export function ShortcutHelp() {
   return (
-    <Show when={helpOpen()}>
-      <Portal>
-        <div class="inset-app z-[85] grid animate-fade-in place-items-center bg-black/60 p-4 backdrop-blur-sm" onClick={() => setHelpOpen(false)}>
-          <section
+    <Portal>
+      <Reveal when={helpOpen()} fx={fx.fade}>
+        <div class="inset-app z-[85] grid place-items-center bg-black/60 p-4 backdrop-blur-sm" onClick={() => setHelpOpen(false)}>
+          <Motion.section
+            {...fx.rise}
             ref={(el) => useModal(el, () => setHelpOpen(false))}
             role="dialog"
             aria-modal="true"
             aria-labelledby="shortcut-title"
-            class="thin-scrollbar max-h-[85vh] w-full max-w-2xl animate-rise overflow-y-auto rounded-2xl border border-line bg-panel p-6 shadow-2xl"
+            class="thin-scrollbar max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-line bg-panel p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div class="mb-5 flex items-center justify-between">
@@ -52,9 +55,9 @@ export function ShortcutHelp() {
               </For>
             </div>
             <p class="mt-5 text-xs text-faint">글을 쓰는 중에는 한 글자 단축키가 꺼져요. 설정에서 아예 끌 수도 있어요. Tab으로 곡을 고르고 Enter로 재생해요.</p>
-          </section>
+          </Motion.section>
         </div>
-      </Portal>
-    </Show>
+      </Reveal>
+    </Portal>
   )
 }

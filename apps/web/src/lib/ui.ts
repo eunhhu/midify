@@ -17,7 +17,49 @@ let seq = 0
 export function toast(text: string, opts: { tone?: Toast['tone']; action?: Toast['action']; ms?: number } = {}) {
   const id = ++seq
   setToasts(produce((l) => void l.push({ id, text, tone: opts.tone ?? 'info', action: opts.action })))
-  setTimeout(() => setToasts((l) => l.filter((t) => t.id !== id)), opts.ms ?? (opts.tone === 'error' ? 4500 : 2600))
+  setTimeout(() => dismissToast(id), opts.ms ?? (opts.tone === 'error' ? 4500 : 2600))
+  return id
+}
+
+export const dismissToast = (id: number) => setToasts((l) => l.filter((t) => t.id !== id))
+
+// ---------------------------------------------------------------- 되돌리기
+
+/** 마지막으로 되돌릴 수 있는 동작 (⌘Z / Ctrl+Z, 알림의 '되돌리기') */
+let lastUndo: { run: () => Promise<unknown> | void; until: number; toast: number } | null = null
+const UNDO_MS = 6000
+
+/** 빼기·비우기처럼 되돌릴 수 있는 동작을 알린다 */
+export function undoable(text: string, undo: () => Promise<unknown> | void) {
+  if (lastUndo) dismissToast(lastUndo.toast)
+  const entry = { run: undo, until: Date.now() + UNDO_MS, toast: 0 }
+  entry.toast = toast(text, { ms: UNDO_MS, action: { label: '되돌리기', run: () => void runUndo(entry) } })
+  lastUndo = entry
+}
+
+async function runUndo(entry: NonNullable<typeof lastUndo>) {
+  if (lastUndo !== entry) return
+  lastUndo = null
+  dismissToast(entry.toast)
+  await entry.run()
+  announce('되돌렸어요')
+}
+
+/** 키보드 되돌리기: 6초 안에 한 동작만 */
+export function undoLast(): boolean {
+  if (!lastUndo || lastUndo.until < Date.now()) return false
+  void runUndo(lastUndo)
+  return true
+}
+
+// ---------------------------------------------------------------- 화면 읽기 프로그램 안내
+
+/** 화면이 바뀌거나(app.tsx) 순서를 옮겼을 때 읽어 줄 한 줄 */
+export const [announcement, setAnnouncement] = createSignal('')
+export function announce(text: string) {
+  // 같은 문장을 두 번 알려도 다시 읽히게 한 번 비운다
+  setAnnouncement('')
+  queueMicrotask(() => setAnnouncement(text))
 }
 
 export const toastError = (e: unknown, prefix = '') =>

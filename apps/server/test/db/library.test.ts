@@ -10,6 +10,7 @@ import {
   likedItunesIds,
   likedTracks,
   listPlaylists,
+  moveInPlaylist,
   recentTracks,
   recordPlay,
   removeFromPlaylist,
@@ -66,6 +67,19 @@ describe('플레이리스트', () => {
 
     expect(await deletePlaylist(u, info.id)).toBe(true)
     expect(await getPlaylist(u, info.id)).toBeNull()
+  })
+
+  test('제자리에 다시 넣기(빼기 되돌리기) · 순서 바꾸기', async () => {
+    const u = await freshUser('plmove')
+    const info = await createPlaylist(u, '순서', await ensureTracks([1001, 1002, 1003]))
+    expect(await removeFromPlaylist(u, info.id, 1)).toBe(true)
+    expect(await addToPlaylist(u, info.id, [1002], 1)).toBe(1)
+    expect((await getPlaylist(u, info.id))!.tracks.map((t) => t.itunesId)).toEqual([1001, 1002, 1003])
+    expect(await moveInPlaylist(u, info.id, 2, 0)).toBe(true)
+    expect((await getPlaylist(u, info.id))!.tracks.map((t) => t.itunesId)).toEqual([1003, 1001, 1002])
+    expect(await moveInPlaylist(u, info.id, 5, 0)).toBe(false)
+    const other = await freshUser('plmove-other')
+    expect(await moveInPlaylist(other, info.id, 0, 1)).toBeNull()
   })
 
   test('남의 플레이리스트는 보지도 고치지도 못한다', async () => {

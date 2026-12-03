@@ -239,7 +239,9 @@ async function setTracksNow(user: User, trackIds: number[], mode: AddMode, opts:
     await save(q, [...cur, ...trackIds], q.cursorIndex, base && [...base, ...trackIds])
   } else {
     const at = Math.min(Math.max((opts.after ?? q.cursorIndex) + 1, 0), cur.length)
-    await save(q, [...cur.slice(0, at), ...trackIds, ...cur.slice(at)], q.cursorIndex, base && insertAfterTrack(base, cur[at - 1], trackIds))
+    // 지금 곡 앞에 끼우면(빼기 되돌리기 등) 지금 곡이 뒤로 밀린 만큼 커서도 따라간다
+    const cursor = cur.length > 0 && at <= q.cursorIndex ? q.cursorIndex + trackIds.length : q.cursorIndex
+    await save(q, [...cur.slice(0, at), ...trackIds, ...cur.slice(at)], cursor, base && insertAfterTrack(base, cur[at - 1], trackIds))
   }
   return stateFor(user)
 }
@@ -267,6 +269,24 @@ async function removeFromQueueNow(user: User, index: number, version: number) {
   if (q.version !== version) return null
   const next = q.trackIds.filter((_, i) => i !== index)
   await save(q, next, index < q.cursorIndex ? q.cursorIndex - 1 : q.cursorIndex, q.baseTrackIds && removeOne(q.baseTrackIds, q.trackIds[index]))
+  return stateFor(user)
+}
+
+/**
+ * 순서 바꾸기: from 자리의 곡을 to 자리로. 지금 곡은 끊기지 않고 커서가 그 곡을 따라간다.
+ * 셔플 중엔 섞인 순서만 바꾼다 (셔플을 끄면 원래 순서로).
+ */
+async function moveInQueueNow(user: User, from: number, to: number, version: number) {
+  const q = await queueFor(user)
+  const n = q.trackIds.length
+  if (q.version !== version || from >= n || to >= n) return null
+  if (from === to) return stateFor(user)
+  const next = [...q.trackIds]
+  const [moved] = next.splice(from, 1)
+  next.splice(to, 0, moved!)
+  const c = q.cursorIndex
+  const cursor = c === from ? to : from < c && to >= c ? c - 1 : from > c && to <= c ? c + 1 : c
+  await save(q, next, cursor)
   return stateFor(user)
 }
 
@@ -312,5 +332,6 @@ function serial<T>(user: User, fn: () => Promise<T>): Promise<T> {
 export const setTracks = (...a: Parameters<typeof setTracksNow>) => serial(a[0], () => setTracksNow(...a))
 export const setShuffle = (...a: Parameters<typeof setShuffleNow>) => serial(a[0], () => setShuffleNow(...a))
 export const removeFromQueue = (...a: Parameters<typeof removeFromQueueNow>) => serial(a[0], () => removeFromQueueNow(...a))
+export const moveInQueue = (...a: Parameters<typeof moveInQueueNow>) => serial(a[0], () => moveInQueueNow(...a))
 export const clearQueue = (...a: Parameters<typeof clearQueueNow>) => serial(a[0], () => clearQueueNow(...a))
 export const setCursor = (...a: Parameters<typeof setCursorNow>) => serial(a[0], () => setCursorNow(...a))

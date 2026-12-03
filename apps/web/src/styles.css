@@ -22,21 +22,9 @@
   --color-lime: #d7ff3a;
   --color-cream: #f3efe6;
 
-  --animate-fade-in: fade-in 0.18s ease-out;
-  --animate-rise: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* 들고 나는 움직임은 lib/motion.ts 한곳에서. 여기엔 계속 도는 것만 */
   --animate-shimmer: shimmer 1.4s linear infinite;
 
-  @keyframes fade-in {
-    from {
-      opacity: 0;
-    }
-  }
-  @keyframes rise {
-    from {
-      opacity: 0;
-      transform: translateY(8px);
-    }
-  }
   @keyframes shimmer {
     to {
       background-position: -200% 0;
@@ -292,6 +280,20 @@ textarea,
   }
 }
 
+/*
+ * 동그란 아이콘 버튼의 누르는 자리. 보이는 원은 정사각 그대로 두고(세로로 길게 만들면 hover 배경·포커스 테두리가 타원으로 뭉개진다),
+ * 누르는 자리만 위아래로 44px까지 늘린다. 옆 버튼과 겹치지 않게 가로는 그대로
+ */
+@utility tap-y {
+  position: relative;
+  &::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    inset-block: min(0px, calc(50% - 22px));
+  }
+}
+
 /* 움직임 줄이기: 들어오는 효과·막대 춤을 멈춘다 (진행 막대 같은 상태 변화는 그대로) */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -302,4 +304,59 @@ textarea,
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* 음량 막대 (데스크톱 플레이어 바). 채운 만큼은 --pct */
+input[type='range'].vol {
+  appearance: none;
+  height: 20px;
+  background: transparent;
+  cursor: pointer;
+}
+input[type='range'].vol::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--color-fg) var(--pct), rgb(255 255 255 / 0.15) var(--pct));
+}
+input[type='range'].vol::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 999px;
+  background: var(--color-fg);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+input[type='range'].vol:hover::-webkit-slider-runnable-track,
+input[type='range'].vol:focus-visible::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--color-accent) var(--pct), rgb(255 255 255 / 0.15) var(--pct));
+}
+input[type='range'].vol:hover::-webkit-slider-thumb,
+input[type='range'].vol:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+input[type='range'].vol::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.15);
+}
+input[type='range'].vol::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--color-fg);
+}
+input[type='range'].vol::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-fg);
+}
+
+/* 끌어서 순서 바꾸는 중인 행 */
+[data-reorder][data-dragging] {
+  border-radius: 0.5rem;
+  background: var(--color-raise);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
 }

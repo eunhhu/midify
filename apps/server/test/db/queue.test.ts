@@ -4,7 +4,7 @@ import { db } from '../../src/db/client.ts'
 import { jobs, queues, tracks } from '../../src/db/schema.ts'
 import { PREFETCH_AHEAD, PRIORITY } from '../../src/ingest/jobs.ts'
 import { ensureTracks } from '../../src/library/tracks.ts'
-import { addToQueue, clearQueue, removeFromQueue, setCursor, setShuffle, stateFor } from '../../src/queue/service.ts'
+import { addToQueue, clearQueue, moveInQueue, removeFromQueue, setCursor, setShuffle, stateFor } from '../../src/queue/service.ts'
 import { netCalls } from './fake-net.ts'
 import { freshUser, truncate } from './helpers.ts'
 
@@ -136,6 +136,31 @@ describe('queue (사용자별)', () => {
     const now = await stateFor(u)
     expect(now.cursorIndex).toBe(3)
     expect(now.items[now.cursorIndex]!.itunesId).toBe(2001)
+  })
+
+  test('순서 바꾸기: 지금 곡은 커서가 따라가고, 옛 version이면 거절', async () => {
+    const u = await freshUser('move')
+    const s = await addToQueue(u, [1001, 1002, 1003, 1004, 2001], 'replace', { startAt: 2 }) // 지금 곡 1003
+    expect(await moveInQueue(u, 4, 3, s.version - 1)).toBeNull()
+    let r = (await moveInQueue(u, 4, 3, s.version))!
+    expect(r.items.map((i) => i.itunesId)).toEqual([1001, 1002, 1003, 2001, 1004])
+    expect(r.cursorIndex).toBe(2)
+    r = (await moveInQueue(u, 0, 4, r.version))! // 지금 곡 앞에서 뒤로 → 커서가 한 칸 앞으로
+    expect(r.items.map((i) => i.itunesId)).toEqual([1002, 1003, 2001, 1004, 1001])
+    expect(r.cursorIndex).toBe(1)
+    r = (await moveInQueue(u, 1, 3, r.version))! // 지금 곡을 옮기면 커서도 같이
+    expect(r.items[r.cursorIndex]!.itunesId).toBe(1003)
+    expect(r.cursorIndex).toBe(3)
+  })
+
+  test('지금 곡 앞에 끼우면(빼기 되돌리기) 지금 곡은 그대로', async () => {
+    const u = await freshUser('undo')
+    const s = await addToQueue(u, [1001, 1002, 1003], 'replace', { startAt: 2 })
+    const removed = (await removeFromQueue(u, 0, s.version))!
+    expect(removed.cursorIndex).toBe(1)
+    const back = await addToQueue(u, [1001], 'next', { after: -1 })
+    expect(back.items.map((i) => i.itunesId)).toEqual([1001, 1002, 1003])
+    expect(back.items[back.cursorIndex]!.itunesId).toBe(1003)
   })
 
   test('clear는 지금 곡만 남긴다', async () => {

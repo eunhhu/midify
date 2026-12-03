@@ -8,6 +8,7 @@
  */
 import { createSignal } from 'solid-js'
 import { parentOf } from './nav.ts'
+import { scrollGlide } from './motion.ts'
 
 export const TABS = ['/', '/search', '/trending', '/library'] as const
 export type Tab = (typeof TABS)[number]
@@ -183,11 +184,9 @@ export function goTab(t: Tab): Promise<void> {
   if (path === t) {
     // 지금 탭을 다시 누름: 맨 위로, 이미 맨 위인 검색이면 검색창에
     const el = main()
-    if (el && el.scrollTop > 0) {
-      el.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
-      // 관성 스크롤 중이거나 막 스크롤된 직후엔 부드러운 스크롤이 무시되거나 멈추기도 한다 → 끝내 맨 위로
-      setTimeout(() => el.scrollTop > 0 && (el.scrollTop = 0), 600)
-    } else if (t === '/search') document.querySelector<HTMLInputElement>('[data-testid="search-input"]')?.focus()
+    // 프레임마다 직접 옮겨서 관성 스크롤 중에도 맨 위까지 간다 (브라우저의 smooth는 그럴 때 무시되기도 했다)
+    if (el && el.scrollTop > 0) void scrollGlide(el, { top: 0 })
+    else if (t === '/search') document.querySelector<HTMLInputElement>('[data-testid="search-input"]')?.focus()
     return Promise.resolve()
   }
   restoreNext = true

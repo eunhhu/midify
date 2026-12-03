@@ -8,6 +8,7 @@ import {
   likedItunesIds,
   likedTracks,
   listPlaylists,
+  moveInPlaylist,
   recentTracks,
   recordPlay,
   removeFromPlaylist,
@@ -64,10 +65,19 @@ export const libraryRoutes = new Elysia({ prefix: '/api' }).use(identity).onBefo
   .post(
     '/playlists/:id/tracks',
     async ({ user, params, body, status }) => {
-      const added = await addToPlaylist(user!, num(params.id), body.itunesIds)
+      const added = await addToPlaylist(user!, num(params.id), body.itunesIds, body.at)
       return added === null ? status(404, 'not found') : { added }
     },
-    { params: t.Object({ id: Id }), body: t.Object({ itunesIds: ItunesIds }) },
+    { params: t.Object({ id: Id }), body: t.Object({ itunesIds: ItunesIds, at: t.Optional(t.Integer({ minimum: 0 })) }) },
+  )
+  /** 끌어서 순서 바꾸기 */
+  .post(
+    '/playlists/:id/move',
+    async ({ user, params, body, status }) => {
+      const r = await moveInPlaylist(user!, num(params.id), body.from, body.to)
+      return r === null ? status(404, 'not found') : r ? { ok: true } : status(400, 'bad index')
+    },
+    { params: t.Object({ id: Id }), body: t.Object({ from: t.Integer({ minimum: 0 }), to: t.Integer({ minimum: 0 }) }) },
   )
   .delete(
     '/playlists/:id/tracks/:index',

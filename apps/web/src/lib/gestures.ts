@@ -1,6 +1,10 @@
 /**
  * 터치 제스처. iOS 홈 화면 앱엔 브라우저의 '뒤로' 스와이프가 없어서 직접 만든다.
  */
+import { css, EASE, reduced } from './motion.ts'
+
+/** 손을 뗀 뒤 이어지는 움직임: 손가락 속도를 이어받아 멈추는 등장 곡선 */
+const release = css(EASE.enter)
 
 /** iOS 홈 화면 앱인지 (Safari 탭에선 Safari 자체 뒤로 스와이프와 겹치므로 켜지 않는다) */
 export const isIOSStandalone = () => (navigator as Navigator & { standalone?: boolean }).standalone === true
@@ -20,7 +24,7 @@ export function installEdgeBack(opts: { canGoBack: () => boolean; back: () => vo
 
   const settle = () => {
     if (!el) return
-    el.style.transition = 'transform 180ms ease-out'
+    el.style.transition = `transform 180ms ${release}`
     el.style.transform = ''
   }
 
@@ -120,7 +124,7 @@ export function swipeDownToClose(sheet: HTMLElement, close: () => void) {
   )
   const end = () => {
     if (state === 'drag') {
-      sheet.style.transition = 'transform 200ms ease-out'
+      sheet.style.transition = `transform 200ms ${release}`
       if (dy > GO) {
         sheet.style.transform = 'translateY(100%)'
         setTimeout(close, 180)
@@ -166,12 +170,10 @@ export function installTabSwipe(opts: {
   let el: HTMLElement | null = null
   let peek: HTMLElement | null = null
   let peekDir: 1 | -1 | 0 = 0
-  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches
-  const ease = 'cubic-bezier(.2,.8,.2,1)'
 
   const move = (node: HTMLElement | null, x: number, ms = 0) => {
     if (!node) return
-    node.style.transition = ms ? `transform ${ms}ms ${ease}` : ''
+    node.style.transition = ms ? `transform ${ms}ms ${release}` : ''
     node.style.transform = x ? `translateX(${x}px)` : ''
   }
   const dropPeek = () => {
@@ -266,7 +268,7 @@ export function installTabSwipe(opts: {
     await opts.go(dir)
     move(el, 0)
     if (shown) {
-      shown.style.transition = 'opacity 140ms ease-out'
+      shown.style.transition = `opacity 140ms ${css(EASE.exit)}`
       shown.style.opacity = '0'
       await after(150)
       shown.remove()
@@ -344,7 +346,7 @@ export function swipe(el: HTMLElement, on: { left?: () => void; right?: () => vo
   let swallow = false
   const paint = (x: number, ms = 0) => {
     if (!follow) return
-    follow.style.transition = ms ? `transform ${ms}ms ease-out` : ''
+    follow.style.transition = ms ? `transform ${ms}ms ${release}` : ''
     follow.style.transform = x ? `translateX(${x}px)` : ''
   }
   el.addEventListener(

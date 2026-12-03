@@ -3,7 +3,7 @@ import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, use
 import ListMusic from 'lucide-solid/icons/list-music'
 import MicVocal from 'lucide-solid/icons/mic-vocal'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createRoot, createSignal, For, Match, Show, Switch } from 'solid-js'
+import { createEffect, createRoot, createSignal, For, Match, on, Show, Switch } from 'solid-js'
 import { render } from 'solid-js/web'
 import { Lyrics } from './components/Lyrics.tsx'
 import { MenuHost } from './components/Menu.tsx'
@@ -16,11 +16,14 @@ import { me } from './lib/library.ts'
 import './lib/queue.ts' // 큐 동기화 + 엔진 훅 시작
 import { installEdgeBack, installTabSwipe, isIOSStandalone } from './lib/gestures.ts'
 import { installShortcuts } from './lib/keys.ts'
+import { DUR, fx, pageIn, play, Reveal, skipNextPage } from './lib/motion.ts'
 import { canGoUp, goUp, installNav } from './lib/nav.ts'
 import { buildPeek, goTab, installTabs, isTab, neighborTab } from './lib/tabs.ts'
-import { panel, setPanel } from './lib/ui.ts'
+import { announce, announcement, panel, setPanel } from './lib/ui.ts'
+import { installVolume } from './lib/volume.ts'
 import { engine } from './player/store.ts'
 import { AdminPage } from './routes/Admin.tsx'
+import { AlbumPage, ArtistPage } from './routes/Catalog.tsx'
 import { HomePage } from './routes/Home.tsx'
 import { LibraryPage, LikedPage, PlaylistPage } from './routes/Library.tsx'
 import { NowPage } from './routes/Now.tsx'
@@ -40,6 +43,9 @@ const PANEL_TABS = [
  */
 function SidePanel(p: { inert?: boolean }) {
   const tabs: HTMLButtonElement[] = []
+  let body: HTMLDivElement | undefined
+  // 재생 목록 ↔ 가사를 바꾸면 내용이 살짝 또렷해지게 (패널이 열릴 땐 패널 자체가 움직인다)
+  createEffect(on(panel, (now, before) => now && before && play(body, { opacity: [0, 1] }, { duration: DUR.fast }), { defer: true }))
   const onKey = (e: KeyboardEvent, i: number) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
     e.preventDefault() // 앞뒤 5초 이동 단축키(lib/keys.ts)는 이미 처리된 키를 건너뛴다
@@ -48,51 +54,54 @@ function SidePanel(p: { inert?: boolean }) {
     tabs[n]?.focus()
   }
   return (
-    <Show when={panel()}>
-      <aside
-        class="hidden w-[340px] shrink-0 flex-col border-l border-line bg-panel/60 lg:flex xl:w-[380px]"
-        aria-label={panel() === 'queue' ? '재생 목록' : '가사'}
-        inert={p.inert || undefined}
-      >
-        <div class="flex items-center justify-between px-4 pt-4 pb-2">
-          <div class="flex gap-1" role="tablist" aria-label="오른쪽 패널">
-            <For each={PANEL_TABS}>
-              {(t, i) => (
-                <button
-                  ref={(el) => (tabs[i()] = el)}
-                  role="tab"
-                  id={`panel-tab-${t.id}`}
-                  aria-controls="panel-body"
-                  aria-selected={panel() === t.id}
-                  tabIndex={panel() === t.id ? 0 : -1}
-                  class={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium ${panel() === t.id ? 'bg-white/10' : 'text-dim hover:text-fg'}`}
-                  onClick={() => setPanel(t.id)}
-                  onKeyDown={(e) => onKey(e, i())}
-                  title={`${t.label} (${t.key})`}
-                >
-                  <t.icon class="size-4" /> {t.label}
-                </button>
-              )}
-            </For>
+    // 닫혀도 마지막 탭(pv)으로 그린 채 빠져나간다
+    <Reveal when={panel()} fx={fx.side}>
+      {(pv) => (
+        <aside
+          class="hidden w-[340px] shrink-0 flex-col border-l border-line bg-panel/60 lg:flex xl:w-[380px]"
+          aria-label={pv() === 'queue' ? '재생 목록' : '가사'}
+          inert={p.inert || undefined}
+        >
+          <div class="flex items-center justify-between px-4 pt-4 pb-2">
+            <div class="flex gap-1" role="tablist" aria-label="오른쪽 패널">
+              <For each={PANEL_TABS}>
+                {(t, i) => (
+                  <button
+                    ref={(el) => (tabs[i()] = el)}
+                    role="tab"
+                    id={`panel-tab-${t.id}`}
+                    aria-controls="panel-body"
+                    aria-selected={pv() === t.id}
+                    tabIndex={pv() === t.id ? 0 : -1}
+                    class={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium ${pv() === t.id ? 'bg-white/10' : 'text-dim hover:text-fg'}`}
+                    onClick={() => setPanel(t.id)}
+                    onKeyDown={(e) => onKey(e, i())}
+                    title={`${t.label} (${t.key})`}
+                  >
+                    <t.icon class="size-4" /> {t.label}
+                  </button>
+                )}
+              </For>
+            </div>
+            <button class="grid size-8 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg" onClick={() => setPanel(null)} aria-label="패널 닫기" title="닫기 (Esc)">
+              <X class="size-4" />
+            </button>
           </div>
-          <button class="grid size-8 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg" onClick={() => setPanel(null)} aria-label="패널 닫기" title="닫기 (Esc)">
-            <X class="size-4" />
-          </button>
-        </div>
-        <div id="panel-body" role="tabpanel" aria-labelledby={`panel-tab-${panel()}`} class="flex min-h-0 flex-1 flex-col">
-          <Switch>
-            <Match when={panel() === 'queue'}>
-              <div class="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-                <QueueView compact />
-              </div>
-            </Match>
-            <Match when={panel() === 'lyrics'}>
-              <Lyrics class="min-h-0 flex-1 px-6 [mask-image:linear-gradient(to_bottom,transparent,black_12%,black_88%,transparent)]" />
-            </Match>
-          </Switch>
-        </div>
-      </aside>
-    </Show>
+          <div ref={body} id="panel-body" role="tabpanel" aria-labelledby={`panel-tab-${pv()}`} class="flex min-h-0 flex-1 flex-col">
+            <Switch>
+              <Match when={pv() === 'queue'}>
+                <div class="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+                  <QueueView compact />
+                </div>
+              </Match>
+              <Match when={pv() === 'lyrics'}>
+                <Lyrics class="min-h-0 flex-1 px-6 [mask-image:linear-gradient(to_bottom,transparent,black_12%,black_88%,transparent)]" />
+              </Match>
+            </Switch>
+          </div>
+        </aside>
+      )}
+    </Reveal>
   )
 }
 
@@ -104,6 +113,8 @@ const TITLES: [RegExp, string][] = [
   [/^\/library/, '보관함'],
   [/^\/liked/, '좋아요한 곡'],
   [/^\/playlist\//, '플레이리스트'],
+  [/^\/artist\//, '아티스트'],
+  [/^\/album\//, '앨범'],
   [/^\/queue/, '재생 목록'],
   [/^\/now/, '지금 재생 중'],
   [/^\/settings/, '설정'],
@@ -113,7 +124,6 @@ const titleOf = (path: string) => TITLES.find(([re]) => re.test(path))?.[1] ?? '
 
 function Root() {
   const path = useRouterState({ select: (s) => s.location.pathname })
-  const [announce, setAnnounce] = createSignal('')
   // 크게 보기는 화면 전체를 덮는다: 가려진 사이드바·하단 막대·탭으로 Tab·화면 읽기가 새지 않게
   const covered = () => path() === '/now'
   // 본문이 위로 밀려 올라가면 상태 표시줄(시계·노치) 자리를 흐리게 덮는다 (홈 화면 앱)
@@ -124,8 +134,10 @@ function Root() {
     document.title = t === '홈' ? 'midify' : `${t} · midify`
     // 첫 화면은 읽어 주지 않는다 (페이지 제목이 이미 읽힘)
     if (first) first = false
-    else setAnnounce(`${t} 화면`)
+    else announce(`${t} 화면`)
   })
+  // 화면이 바뀌면 본문이 살짝 또렷해지게. 크게 보기는 스스로 올라오므로 빼고, 거기서 돌아올 땐 한다
+  createEffect(on(path, (to) => to !== '/now' && pageIn(document.getElementById('main')), { defer: true }))
   return (
     <div class="flex h-app flex-col">
       <a
@@ -139,7 +151,7 @@ function Root() {
         본문으로 건너뛰기
       </a>
       <div class="sr-only" aria-live="polite" aria-atomic="true">
-        {announce()}
+        {announcement()}
       </div>
       {/* 탭을 밀 때 본문이 옆으로 빠져도 페이지가 가로로 넓어지지 않게 */}
       <div class="flex min-h-0 flex-1 overflow-hidden">
@@ -193,6 +205,8 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/library', component: LibraryPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/liked', component: LikedPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/playlist/$id', component: PlaylistPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/artist/$id', component: ArtistPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/album/$id', component: AlbumPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/queue', component: QueuePage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/now', component: NowPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsPage }),
@@ -230,6 +244,7 @@ installTabSwipe({
   peek: buildPeek,
   go: (dir) => {
     const t = neighborTab(dir)
+    if (t) skipNextPage() // 옆 탭은 이미 손가락을 따라 들어왔다
     return t ? goTab(t) : Promise.resolve()
   },
 })
@@ -242,6 +257,7 @@ installShortcuts({
 })
 
 engine() // <audio> 생성 + Media Session 핸들러 등록
+installVolume() // 이 기기에서 맞춰 둔 음량
 // 반복 설정은 서버(사용자 설정)에 있고, 곡 끝에서 반복하는 건 엔진
 createRoot(() => createEffect(() => engine().setRepeat(me()?.settings.repeat ?? 'off')))
 render(() => <RouterProvider router={router} />, document.getElementById('app')!)

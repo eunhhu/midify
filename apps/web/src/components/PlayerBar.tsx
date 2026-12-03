@@ -10,12 +10,20 @@ import Repeat1 from 'lucide-solid/icons/repeat-1'
 import Shuffle from 'lucide-solid/icons/shuffle'
 import SkipBack from 'lucide-solid/icons/skip-back'
 import SkipForward from 'lucide-solid/icons/skip-forward'
-import { createSignal, type JSX, onCleanup, Show } from 'solid-js'
+import Volume1 from 'lucide-solid/icons/volume-1'
+import Volume2 from 'lucide-solid/icons/volume-2'
+import VolumeX from 'lucide-solid/icons/volume-x'
+import { batch, createSignal, type JSX, onCleanup, Show } from 'solid-js'
+import { Dynamic } from 'solid-js/web'
+import { Motion } from 'solid-motionone'
+import { openArtist } from '../lib/catalog.ts'
 import { fmtTime } from '../lib/format.ts'
 import { swipe } from '../lib/gestures.ts'
 import { me, setRepeat } from '../lib/library.ts'
+import { createGlide, fx } from '../lib/motion.ts'
 import { queue, setShuffle, shuffleOn } from '../lib/queue.ts'
 import { panel, togglePanel } from '../lib/ui.ts'
+import { canSetVolume, muted, setVolume, toggleMute, volume } from '../lib/volume.ts'
 import { setScrubTarget, snapToLines, visibleLyricTimes } from '../player/scrub.ts'
 import { engine, player } from '../player/store.ts'
 import { Artwork } from './Artwork.tsx'
@@ -41,9 +49,23 @@ export function Scrubber(p: { class?: string; big?: boolean }) {
   const enabled = () => !!player.item && !player.waiting && dur() > 0
   const shown = () => aim() ?? player.position
   const pct = (sec: number) => (dur() ? Math.min(100, Math.max(0, (sec / dur()) * 100)) : 0)
+  /**
+   * 손잡이·채움 자리 (초). 끄는 중엔 손가락을 따라가다 가사 줄 가까이선 그 줄에 붙는다(aim).
+   * 미끄러지는 때: 눌러서 다른 곳으로 옮길 때, 줄에 붙고 떨어질 때, 끄지 않을 때 1초 넘게 건너뛸 때(키·가사 줄 누르기·곡 바뀜)
+   */
+  let jolt = false
+  const thumb = createGlide(
+    () => (drag() !== null ? (aim() ?? drag()!) : player.position),
+    (from, to) => {
+      if (drag() === null) return Math.abs(to - from) > 1
+      const j = jolt
+      jolt = false
+      return j
+    },
+  )
   const bubble = () => {
     const d = drag()
-    if (d !== null) return { at: d, sec: aim() ?? d }
+    if (d !== null) return { at: thumb(), sec: aim() ?? d }
     const h = hover()
     return h !== null ? { at: h, sec: h } : null
   }
@@ -62,8 +84,12 @@ export function Scrubber(p: { class?: string; big?: boolean }) {
     // 붙는 거리: 화면에서 손가락 14px / 커서 8px 안쪽, 그래도 3초까지 (폰 막대는 짧아 14px이 10초 가까이 된다)
     const radius = Math.min(3, ((touch ? 14 : 8) / Math.max(track.getBoundingClientRect().width, 1)) * dur())
     const s = snapToLines(raw, times, radius, dur())
-    setDrag(raw)
-    setAim(s.sec)
+    // 처음 누를 때와 줄에 붙거나 떨어질 때는 손잡이가 미끄러져 간다
+    if (drag() === null || s.line !== lastLine) jolt = true
+    batch(() => {
+      setDrag(raw)
+      setAim(s.sec)
+    })
     setScrubTarget(s.sec)
     if (touch && s.line >= 0 && s.line !== lastLine) navigator.vibrate?.(5) // 줄에 붙을 때 톡 (안드로이드)
     lastLine = s.line
@@ -74,8 +100,10 @@ export function Scrubber(p: { class?: string; big?: boolean }) {
     const to = aim()
     // 먼저 옮기고 끄는 상태를 푼다: 반대로 하면 가사가 옛 줄로 한 번 깜빡인다
     if (commit && to !== null) engine().seekTrack(to)
-    setDrag(null)
-    setAim(null)
+    batch(() => {
+      setDrag(null)
+      setAim(null)
+    })
     setScrubTarget(null)
     setTouching(false)
     lastLine = -1
@@ -117,7 +145,7 @@ export function Scrubber(p: { class?: string; big?: boolean }) {
         data-drag={drag() !== null ? '' : undefined}
         data-touch={touching() ? '' : undefined}
         aria-disabled={!enabled()}
-        style={{ '--pct': `${pct(drag() ?? player.position)}%` }}
+        style={{ '--pct': `${pct(thumb())}%` }}
         onPointerDown={onPointerDown}
         onPointerMove={(e) => e.pointerType === 'mouse' && !stop && enabled() && setHover(secAt(e.clientX))}
         onPointerLeave={() => setHover(null)}
@@ -249,15 +277,66 @@ export function Transport(p: { big?: boolean }) {
   )
 }
 
-/** 곡 정보 아래 줄: 준비 중이면 그걸 알려준다 */
-export function Subline(p: { class?: string }) {
+/** 곡 정보 아래 줄: 준비 중이면 그걸 알려준다. link면 아티스트 이름을 누르면 아티스트 화면으로 */
+export function Subline(p: { class?: string; link?: boolean }) {
+  const artist = () =>
+    p.link && player.item ? (
+      <button
+        type="button"
+        class="max-w-full truncate text-left hover:text-fg hover:underline"
+        onClick={(e) => (e.stopPropagation(), void openArtist(player.item!.itunesId))}
+        aria-label={`${player.item.artist} 아티스트 화면`}
+      >
+        {player.item.artist}
+      </button>
+    ) : (
+      player.item?.artist
+    )
   return (
     <div class={`truncate text-dim ${p.class ?? 'text-[13px]'}`}>
-      <Show when={player.waiting} fallback={player.item?.artist}>
+      <Show when={player.waiting} fallback={artist()}>
         <span class="inline-flex items-center gap-1 text-accent">
           <LoaderCircle class="size-3 animate-spin" /> 곡을 준비하는 중
         </span>
       </Show>
+    </div>
+  )
+}
+
+/** 음량 (마우스 기기만): 아이콘 = 음소거, 막대 = 음량. 화살표로 5%씩 */
+function VolumeControl() {
+  const level = () => (muted() ? 0 : volume())
+  // 음소거·M 키로 바뀔 땐 손잡이가 미끄러지고, 막대를 직접 움직일 땐 바로 따라간다
+  let direct = false
+  const shownLevel = createGlide(level, () => !direct)
+  const icon = () => (level() === 0 ? VolumeX : level() < 0.5 ? Volume1 : Volume2)
+  return (
+    <div class="mr-1 flex items-center">
+      <button
+        class={`grid size-8 place-items-center rounded-full transition-colors hover:bg-white/10 ${muted() ? 'text-accent' : 'text-dim hover:text-fg'}`}
+        onClick={() => toggleMute()}
+        aria-label="음소거"
+        aria-pressed={muted()}
+        title={`${muted() ? '음소거 해제' : '음소거'} (M)`}
+      >
+        <Dynamic component={icon()} class="size-[18px]" />
+      </button>
+      <input
+        type="range"
+        class="vol w-24"
+        min="0"
+        max="1"
+        step="0.05"
+        value={shownLevel()}
+        style={{ '--pct': `${shownLevel() * 100}%` }}
+        onInput={(e) => {
+          direct = true
+          setVolume(Number(e.currentTarget.value))
+          direct = false
+        }}
+        aria-label="음량"
+        aria-valuetext={`${Math.round(level() * 100)}%`}
+      />
     </div>
   )
 }
@@ -283,7 +362,7 @@ export function PlayerBar(p: { inert?: boolean }) {
                 <Link to="/now" class="block truncate text-sm font-medium hover:underline" data-testid="bar-title">
                   {item().title}
                 </Link>
-                <Subline />
+                <Subline link />
               </div>
               <LikeButton itunesId={item().itunesId} />
             </>
@@ -295,6 +374,9 @@ export function PlayerBar(p: { inert?: boolean }) {
         <Scrubber />
       </div>
       <div class="flex items-center justify-end gap-1">
+        <Show when={canSetVolume()}>
+          <VolumeControl />
+        </Show>
         <button class={iconBtn(panel() === 'lyrics')} onClick={() => togglePanel('lyrics')} aria-label="가사" aria-pressed={panel() === 'lyrics'} title="가사 (Y)">
           <MicVocal class="size-[18px]" />
         </button>
@@ -316,9 +398,10 @@ export function MiniPlayer() {
   return (
     <Show when={player.item}>
       {(item) => (
-        <div class="px-2 pb-1.5 md:hidden">
+        // 떠오르는 움직임은 감싸는 요소가, 옆으로 밀어 곡 넘기기(transform)는 안쪽 카드가 쥔다
+        <Motion.div {...fx.rise} class="px-2 pb-1.5 md:hidden">
           <div
-            class="relative flex animate-rise items-center gap-3 overflow-hidden rounded-xl border border-white/5 bg-raise/95 p-2 shadow-lg shadow-black/40 backdrop-blur-xl"
+            class="relative flex items-center gap-3 overflow-hidden rounded-xl border border-white/5 bg-raise/95 p-2 shadow-lg shadow-black/40 backdrop-blur-xl"
             onClick={() => navigate({ to: '/now' })}
             ref={(el) =>
               swipe(el, { up: () => navigate({ to: '/now' }), left: () => engine().next(), right: () => engine().prev() }, el)
@@ -330,12 +413,12 @@ export function MiniPlayer() {
               <div class="truncate text-sm font-medium">{item().title}</div>
               <Subline class="text-xs" />
             </div>
-            {/* 손가락으로 누르는 자리는 44px (보이는 크기는 그대로). 위아래로 넘치는 만큼 -my-1로 카드 높이를 지킨다 */}
-            <div class="-my-1 flex shrink-0 items-center gap-1">
-              <LikeButton itunesId={item().itunesId} class="h-11 w-10" />
+            {/* 보이는 원은 그대로, 손가락으로 누르는 자리만 44px (tap-y / after) → 카드 높이는 그대로 */}
+            <div class="flex shrink-0 items-center gap-1">
+              <LikeButton itunesId={item().itunesId} class="tap-y size-10" />
               <PlayButton class="relative size-9 after:absolute after:-inset-1" />
               <button
-                class="grid h-11 w-10 place-items-center text-dim active:scale-90"
+                class="tap-y grid size-10 place-items-center rounded-full text-dim active:scale-90"
                 onClick={(e) => (e.stopPropagation(), engine().next())}
                 aria-label="다음 곡"
               >
@@ -346,7 +429,7 @@ export function MiniPlayer() {
               <div class="h-full bg-fg/80" style={{ width: `${pct()}%` }} />
             </div>
           </div>
-        </div>
+        </Motion.div>
       )}
     </Show>
   )

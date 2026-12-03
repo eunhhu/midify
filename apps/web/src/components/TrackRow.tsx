@@ -1,15 +1,21 @@
 import type { TrackSummary } from '@midify/server'
 import Check from 'lucide-solid/icons/check'
+import Disc3 from 'lucide-solid/icons/disc-3'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
+import GripVertical from 'lucide-solid/icons/grip-vertical'
 import Heart from 'lucide-solid/icons/heart'
 import ListMusic from 'lucide-solid/icons/list-music'
 import ListPlus from 'lucide-solid/icons/list-plus'
 import ListStart from 'lucide-solid/icons/list-start'
 import Play from 'lucide-solid/icons/play'
 import Plus from 'lucide-solid/icons/plus'
+import UserRound from 'lucide-solid/icons/user-round'
 import { createSignal, For, type JSX, onCleanup, Show } from 'solid-js'
+import { openAlbum, openArtist } from '../lib/catalog.ts'
 import { fmtMs } from '../lib/format.ts'
 import { longPress } from '../lib/gestures.ts'
+import { bump, flipList } from '../lib/motion.ts'
+import { reorderHandle } from '../lib/reorder.ts'
 import { addToPlaylist, createPlaylist, isLiked, playlists, toggleLike } from '../lib/library.ts'
 import { enqueue } from '../lib/queue.ts'
 import { player } from '../player/store.ts'
@@ -22,7 +28,7 @@ export type Track = Pick<TrackSummary, 'itunesId' | 'title' | 'artist' | 'album'
   status?: TrackSummary['status']
 }
 
-/** 곡 공통 메뉴: 다음에 재생 · 큐 끝에 · 플레이리스트에 · 좋아요 (+ 화면별 추가 항목) */
+/** 곡 공통 메뉴: 다음에 재생 · 큐 끝에 · 플레이리스트에 · 좋아요 · 아티스트 · 앨범 (+ 화면별 추가 항목) */
 export function trackMenu(t: Track, extra: MenuItem[] = []): MenuItem[] {
   return [
     { label: '다음에 재생', icon: ListStart, run: () => void enqueue([t.itunesId], 'next') },
@@ -36,6 +42,8 @@ export function trackMenu(t: Track, extra: MenuItem[] = []): MenuItem[] {
       ],
     },
     { label: isLiked(t.itunesId) ? '좋아요 취소' : '좋아요', icon: Heart, run: () => void toggleLike(t.itunesId) },
+    { label: '아티스트로 가기', icon: UserRound, run: () => void openArtist(t.itunesId) },
+    { label: '앨범 보기', icon: Disc3, run: () => void openAlbum(t.itunesId) },
     ...extra,
   ]
 }
@@ -44,7 +52,11 @@ export function LikeButton(p: { itunesId: number; class?: string; size?: string 
   return (
     <button
       class={`grid place-items-center rounded-full transition-colors hover:text-fg active:scale-90 ${isLiked(p.itunesId) ? 'text-accent' : 'text-faint'} ${p.class ?? 'size-8'}`}
-      onClick={(e) => (e.stopPropagation(), void toggleLike(p.itunesId))}
+      onClick={(e) => {
+        e.stopPropagation()
+        if (!isLiked(p.itunesId)) bump(e.currentTarget.firstElementChild)
+        void toggleLike(p.itunesId)
+      }}
       aria-label={isLiked(p.itunesId) ? '좋아요 취소' : '좋아요'}
       aria-pressed={isLiked(p.itunesId)}
     >
@@ -63,8 +75,10 @@ export function QueueAddButton(p: { itunesId: number; title: string; class?: str
       class={`grid place-items-center rounded-full transition-colors hover:text-fg active:scale-90 ${done() ? 'text-accent' : 'text-faint'} ${p.class ?? 'size-8'}`}
       onClick={(e) => {
         e.stopPropagation()
+        const btn = e.currentTarget
         void enqueue([p.itunesId], 'append').then(() => {
           setDone(true)
+          bump(btn.firstElementChild) // 방금 바뀐 체크
           clearTimeout(h)
           h = setTimeout(() => setDone(false), 1400)
         })
@@ -106,13 +120,15 @@ export function TrackRow(p: {
   dim?: boolean
   /** 좋아요·큐 추가 빠른 버튼 (큐 화면에선 끈다) */
   quick?: boolean
+  /** 끌어서 순서 바꾸기 (목록 안 위치). 주면 오른쪽 끝에 손잡이가 생긴다 */
+  onReorder?: (from: number, to: number) => Promise<unknown> | void
 }) {
   const active = () => p.active ?? (player.item?.itunesId === p.track.itunesId && !!player.item)
   const quick = () => p.quick ?? true
   const menu = (el: HTMLElement) => openMenu(el, trackMenu(p.track, p.menu), p.track.title)
   // 열 표시는 화면 폭이 아니라 이 행이 놓인 자리의 폭으로 정한다 (오른쪽 큐 패널·두 단 차트에서도 제목이 안 눌리게)
   return (
-    <div class="@container break-inside-avoid">
+    <div class="@container break-inside-avoid" data-reorder={p.onReorder ? '' : undefined} data-flip-key={p.track.itunesId}>
     <div
       class={`group flex cursor-pointer select-none items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.05] active:bg-white/[0.08] has-[.row-main:focus-visible]:bg-white/[0.06] has-[.row-main:focus-visible]:outline-2 has-[.row-main:focus-visible]:outline-accent ${p.dim ? 'opacity-50' : ''}`}
       onClick={() => p.onPlay()}
@@ -163,16 +179,16 @@ export function TrackRow(p: {
         </div>
       </div>
       <div class="hidden shrink-0 truncate text-sm text-faint @xl:block @xl:w-40 @3xl:w-56">{p.track.album}</div>
-      {/* 오른쪽 버튼 묶음: 붙여서 제목 자리를 아낀다. 손가락으로 누르기 좋게 세로로 길게 (h-11) */}
+      {/* 오른쪽 버튼 묶음: 붙여서 제목 자리를 아낀다. 보이는 원은 동그랗게, 누르는 자리만 세로로 44px (tap-y) */}
       <div class="-mr-1 flex shrink-0 items-center">
-        <LikeButton itunesId={p.track.itunesId} class={`h-11 w-8 shrink-0 ${quick() ? '' : 'hidden @md:grid'}`} />
+        <LikeButton itunesId={p.track.itunesId} class={`tap-y size-8 shrink-0 ${quick() ? '' : 'hidden @md:grid'}`} />
         <div class="tabular hidden w-11 shrink-0 pr-1 text-right text-[13px] text-faint @md:block">{fmtMs(p.track.durationMs)}</div>
         <Show when={quick()}>
-          <QueueAddButton itunesId={p.track.itunesId} title={p.track.title} class="h-11 w-8 shrink-0" />
+          <QueueAddButton itunesId={p.track.itunesId} title={p.track.title} class="tap-y size-8 shrink-0" />
         </Show>
         {p.trailing}
         <button
-          class="grid h-11 w-8 shrink-0 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg"
+          class="tap-y grid size-8 shrink-0 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg"
           onClick={(e) => {
             e.stopPropagation()
             menu(e.currentTarget)
@@ -182,6 +198,17 @@ export function TrackRow(p: {
         >
           <Ellipsis class="size-[18px]" />
         </button>
+        <Show when={p.onReorder}>
+          <button
+            type="button"
+            class="tap-y grid size-8 shrink-0 cursor-grab place-items-center rounded-full text-faint hover:text-fg active:cursor-grabbing"
+            ref={(el) => reorderHandle(el, { onMove: (from, to) => p.onReorder?.(from, to), label: () => p.track.title })}
+            aria-label={`${p.track.title} 순서 바꾸기`}
+            title="끌거나 ↑ ↓ 키로 순서 바꾸기"
+          >
+            <GripVertical class="size-[18px]" />
+          </button>
+        </Show>
       </div>
     </div>
     </div>
@@ -197,9 +224,13 @@ export function TrackList(p: {
   menu?: (t: Track, i: number) => MenuItem[]
   showStatus?: boolean
   class?: string
+  /** 끌어서 순서 바꾸기 */
+  onReorder?: (from: number, to: number) => Promise<unknown> | void
+  /** 곡이 빠지고 들어오고 자리 바꿀 때 행이 미끄러지게 (사용자가 고치는 목록: 플레이리스트·좋아요) */
+  flip?: boolean
 }) {
   return (
-    <div class={p.class ?? 'flex flex-col'}>
+    <div class={p.class ?? 'flex flex-col'} ref={(el) => p.flip && flipList(el)}>
       <For each={p.tracks}>
         {(t, i) => (
           <TrackRow
@@ -209,6 +240,7 @@ export function TrackList(p: {
             meta={p.meta?.(t, i())}
             menu={p.menu?.(t, i())}
             showStatus={p.showStatus}
+            onReorder={p.onReorder}
           />
         )}
       </For>

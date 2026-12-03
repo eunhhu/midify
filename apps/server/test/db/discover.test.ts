@@ -11,7 +11,7 @@ import { ensureTracks } from '../../src/library/tracks.ts'
 import { autofill, homeRecommendations } from '../../src/queue/autofill.ts'
 import { addToQueue, setCursor } from '../../src/queue/service.ts'
 import { invalidateUser, updateUser, userById } from '../../src/users.ts'
-import { netCalls } from './fake-net.ts'
+import { fakeAlbumId, netCalls } from './fake-net.ts'
 import { freshUser, truncate } from './helpers.ts'
 
 beforeEach(() => truncate('plays', 'jobs'))
@@ -142,5 +142,26 @@ describe('자동 재생 (autofill)', () => {
     expect(me.settings.repeat).toBe('off')
     await addToQueue(me, [1001, 1002], 'replace')
     expect((await autofill(me)).added).toBe(3)
+  })
+})
+
+describe('아티스트 · 앨범 화면 (iTunes lookup)', () => {
+  test('아티스트: 한글 표기, 그 아티스트의 곡과 앨범(최신순), 앨범: 트랙 순서대로', async () => {
+    const { artistPage, albumPage, trackLinks } = await import('../../src/sources/itunes.ts')
+    const a = await artistPage(1)
+    expect(a.name).toBe('아이유')
+    // 같은 곡의 다른 발매본(Celebrity 싱글)은 하나만
+    expect(a.songs.map((s) => s.itunesId)).toEqual([1001, 1002, 1003, 1004])
+    expect(a.albums.map((x) => x.title).sort()).toEqual(['Celebrity - Single', 'Eight', 'LILAC', 'Love poem'])
+
+    const links = await trackLinks(1002)
+    expect(links).toEqual({ artistId: 1, collectionId: fakeAlbumId('LILAC') })
+    const al = await albumPage(links.collectionId!)
+    expect(al!.album).toMatchObject({ title: 'LILAC', artist: '아이유', trackCount: 2 })
+    expect(al!.songs.map((s) => [s.itunesId, s.title])).toEqual([
+      [1001, '라일락'],
+      [1002, 'Celebrity'],
+    ])
+    expect(await albumPage(799_999)).toBeNull()
   })
 })

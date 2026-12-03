@@ -6,7 +6,8 @@
 import { createSignal } from 'solid-js'
 import { player, engine } from '../player/store.ts'
 import { createPlaylist, toggleLike } from './library.ts'
-import { setPanel, panel, togglePanel, toast } from './ui.ts'
+import { setPanel, panel, togglePanel, toast, undoLast } from './ui.ts'
+import { toggleMute } from './volume.ts'
 
 export interface Shortcut {
   keys: string[]
@@ -25,6 +26,8 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ['Shift', 'P'], label: '이전 곡', group: '재생' },
   { keys: ['←', '→'], label: '5초 뒤로 / 앞으로', group: '재생' },
   { keys: ['L'], label: '지금 곡 좋아요', group: '재생' },
+  { keys: ['M'], label: '음소거', group: '재생' },
+  { keys: [MOD, 'Z'], label: '되돌리기 (큐·플레이리스트에서 빼기, 비우기)', group: '재생' },
   { keys: ['/'], label: '검색', group: '이동' },
   { keys: [MOD, 'K'], label: '검색', group: '이동' },
   { keys: [ALT, '1'], label: '홈', group: '이동' },
@@ -43,7 +46,7 @@ export const SHORTCUTS: Shortcut[] = [
 export const [helpOpen, setHelpOpen] = createSignal(false)
 
 /**
- * 한 글자 단축키(K·L·F·Q·Y·/·?·Shift+N/P) 켜기. 음성 입력이나 키를 잘못 누르기 쉬운 사람은 끌 수 있게 (WCAG 2.1.4).
+ * 한 글자 단축키(K·L·M·F·Q·Y·/·?·Shift+N/P) 켜기. 음성 입력이나 키를 잘못 누르기 쉬운 사람은 끌 수 있게 (WCAG 2.1.4).
  * 스페이스·방향키·Esc·⌘K·⌥ 조합은 글자 키가 아니라 그대로 둔다. 기기마다 (키보드 습관은 기기 따라 다르다)
  */
 const SINGLE_KEYS = 'midify.singleKeys'
@@ -119,6 +122,11 @@ export function installShortcuts(o: { go: Go; path: () => string; back: () => vo
       if (code === 'KeyN') return (e.preventDefault(), void createPlaylist())
       return
     }
+    // ⌘Z / Ctrl+Z: 방금 한 빼기·비우기 되돌리기 (되돌릴 게 없으면 브라우저 몫)
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && code === 'KeyZ') {
+      if (undoLast()) e.preventDefault()
+      return
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return // 나머지 조합은 브라우저 몫
 
     // 한 글자 단축키를 꺼 뒀으면 글자 아닌 키(스페이스·방향키)만
@@ -160,6 +168,9 @@ export function installShortcuts(o: { go: Go; path: () => string; back: () => vo
         if (o.path() === '/now') return o.back()
         if (!player.item) return toast('재생 중인 곡이 없어요')
         return o.go('/now')
+      case 'KeyM':
+        e.preventDefault()
+        return toggleMute()
       case 'KeyQ':
         e.preventDefault()
         return togglePanel('queue')

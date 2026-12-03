@@ -3,9 +3,10 @@
  * Portal로 body에 붙여서 스크롤 컨테이너·overflow에 잘리지 않는다.
  */
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
-import { createEffect, createSignal, For, type JSX, on, onMount, Show } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, For, type JSX, on, onMount, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { swipeDownToClose } from '../lib/gestures.ts'
+import { fx, Reveal } from '../lib/motion.ts'
 
 export interface MenuItem {
   label: string
@@ -27,14 +28,16 @@ export function openMenu(anchor: HTMLElement, items: MenuItem[], title?: string)
 
 export function MenuHost() {
   const [stack, setStack] = createSignal<MenuItem[][]>([])
+  // 닫히며 빠져나가는 동안에도 마지막 메뉴를 그린다 (항목·자리·제목이 비지 않게). 하위 메뉴는 새로 열 때 비운다
+  const shown = createMemo<ReturnType<typeof open>>((prev) => open() ?? prev, null)
+  createComputed(on(open, (o) => o && setStack([])))
   let box: HTMLDivElement | undefined
   const close = (restore = true) => {
     const anchor = open()?.anchor
     setOpen(null)
-    setStack([])
     if (restore && anchor?.isConnected) anchor.focus({ preventScroll: true })
   }
-  const items = () => stack().at(-1) ?? open()?.items ?? []
+  const items = () => stack().at(-1) ?? shown()?.items ?? []
   const narrow = () => window.innerWidth < 640
 
   const entries = () => [...(box?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
@@ -79,14 +82,16 @@ export function MenuHost() {
   onMount(() => window.addEventListener('resize', () => close(false)))
 
   const pos = () => {
-    const o = open()
+    const o = shown()
     if (!o) return {}
     const w = 240
     const h = Math.min(items().length * 42 + 16, 420)
     const left = Math.min(Math.max(8, o.rect.right - w), window.innerWidth - w - 8)
     const below = o.rect.bottom + 6
-    const top = below + h > window.innerHeight - 8 ? Math.max(8, o.rect.top - h - 6) : below
-    return { left: `${left}px`, top: `${top}px`, width: `${w}px` }
+    const up = below + h > window.innerHeight - 8
+    const top = up ? Math.max(8, o.rect.top - h - 6) : below
+    // 버튼 쪽 모서리에서 커지며 나온다
+    return { left: `${left}px`, top: `${top}px`, width: `${w}px`, 'transform-origin': up ? 'bottom right' : 'top right' }
   }
 
   const choose = (it: MenuItem) => {
@@ -96,70 +101,75 @@ export function MenuHost() {
   }
 
   return (
-    <Show when={open()}>
-      <Portal>
-        <div class="inset-app z-[60]" onClick={() => close()} onContextMenu={(e) => (e.preventDefault(), close())}>
-          <Show when={narrow()}>
-            <div class="absolute inset-0 animate-fade-in bg-black/50" />
-          </Show>
-          <div
-            class={
-              narrow()
-                ? 'absolute inset-x-0 bottom-0 animate-rise rounded-t-2xl border-t border-line bg-panel px-2 pt-2 pb-[max(env(safe-area-inset-bottom),12px)]'
-                : 'absolute animate-fade-in rounded-xl border border-line bg-raise/95 p-1.5 shadow-2xl shadow-black/60 backdrop-blur-xl'
-            }
-            style={narrow() ? {} : pos()}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={onMenuKey}
-            ref={(el) => {
-              box = el
-              // 시트는 손잡이처럼 아래로 끌어 닫는다
-              if (narrow()) swipeDownToClose(el, () => close(false))
-            }}
-            role="menu"
-            aria-label={open()?.title ?? '메뉴'}
-          >
-            <Show when={narrow()}>
-              <div class="mx-auto mb-2 h-1 w-10 rounded-full bg-line" />
-              <Show when={open()?.title && stack().length === 0}>
-                <div class="truncate px-3 pb-2 text-sm font-semibold">{open()!.title}</div>
-              </Show>
-            </Show>
-            <Show when={stack().length > 0}>
-              <button
-                role="menuitem"
-                tabIndex={-1}
-                class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-dim outline-none hover:bg-white/5 focus-visible:bg-white/[0.07]"
-                onClick={() => setStack((s) => s.slice(0, -1))}
+    <Portal>
+      <Reveal when={open()} fx={fx.fade}>
+        <div
+          class={`inset-app z-[60] ${narrow() ? 'bg-black/50' : ''}`}
+          onClick={() => close()}
+          onContextMenu={(e) => (e.preventDefault(), close())}
+        >
+          {/* 들고 나는 움직임은 감싸는 요소가(Reveal), 끌어 닫기(transform)는 안쪽 상자가 쥔다 */}
+          <Reveal when={open()} fx={narrow() ? fx.sheet : fx.pop}>
+            <div class={narrow() ? 'absolute inset-x-0 bottom-0' : 'absolute'} style={narrow() ? {} : pos()}>
+              <div
+                class={
+                  narrow()
+                    ? 'rounded-t-2xl border-t border-line bg-panel px-2 pt-2 pb-[max(env(safe-area-inset-bottom),12px)]'
+                    : 'rounded-xl border border-line bg-raise/95 p-1.5 shadow-2xl shadow-black/60 backdrop-blur-xl'
+                }
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={onMenuKey}
+                ref={(el) => {
+                  box = el
+                  // 시트는 손잡이처럼 아래로 끌어 닫는다
+                  if (narrow()) swipeDownToClose(el, () => close(false))
+                }}
+                role="menu"
+                aria-label={shown()?.title ?? '메뉴'}
               >
-                <ChevronLeft class="size-4" /> 뒤로
-              </button>
-            </Show>
-            <div class={`thin-scrollbar overflow-y-auto ${narrow() ? 'max-h-[60vh] pb-3' : 'max-h-[400px]'}`}>
-              <For each={items()}>
-                {(it) => (
+                <Show when={narrow()}>
+                  <div class="mx-auto mb-2 h-1 w-10 rounded-full bg-line" />
+                  <Show when={shown()?.title && stack().length === 0}>
+                    <div class="truncate px-3 pb-2 text-sm font-semibold">{shown()!.title}</div>
+                  </Show>
+                </Show>
+                <Show when={stack().length > 0}>
                   <button
                     role="menuitem"
                     tabIndex={-1}
-                    aria-haspopup={it.items ? 'menu' : undefined}
-                    class={`flex w-full items-center gap-3 rounded-lg px-3 text-left text-sm outline-none transition-colors hover:bg-white/[0.07] focus-visible:bg-white/[0.09] active:bg-white/10 ${narrow() ? 'py-3' : 'py-2'} ${it.danger ? 'text-danger' : ''}`}
-                    onClick={() => choose(it)}
+                    class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-dim outline-none hover:bg-white/5 focus-visible:bg-white/[0.07]"
+                    onClick={() => setStack((s) => s.slice(0, -1))}
                   >
-                    <Show when={it.icon}>{(Icon) => Icon()({ class: 'size-4 shrink-0 opacity-80' })}</Show>
-                    <span class="min-w-0 flex-1 truncate">{it.label}</span>
-                    <Show when={it.hint}>
-                      <span class="text-xs text-faint">{it.hint}</span>
-                    </Show>
-                    <Show when={it.items}>
-                      <ChevronLeft class="size-4 rotate-180 opacity-60" />
-                    </Show>
+                    <ChevronLeft class="size-4" /> 뒤로
                   </button>
-                )}
-              </For>
+                </Show>
+                <div class={`thin-scrollbar overflow-y-auto ${narrow() ? 'max-h-[60vh] pb-3' : 'max-h-[400px]'}`}>
+                  <For each={items()}>
+                    {(it) => (
+                      <button
+                        role="menuitem"
+                        tabIndex={-1}
+                        aria-haspopup={it.items ? 'menu' : undefined}
+                        class={`flex w-full items-center gap-3 rounded-lg px-3 text-left text-sm outline-none transition-colors hover:bg-white/[0.07] focus-visible:bg-white/[0.09] active:bg-white/10 ${narrow() ? 'py-3' : 'py-2'} ${it.danger ? 'text-danger' : ''}`}
+                        onClick={() => choose(it)}
+                      >
+                        <Show when={it.icon}>{(Icon) => Icon()({ class: 'size-4 shrink-0 opacity-80' })}</Show>
+                        <span class="min-w-0 flex-1 truncate">{it.label}</span>
+                        <Show when={it.hint}>
+                          <span class="text-xs text-faint">{it.hint}</span>
+                        </Show>
+                        <Show when={it.items}>
+                          <ChevronLeft class="size-4 rotate-180 opacity-60" />
+                        </Show>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </div>
             </div>
-          </div>
+          </Reveal>
         </div>
-      </Portal>
-    </Show>
+      </Reveal>
+    </Portal>
   )
 }

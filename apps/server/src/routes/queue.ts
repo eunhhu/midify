@@ -1,7 +1,7 @@
 import { identity } from '../identity.ts'
 import { Elysia, t } from 'elysia'
 import { autofill } from '../queue/autofill.ts'
-import { addToQueue, clearQueue, removeFromQueue, setCursor, setShuffle, stateFor } from '../queue/service.ts'
+import { addToQueue, clearQueue, moveInQueue, removeFromQueue, setCursor, setShuffle, stateFor } from '../queue/service.ts'
 import { Id, ItunesIds, num, denyAnonymous } from './common.ts'
 
 export const queueRoutes = new Elysia({ prefix: '/api/queue' }).use(identity).onBeforeHandle(denyAnonymous)
@@ -25,6 +25,12 @@ export const queueRoutes = new Elysia({ prefix: '/api/queue' }).use(identity).on
     async ({ user, params, query, status }) =>
       (await removeFromQueue(user!, num(params.index), query.version)) ?? status(409, 'queue changed'),
     { params: t.Object({ index: Id }), query: t.Object({ version: t.Numeric() }) },
+  )
+  /** 끌어서 순서 바꾸기 */
+  .post(
+    '/move',
+    async ({ user, body, status }) => (await moveInQueue(user!, body.from, body.to, body.version)) ?? status(409, 'queue changed'),
+    { body: t.Object({ version: t.Integer(), from: t.Integer({ minimum: 0 }), to: t.Integer({ minimum: 0 }) }) },
   )
   .post('/clear', ({ user }) => clearQueue(user!))
   .put('/cursor', async ({ user, body }) => ({ ok: await setCursor(user!, body) }), {

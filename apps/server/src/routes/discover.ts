@@ -6,7 +6,7 @@ import { listPlaylists, recentTracks } from '../library/library.ts'
 import { attachKnown } from '../library/tracks.ts'
 import { homeRecommendations } from '../queue/autofill.ts'
 import { queueFor } from '../queue/service.ts'
-import { searchSongs } from '../sources/itunes.ts'
+import { albumPage, artistPage, searchSongs, trackLinks } from '../sources/itunes.ts'
 import { Id, num, denyAnonymous } from './common.ts'
 
 const settle = async <T>(p: Promise<T>, fallback: T): Promise<T> => {
@@ -34,6 +34,29 @@ export const discoverRoutes = new Elysia({ prefix: '/api' }).use(identity).onBef
     ])
     return { recent, recommendations, chart: top, playlists }
   })
+  /** 아티스트 화면: 인기곡 + 앨범 */
+  .get(
+    '/artists/:artistId',
+    async ({ params, status }) => {
+      const id = num(params.artistId)
+      const p = await artistPage(id)
+      if (!p.songs.length && !p.albums.length) return status(404, 'not found')
+      return { artistId: id, name: p.name, songs: await attachKnown(p.songs), albums: p.albums }
+    },
+    { params: t.Object({ artistId: Id }) },
+  )
+  /** 앨범 화면: 앨범 정보 + 수록곡 */
+  .get(
+    '/albums/:collectionId',
+    async ({ params, status }) => {
+      const p = await albumPage(num(params.collectionId))
+      if (!p) return status(404, 'not found')
+      return { ...p.album, tracks: await attachKnown(p.songs) }
+    },
+    { params: t.Object({ collectionId: Id }) },
+  )
+  /** 곡 → 아티스트·앨범 id (곡 메뉴에서 그 화면으로 갈 때) */
+  .get('/links/:itunesId', ({ params }) => trackLinks(num(params.itunesId)), { params: t.Object({ itunesId: Id }) })
   .get('/charts/:country', ({ params }) => chart(country(params.country)), {
     params: t.Object({ country: t.String({ pattern: '^[a-z]{2}$' }) }),
   })

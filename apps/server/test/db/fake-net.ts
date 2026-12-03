@@ -55,6 +55,26 @@ export const netLog: string[] = []
 export const netCalls = (host: string) => netLog.filter((l) => l.startsWith(host)).length
 
 const byId = new Map(SONGS.map((s) => [s.id, s]))
+/** 앨범 id: 앨범 이름마다 하나 (800000번대). 수록 순서는 SONGS 순서 */
+const ALBUM_IDS = new Map<string, number>()
+for (const s of SONGS) if (!ALBUM_IDS.has(s.album)) ALBUM_IDS.set(s.album, 800_000 + ALBUM_IDS.size)
+export const fakeAlbumId = (album: string) => ALBUM_IDS.get(album)!
+const albumById = new Map([...ALBUM_IDS].map(([name, id]) => [id, name]))
+const collection = (album: string, store: 'US' | 'KR') => {
+  const songs = SONGS.filter((s) => s.album === album)
+  const first = songs[0]!
+  return {
+    wrapperType: 'collection',
+    collectionType: 'Album',
+    collectionId: fakeAlbumId(album),
+    artistId: first.artistId,
+    artistName: store === 'KR' && first.kr ? first.kr[1] : first.us[1],
+    collectionName: album,
+    artworkUrl100: `https://is1-ssl.mzstatic.com/image/thumb/fake/a${fakeAlbumId(album)}/100x100bb.jpg`,
+    releaseDate: '2021-03-25T12:00:00Z',
+    trackCount: songs.length,
+  }
+}
 
 const raw = (s: Song, store: 'US' | 'KR') => {
   const [trackName, artistName] = store === 'KR' && s.kr ? s.kr : s.us
@@ -66,6 +86,8 @@ const raw = (s: Song, store: 'US' | 'KR') => {
     trackName,
     artistName,
     collectionName: s.album,
+    collectionId: fakeAlbumId(s.album),
+    trackNumber: SONGS.filter((x) => x.album === s.album).indexOf(s) + 1,
     primaryGenreName: s.genre,
     trackTimeMillis: s.ms,
     artworkUrl100: `https://is1-ssl.mzstatic.com/image/thumb/fake/${s.id}/100x100bb.jpg`,
@@ -84,6 +106,17 @@ function itunes(url: URL): Response {
   }
   if (url.pathname === '/lookup') {
     const ids = (url.searchParams.get('id') ?? '').split(',').map(Number)
+    const album = albumById.get(ids[0]!)
+    if (album && url.searchParams.get('entity') === 'song') {
+      // 실제처럼 수록 순서를 섞어 돌려준다 (서버가 트랙 번호로 다시 정렬해야 한다)
+      const songs = SONGS.filter((s) => s.album === album && (store === 'US' ? !s.krOnly : true)).reverse()
+      return json({ results: songs.length ? [collection(album, store), ...songs.map((s) => raw(s, store))] : [] })
+    }
+    if (url.searchParams.get('entity') === 'album') {
+      const artistId = ids[0]
+      const names = [...new Set(SONGS.filter((s) => s.artistId === artistId).map((s) => s.album))]
+      return json({ results: [{ wrapperType: 'artist', artistId }, ...names.map((n) => collection(n, store))] })
+    }
     if (url.searchParams.get('entity') === 'song') {
       const artistId = ids[0]
       const songs = SONGS.filter((s) => s.artistId === artistId)
@@ -91,7 +124,8 @@ function itunes(url: URL): Response {
     }
     // KR 스토어는 실제로도 일부 곡만 lookup된다: kr 표기가 있는 곡만 돌려준다
     const found = ids.map((id) => byId.get(id)).filter((s): s is Song => !!s && (store === 'US' ? !s.krOnly : !!s.kr))
-    return json({ resultCount: found.length, results: found.map((s) => raw(s, store)) })
+    const albums = ids.map((id) => albumById.get(id)).filter((a): a is string => !!a)
+    return json({ resultCount: found.length + albums.length, results: [...found.map((s) => raw(s, store)), ...albums.map((a) => collection(a, store))] })
   }
   return json({ errorMessage: 'not found' }, 404)
 }

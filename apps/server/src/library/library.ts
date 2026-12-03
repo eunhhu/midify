@@ -113,15 +113,29 @@ export async function deletePlaylist(user: User, id: number) {
   return res.length > 0
 }
 
-export async function addToPlaylist(user: User, id: number, itunesIds: number[]) {
+/** 맨 뒤에 (at을 주면 그 자리에: 빼기 되돌리기) */
+export async function addToPlaylist(user: User, id: number, itunesIds: number[], at?: number) {
   const row = await owned(user, id)
   if (!row) return null
   const ids = await ensureTracks(itunesIds)
   const seen = new Set(row.trackIds)
   const fresh = ids.filter((t) => !seen.has(t) && (seen.add(t), true)) // 이미 있는 곡·입력 안 중복 모두 제거
-  const next = [...row.trackIds, ...fresh]
+  const pos = at === undefined ? row.trackIds.length : Math.min(Math.max(at, 0), row.trackIds.length)
+  const next = [...row.trackIds.slice(0, pos), ...fresh, ...row.trackIds.slice(pos)]
   await db.update(playlists).set({ trackIds: next, updatedAt: new Date() }).where(eq(playlists.id, id))
   return next.length - row.trackIds.length
+}
+
+/** 끌어서 순서 바꾸기 */
+export async function moveInPlaylist(user: User, id: number, from: number, to: number) {
+  const row = await owned(user, id)
+  if (!row) return null
+  if (from >= row.trackIds.length || to >= row.trackIds.length) return false
+  const next = [...row.trackIds]
+  const [moved] = next.splice(from, 1)
+  next.splice(to, 0, moved!)
+  await db.update(playlists).set({ trackIds: next, updatedAt: new Date() }).where(eq(playlists.id, id))
+  return true
 }
 
 export async function removeFromPlaylist(user: User, id: number, index: number) {

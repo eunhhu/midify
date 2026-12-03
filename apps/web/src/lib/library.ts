@@ -3,7 +3,7 @@ import type { PlaylistInfo, UserSettings } from '@midify/server'
 import { createMemo, createRoot } from 'solid-js'
 import { api, unwrap } from './api.ts'
 import { observeGlobal, queryClient } from './query.ts'
-import { askConfirm, askText, toast, toastError } from './ui.ts'
+import { askConfirm, askText, toast, toastError, undoable } from './ui.ts'
 
 export const meQuery = observeGlobal({ queryKey: ['me'], queryFn: () => unwrap(api.me.get()), staleTime: 5 * 60_000 })
 export const me = () => meQuery.data
@@ -92,12 +92,46 @@ export async function deletePlaylist(pl: Pick<PlaylistInfo, 'id' | 'name'>): Pro
   }
 }
 
-export async function removeFromPlaylist(playlistId: number, index: number) {
+export async function removeFromPlaylist(playlistId: number, index: number, track?: { itunesId: number; title: string }) {
+  // 값으로 복사해 둔다: 목록 항목은 자리 기준 객체라, 빼고 나면 그 자리에 다음 곡이 들어와 있다
+  const gone = track && { itunesId: track.itunesId, title: track.title }
   try {
     await unwrap(api.playlists({ id: playlistId }).tracks({ index }).delete())
     refreshLibrary(playlistId)
+    if (gone) {
+      undoable(`플레이리스트에서 뺌: ${gone.title}`, async () => {
+        try {
+          await unwrap(api.playlists({ id: playlistId }).tracks.post({ itunesIds: [gone.itunesId], at: index }))
+          refreshLibrary(playlistId)
+        } catch (e) {
+          toastError(e)
+        }
+      })
+    }
   } catch (e) {
     toastError(e)
+  }
+}
+
+/** 끌어서 순서 바꾸기: 화면은 바로 옮기고(낙관적) 서버에 저장 */
+export async function moveInPlaylist(playlistId: number, from: number, to: number) {
+  const key = ['playlist', playlistId]
+  const prev = queryClient.getQueryData<{ tracks: unknown[]; trackIds: number[] }>(key)
+  if (prev) {
+    const move = <T,>(a: T[]) => {
+      const b = [...a]
+      const [x] = b.splice(from, 1)
+      b.splice(to, 0, x!)
+      return b
+    }
+    queryClient.setQueryData(key, { ...prev, tracks: move(prev.tracks), trackIds: move(prev.trackIds) })
+  }
+  try {
+    await unwrap(api.playlists({ id: playlistId }).move.post({ from, to }))
+  } catch (e) {
+    toastError(e)
+  } finally {
+    refreshLibrary(playlistId)
   }
 }
 

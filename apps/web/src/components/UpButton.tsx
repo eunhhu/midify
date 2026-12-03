@@ -5,6 +5,7 @@ import { Show } from 'solid-js'
 import { goUp, parentOf } from '../lib/nav.ts'
 
 const TAB_ROOTS = ['/', '/search', '/trending', '/library', '/now']
+// 모두 받침으로 끝나 '으로'가 붙는다 (화면 읽기용 이름: '홈으로 돌아가기')
 const LABEL: Record<string, string> = { '/': '홈', '/library': '보관함', '/settings': '설정' }
 
 export function UpButton(p: { class?: string }) {
@@ -19,7 +20,7 @@ export function UpButton(p: { class?: string }) {
       <button
         class={`flex h-9 items-center gap-0.5 rounded-full pr-3 pl-1 text-[15px] font-medium text-accent active:opacity-60 md:hidden ${p.class ?? ''}`}
         onClick={goUp}
-        aria-label={`${label()}(으)로 돌아가기`}
+        aria-label={label() === '뒤로' ? '이전 화면으로 돌아가기' : `${label()}으로 돌아가기`}
         data-testid="up-button"
       >
         <ChevronLeft class="size-6" />

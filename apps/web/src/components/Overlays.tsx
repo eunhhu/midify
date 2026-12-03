@@ -1,6 +1,8 @@
 /** 토스트 · 대화상자: 앱 루트에 한 번 */
 import { For, onCleanup, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { Motion } from 'solid-motionone'
+import { fx, PresenceList, Reveal } from '../lib/motion.ts'
 import { dialog, setDialog, toasts } from '../lib/ui.ts'
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -46,21 +48,23 @@ export function Toaster() {
         role="status"
         aria-live="polite"
       >
-        <For each={toasts}>
-          {(t) => (
-            <div
-              class={`pointer-events-auto flex max-w-md animate-rise items-center gap-3 rounded-full px-4 py-2.5 text-sm font-medium shadow-xl shadow-black/40 ${t.tone === 'error' ? 'bg-red-500 text-white' : 'bg-fg text-bg'}`}
-              role={t.tone === 'error' ? 'alert' : undefined}
-            >
-              <span class="min-w-0 truncate">{t.text}</span>
-              <Show when={t.action}>
-                <button class="shrink-0 font-semibold underline" onClick={() => t.action!.run()}>
-                  {t.action!.label}
-                </button>
-              </Show>
-            </div>
-          )}
-        </For>
+        <PresenceList>
+          <For each={toasts}>
+            {(t) => (
+              <div
+                class={`pointer-events-auto flex max-w-md items-center gap-3 rounded-full px-4 py-2.5 text-sm font-medium shadow-xl shadow-black/40 ${t.tone === 'error' ? 'bg-red-500 text-white' : 'bg-fg text-bg'}`}
+                role={t.tone === 'error' ? 'alert' : undefined}
+              >
+                <span class="min-w-0 truncate">{t.text}</span>
+                <Show when={t.action}>
+                  <button class="shrink-0 font-semibold underline" onClick={() => t.action!.run()}>
+                    {t.action!.label}
+                  </button>
+                </Show>
+              </div>
+            )}
+          </For>
+        </PresenceList>
       </div>
     </Portal>
   )
@@ -77,11 +81,12 @@ export function DialogHost() {
     else if (d?.kind === 'confirm') d.resolve(v === true)
   }
   return (
-    <Show when={dialog()}>
-      {(d) => (
-        <Portal>
-          <div class="inset-app z-[80] grid animate-fade-in place-items-center bg-black/60 p-4 backdrop-blur-sm" onClick={() => close(null)}>
-            <form
+    <Portal>
+      <Reveal when={dialog()} fx={fx.fade}>
+        {(d) => (
+          <div class="inset-app z-[80] grid place-items-center bg-black/60 p-4 backdrop-blur-sm" onClick={() => close(null)}>
+            <Motion.form
+              {...fx.rise}
               ref={(el) =>
                 // 지우기처럼 위험한 확인은 '취소'에 먼저 포커스 (엔터 한 번에 지워지지 않게)
                 useModal(el, () => close(null), () => (d().kind === 'prompt' ? input : (d() as { danger?: boolean }).danger ? cancel : ok))
@@ -90,7 +95,7 @@ export function DialogHost() {
               aria-modal="true"
               aria-labelledby="dialog-title"
               aria-describedby={d().kind === 'confirm' && (d() as { body?: string }).body ? 'dialog-body' : undefined}
-              class="w-full max-w-sm animate-rise rounded-2xl border border-line bg-panel p-5 shadow-2xl"
+              class="w-full max-w-sm rounded-2xl border border-line bg-panel p-5 shadow-2xl"
               onClick={(e) => e.stopPropagation()}
               onSubmit={(e) => {
                 e.preventDefault()
@@ -127,10 +132,10 @@ export function DialogHost() {
                   {d().confirm}
                 </button>
               </div>
-            </form>
+            </Motion.form>
           </div>
-        </Portal>
-      )}
-    </Show>
+        )}
+      </Reveal>
+    </Portal>
   )
 }

@@ -1,5 +1,6 @@
 import Disc3 from 'lucide-solid/icons/disc-3'
 import { createSignal, For, Show } from 'solid-js'
+import { revealOnLoad } from '../lib/motion.ts'
 
 /** 앨범 아트. 이미지가 없거나 실패하면 차분한 자리표시 */
 /** iTunes CDN은 경로의 크기만 바꾸면 작은 이미지를 준다 → 목록에선 작게 */
@@ -36,7 +37,7 @@ export function Artwork(p: { url: string | null | undefined; class?: string; rou
           </div>
         }
       >
-        <img src={src()!} alt="" class="size-full object-cover" loading="lazy" decoding="async" onError={() => setFailed(true)} />
+        <img ref={revealOnLoad} src={src()!} alt="" class="size-full object-cover" loading="lazy" decoding="async" onError={() => setFailed(true)} />
       </Show>
     </div>
   )
@@ -47,7 +48,7 @@ export function Mosaic(p: { urls: string[]; class?: string; rounded?: string }) 
   return (
     <Show when={p.urls.length >= 4} fallback={<Artwork url={p.urls[0]} class={p.class} rounded={p.rounded} />}>
       <div class={`grid shrink-0 grid-cols-2 overflow-hidden bg-raise ${p.rounded ?? 'rounded-md'} ${p.class ?? 'size-12'}`}>
-        <For each={p.urls.slice(0, 4)}>{(u) => <img src={u.replace(/\/\d+x\d+bb\.jpg$/, '/300x300bb.jpg')} alt="" class="size-full object-cover" loading="lazy" />}</For>
+        <For each={p.urls.slice(0, 4)}>{(u) => <img ref={revealOnLoad} src={u.replace(/\/\d+x\d+bb\.jpg$/, '/300x300bb.jpg')} alt="" class="size-full object-cover" loading="lazy" />}</For>
       </div>
     </Show>
   )

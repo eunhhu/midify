@@ -5,41 +5,45 @@ import Repeat1 from 'lucide-solid/icons/repeat-1'
 import Shuffle from 'lucide-solid/icons/shuffle'
 import Sparkles from 'lucide-solid/icons/sparkles'
 import X from 'lucide-solid/icons/x'
-import { createMemo, For, Show } from 'solid-js'
+import { For, Show } from 'solid-js'
 import { fmtTotal } from '../lib/format.ts'
+import { flipList } from '../lib/motion.ts'
 import { createPlaylist, me, setAutoplay, setRepeat } from '../lib/library.ts'
-import { clearUpcoming, currentIndex, jumpTo, queue, removeAt, retryTrack, setShuffle, shuffleOn } from '../lib/queue.ts'
+import { clearUpcoming, currentIndex, jumpTo, moveInQueue, queue, removeAt, retryTrack, setShuffle, shuffleOn } from '../lib/queue.ts'
 import { TrackRow } from './TrackRow.tsx'
 
 /** 지금 곡 + 다음 곡들. 오른쪽 패널(데스크톱)과 큐 화면(모바일)에서 같이 쓴다 */
 export function QueueView(p: { compact?: boolean }) {
   const cur = () => currentIndex()
   const items = () => queue()?.items ?? []
-  const upcoming = createMemo(() => items().map((it, i) => ({ it, i })).filter((x) => x.i > cur()))
-  const played = createMemo(() => items().map((it, i) => ({ it, i })).filter((x) => x.i < cur()))
-  const remainingSec = () => upcoming().reduce((s, x) => s + (x.it.durationMs ?? 0) / 1000, 0)
+  // 큐 항목(store)을 그대로 넘긴다: 곡을 빼고 넣어도 행이 새로 만들어지지 않고 자리만 바뀌어 flipList가 미끄러지게 할 수 있다
+  const upcoming = () => items().slice(cur() + 1)
+  const played = () => items().slice(0, Math.max(0, cur()))
+  const remainingSec = () => upcoming().reduce((s, it) => s + (it.durationMs ?? 0) / 1000, 0)
 
   const repeat = () => me()?.settings.repeat ?? 'off'
   const autoplay = () => me()?.settings.autoplay ?? true
   const chip = (on: boolean) =>
     `flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors disabled:opacity-40 ${on ? 'bg-accent/15 text-accent' : 'bg-white/[0.06] text-dim hover:text-fg'}`
 
-  const row = (x: { it: ReturnType<typeof items>[number]; i: number }, dim = false) => (
+  /** i: 큐 안 위치 (행은 그대로인데 앞에서 곡이 빠지면 바뀐다) */
+  const row = (it: ReturnType<typeof items>[number], i: () => number, dim = false, reorder?: (from: number, to: number) => Promise<unknown>) => (
     <TrackRow
-      track={x.it}
-      active={x.i === cur()}
+      track={it}
+      active={i() === cur()}
       dim={dim}
       quick={false}
       showStatus
-      onPlay={() => (x.it.status === 'failed' ? void retryTrack(x.it.trackId) : jumpTo(x.i))}
+      onReorder={reorder}
+      onPlay={() => (it.status === 'failed' ? void retryTrack(it.trackId) : jumpTo(i()))}
       menu={[
-        { label: '큐에서 빼기', icon: X, run: () => void removeAt(x.i) },
-        ...(x.it.status === 'failed' ? [{ label: '다시 가져오기', icon: RefreshCw, run: () => void retryTrack(x.it.trackId) }] : []),
+        { label: '큐에서 빼기', icon: X, run: () => void removeAt(i()) },
+        ...(it.status === 'failed' ? [{ label: '다시 가져오기', icon: RefreshCw, run: () => void retryTrack(it.trackId) }] : []),
       ]}
       trailing={
         <button
           class="hidden size-8 shrink-0 place-items-center rounded-full text-faint hover:bg-white/10 hover:text-fg group-hover:grid group-focus-within:grid pointer-coarse:grid"
-          onClick={(e) => (e.stopPropagation(), void removeAt(x.i))}
+          onClick={(e) => (e.stopPropagation(), void removeAt(i()))}
           aria-label="큐에서 빼기"
         >
           <X class="size-4" />
@@ -63,7 +67,7 @@ export function QueueView(p: { compact?: boolean }) {
         <Show when={cur() >= 0}>
           <section>
             <h3 class="mb-1 px-2 text-xs font-semibold tracking-wide text-faint">지금 재생 중</h3>
-            {row({ it: items()[cur()]!, i: cur() })}
+            {row(items()[cur()]!, cur)}
           </section>
         </Show>
 
@@ -111,13 +115,16 @@ export function QueueView(p: { compact?: boolean }) {
               </button>
             </Show>
           </div>
-          <For each={upcoming()}>{(x) => row(x)}</For>
+          {/* 다음 곡 목록 안 위치 → 큐 위치 */}
+          <div class="flex flex-col" ref={flipList}>
+            <For each={upcoming()}>{(it, k) => row(it, () => cur() + 1 + k(), false, (from, to) => moveInQueue(cur() + 1 + from, cur() + 1 + to))}</For>
+          </div>
         </section>
 
         <Show when={!p.compact && played().length}>
           <section>
             <h3 class="mb-1 px-2 text-xs font-semibold tracking-wide text-faint">들은 곡</h3>
-            <For each={played()}>{(x) => row(x, true)}</For>
+            <For each={played()}>{(it, k) => row(it, k, true)}</For>
           </section>
         </Show>
 

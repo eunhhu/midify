@@ -14,7 +14,7 @@ import { ErrorNote, PageTitle } from '../components/Shelf.tsx'
 import { TrackList, TrackListSkeleton } from '../components/TrackRow.tsx'
 import { api, unwrap } from '../lib/api.ts'
 import { fmtTotal } from '../lib/format.ts'
-import { createPlaylist, deletePlaylist, playlists, playlistsQuery, removeFromPlaylist, renamePlaylist } from '../lib/library.ts'
+import { createPlaylist, deletePlaylist, moveInPlaylist, playlists, playlistsQuery, removeFromPlaylist, renamePlaylist } from '../lib/library.ts'
 import { createQ } from '../lib/query.ts'
 import { playPlaylist, playTracks } from '../lib/queue.ts'
 import { UpButton } from '../components/UpButton.tsx'
@@ -86,8 +86,8 @@ export function LibraryPage() {
   )
 }
 
-/** 큰 커버 + 제목 + 재생/셔플 버튼 */
-function CollectionHeader(p: { cover: JSX.Element; kind: string; title: string; sub: string; onPlay: () => void; onShuffle: () => void; extra?: JSX.Element; disabled?: boolean }) {
+/** 큰 커버 + 제목 + 재생/셔플 버튼 (플레이리스트·좋아요·아티스트·앨범) */
+export function CollectionHeader(p: { cover: JSX.Element; kind: string; title: string; sub: JSX.Element; onPlay: () => void; onShuffle: () => void; extra?: JSX.Element; disabled?: boolean }) {
   return (
     <header class="relative mt-[calc(-1*var(--safe-top))] flex flex-col gap-5 bg-gradient-to-b from-white/[0.07] to-transparent px-4 pt-[calc(var(--safe-top)+32px)] pb-5 md:flex-row md:items-end md:px-8 md:pt-12">
       <UpButton class="absolute top-[calc(var(--safe-top)+4px)] left-2" />
@@ -162,8 +162,10 @@ export function PlaylistPage() {
               <TrackList
                 tracks={pl()!.tracks}
                 ranked
+                flip
                 onPlay={(i) => void playPlaylist(id(), { startAt: i })}
-                menu={(_, i) => [{ label: '이 플레이리스트에서 빼기', icon: X, danger: true, run: () => void removeFromPlaylist(id(), i) }]}
+                menu={(t, i) => [{ label: '이 플레이리스트에서 빼기', icon: X, danger: true, run: () => void removeFromPlaylist(id(), i, t) }]}
+                onReorder={(from, to) => moveInPlaylist(id(), from, to)}
               />
             </Show>
           </div>
@@ -194,7 +196,7 @@ export function LikedPage() {
       <div class="px-2 md:px-6">
         <Show when={!q.isPending} fallback={<TrackListSkeleton />}>
           <Show when={tracks().length} fallback={<p class="px-4 pt-6 text-dim">하트를 누른 곡이 여기 모여요.</p>}>
-            <TrackList tracks={tracks()} ranked onPlay={(i) => void playTracks(tracks().map((t) => t.itunesId), i)} />
+            <TrackList tracks={tracks()} ranked flip onPlay={(i) => void playTracks(tracks().map((t) => t.itunesId), i)} />
           </Show>
         </Show>
       </div>

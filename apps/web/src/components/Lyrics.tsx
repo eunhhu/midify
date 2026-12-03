@@ -1,5 +1,6 @@
 import { createEffect, createMemo, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { api, unwrap } from '../lib/api.ts'
+import { DUR, scrollGlide } from '../lib/motion.ts'
 import { createQ } from '../lib/query.ts'
 import { activeLine, parseLrc } from '../player/lyrics.ts'
 import { addLyricSource, scrubTarget } from '../player/scrub.ts'
@@ -39,7 +40,7 @@ export function Lyrics(p: { class?: string; big?: boolean }) {
     const i = current()
     const el = i >= 0 ? box.querySelector<HTMLElement>(`[data-line="${i}"]`) : null
     const top = el ? el.offsetTop - box.clientHeight * 0.38 : 0
-    box.scrollTo({ top, behavior: smooth ? 'smooth' : 'instant' })
+    void scrollGlide(box, { top }, smooth ? DUR.scroll : 0)
   }
 
   const onUserScroll = () => {
@@ -58,7 +59,7 @@ export function Lyrics(p: { class?: string; big?: boolean }) {
       () => {
         userScrolling = false
         clearTimeout(resumeTimer)
-        box?.scrollTo({ top: 0, behavior: 'instant' })
+        if (box) void scrollGlide(box, { top: 0 }, 0)
       },
       { defer: true },
     ),

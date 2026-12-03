@@ -29,11 +29,16 @@ export interface ItunesTrack {
 interface RawResult {
   wrapperType?: string
   kind?: string
+  collectionType?: string
   trackId?: number
   artistId?: number
+  collectionId?: number
   trackName?: string
   artistName?: string
   collectionName?: string
+  trackCount?: number
+  discNumber?: number
+  trackNumber?: number
   primaryGenreName?: string
   trackTimeMillis?: number
   artworkUrl100?: string
@@ -72,12 +77,15 @@ export const URGENT: TakeOptions = { priority: 0, maxWaitMs: 5_000 }
 const SOFT: TakeOptions = { priority: 0, maxWaitMs: 1_500 }
 const BACKGROUND: TakeOptions = { priority: 10, maxWaitMs: 2_000 }
 
-async function call(path: 'search' | 'lookup', params: Record<string, string>, want: TakeOptions): Promise<Raw[]> {
+async function callAll(path: 'search' | 'lookup', params: Record<string, string>, want: TakeOptions): Promise<RawResult[]> {
   const url = new URL(`https://itunes.apple.com/${path}`)
   url.search = new URLSearchParams(params).toString()
   await limiter.take(want)
-  const json = await getJson<{ results: RawResult[] }>(url)
-  return json.results.filter(isSong)
+  return (await getJson<{ results: RawResult[] }>(url)).results
+}
+
+async function call(path: 'search' | 'lookup', params: Record<string, string>, want: TakeOptions): Promise<Raw[]> {
+  return (await callAll(path, params, want)).filter(isSong)
 }
 
 /**
@@ -180,5 +188,123 @@ export function artistSongs(artistId: number, limit = 20): Promise<ItunesTrack[]
     const { tracks, localized } = await localize(raws)
     artistCache.set(key, tracks, localized ? undefined : 60_000)
     return tracks
+  })
+}
+
+// ---------------------------------------------------------------- 아티스트 · 앨범 화면
+
+export interface ItunesAlbum {
+  collectionId: number
+  title: string
+  artist: string
+  artistId: number | null
+  artworkUrl: string | null
+  releaseDate: string | null
+  trackCount: number | null
+}
+
+const isAlbum = (r: RawResult): r is RawResult & { collectionId: number; collectionName: string } =>
+  r.wrapperType === 'collection' && !!r.collectionId && !!r.collectionName
+
+const albumOf = (r: RawResult & { collectionId: number; collectionName: string }, local?: RawResult): ItunesAlbum => ({
+  collectionId: r.collectionId,
+  title: local?.collectionName ?? r.collectionName,
+  artist: local?.artistName ?? r.artistName ?? '',
+  artistId: r.artistId ?? null,
+  artworkUrl: artwork(r.artworkUrl100),
+  releaseDate: r.releaseDate ?? null,
+  trackCount: r.trackCount ?? null,
+})
+
+/** 앨범 표기도 현지화 ('LOVE DIVE' 앨범의 한글 이름 등). 실패하면 카탈로그 표기 (localized=false: 오래 캐시하지 않는다) */
+async function localAlbums(ids: number[]): Promise<{ albums: Map<number, RawResult>; localized: boolean }> {
+  const albums = new Map<number, RawResult>()
+  if (!ids.length || env.itunesLocaleCountry === env.itunesCountry) return { albums, localized: true }
+  try {
+    for (const r of await callAll('lookup', { id: ids.slice(0, 200).join(','), country: env.itunesLocaleCountry }, SOFT)) {
+      if (isAlbum(r)) albums.set(r.collectionId, r)
+    }
+    return { albums, localized: true }
+  } catch (e) {
+    console.warn('[itunes] album localize failed:', e instanceof Error ? e.message : e)
+    return { albums, localized: false }
+  }
+}
+
+const linkCache = new TtlCache<{ artistId: number | null; collectionId: number | null }>(24 * 60 * 60_000, 5000)
+const artistPageCache = new TtlCache<{ name: string; songs: ItunesTrack[]; albums: ItunesAlbum[] }>(6 * 60 * 60_000, 300)
+const albumPageCache = new TtlCache<{ album: ItunesAlbum; songs: ItunesTrack[] }>(24 * 60 * 60_000, 500)
+
+/** 곡 → 그 곡의 아티스트·앨범 id (곡 메뉴의 '아티스트'·'앨범으로'). 카탈로그에 없으면 현지화 스토어에서 */
+export function trackLinks(itunesId: number) {
+  const key = String(itunesId)
+  const hit = linkCache.get(key)
+  if (hit) return Promise.resolve(hit)
+  return once(`links:${key}`, async () => {
+    let [r] = await call('lookup', { id: key, country: env.itunesCountry }, URGENT)
+    if (!r && env.itunesLocaleCountry !== env.itunesCountry) [r] = await call('lookup', { id: key, country: env.itunesLocaleCountry }, URGENT)
+    const links = { artistId: r?.artistId ?? null, collectionId: r?.collectionId ?? null }
+    if (r) linkCache.set(key, links)
+    return links
+  })
+}
+
+/** 아티스트 화면: 인기곡(iTunes 순서) + 앨범(최신순). 한국 전용 아티스트는 현지화 스토어에서 */
+export function artistPage(artistId: number) {
+  const key = String(artistId)
+  const hit = artistPageCache.get(key)
+  if (hit) return Promise.resolve(hit)
+  return once(`artist-page:${key}`, async () => {
+    let store = env.itunesCountry
+    let songRaws = await call('lookup', { id: key, entity: 'song', limit: '50', country: store }, URGENT)
+    if (!songRaws.length && env.itunesLocaleCountry !== env.itunesCountry) {
+      store = env.itunesLocaleCountry
+      songRaws = await call('lookup', { id: key, entity: 'song', limit: '50', country: store }, URGENT)
+    }
+    const albumRaws = (await callAll('lookup', { id: key, entity: 'album', limit: '50', country: store }, URGENT)).filter(isAlbum)
+    const [{ tracks, localized }, local] = await Promise.all([
+      store === env.itunesCountry ? localize(songRaws, URGENT) : Promise.resolve({ tracks: songRaws.map((r) => fromRaw(r)), localized: true }),
+      store === env.itunesCountry ? localAlbums(albumRaws.map((a) => a.collectionId)) : Promise.resolve({ albums: new Map<number, RawResult>(), localized: true }),
+    ])
+    // 이 아티스트가 주인공인 곡만 (피처링으로 들어간 남의 곡은 뺀다), 같은 곡의 다른 발매본은 하나만
+    const own = tracks.filter((t) => t.artistId === artistId)
+    const seen = new Set<string>()
+    const songs = (own.length ? own : tracks).filter((t) => {
+      const k = `${t.title.toLowerCase()}|${Math.round((t.durationMs ?? 0) / 2000)}`
+      return !seen.has(k) && (seen.add(k), true)
+    })
+    const albums = albumRaws
+      .filter((a) => a.artistId === artistId)
+      .map((a) => albumOf(a, local.albums.get(a.collectionId)))
+      .sort((a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? ''))
+    const name = own[0]?.artist ?? albums[0]?.artist ?? tracks[0]?.artist ?? ''
+    const page = { name, songs: songs.slice(0, 30), albums }
+    artistPageCache.set(key, page, localized && local.localized ? undefined : 60_000)
+    return page
+  })
+}
+
+/** 앨범 화면: 앨범 정보 + 수록곡 (디스크·트랙 순서) */
+export function albumPage(collectionId: number) {
+  const key = String(collectionId)
+  const hit = albumPageCache.get(key)
+  if (hit) return Promise.resolve(hit)
+  return once(`album-page:${key}`, async () => {
+    let store = env.itunesCountry
+    let all = await callAll('lookup', { id: key, entity: 'song', country: store }, URGENT)
+    if (!all.some(isAlbum) && env.itunesLocaleCountry !== env.itunesCountry) {
+      store = env.itunesLocaleCountry
+      all = await callAll('lookup', { id: key, entity: 'song', country: store }, URGENT)
+    }
+    const head = all.find(isAlbum)
+    if (!head) return null
+    const raws = all.filter(isSong).sort((a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0))
+    const [{ tracks, localized }, local] = await Promise.all([
+      store === env.itunesCountry ? localize(raws, URGENT) : Promise.resolve({ tracks: raws.map((r) => fromRaw(r)), localized: true }),
+      store === env.itunesCountry ? localAlbums([head.collectionId]) : Promise.resolve({ albums: new Map<number, RawResult>(), localized: true }),
+    ])
+    const page = { album: albumOf(head, local.albums.get(head.collectionId)), songs: tracks }
+    albumPageCache.set(key, page, localized && local.localized ? undefined : 60_000)
+    return page
   })
 }
