@@ -59,6 +59,7 @@ final class PassthroughHostingView<V: View>: NSHostingView<V> {
 /// 메뉴바에 들어가는 그림. 메뉴바 밝기(어두운/밝은)에 맞춰 글자색이 바뀐다
 struct MenuBarLabel: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
     let onWidth: (CGFloat) -> Void
 
     var body: some View {
@@ -67,6 +68,11 @@ struct MenuBarLabel: View {
             .fixedSize()
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { onWidth($0) }
             .frame(maxHeight: .infinity)
+            .onAppear {
+                // 메인 창 여는 법을 여기서도 건넨다: 창을 닫은 채 꺼졌다 켜지면(상태 복원) 창(RootView)이 한 번도 안 떠
+                // 메뉴바 '창 열기' · 노치 · Dock이 열 방법이 없었다. 메뉴바 항목은 켜자마자 늘 있으니 여기서
+                if store.openMainWindow == nil { store.openMainWindow = { [openWindow] in openWindow(id: "main") } }
+            }
     }
 
     @ViewBuilder private func content(_ e: PlayerEngine) -> some View {

@@ -148,6 +148,8 @@ enum E2E {
         let info = center.nowPlayingInfo ?? [:]
         let qi = e.currentIndex
         emit([
+            "mainWindow": AppDelegate.mainWindowVisible, // 메인 창이 떠 있나 (창 다시 열기 점검)
+            "dock": NSApp.activationPolicy() == .regular,
             "item": e.currentItem?.title ?? NSNull(),
             "qi": qi,
             "qlen": e.latest?.items.count ?? 0,
