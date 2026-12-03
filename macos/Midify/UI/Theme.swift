@@ -143,3 +143,10 @@ let STATUS_LABEL: [String: String] = [
 ]
 
 let REASON: [String: String] = ["flow": "자주 이어 들음", "artist": "같은 아티스트", "chart": "인기"]
+
+/// 움직임 곡선 (웹 lib/motion.ts의 EASE와 같은 값): 나타날 때 · 자리를 옮길 때 · 사라질 때
+enum Motion {
+    static func enter(_ duration: Double = 0.2) -> Animation { .timingCurve(0, 0, 0, 1, duration: duration) }
+    static func move(_ duration: Double = 0.2) -> Animation { .timingCurve(0.65, 0, 0.35, 1, duration: duration) }
+    static func exit(_ duration: Double = 0.14) -> Animation { .timingCurve(0.55, 0, 0.9, 0.45, duration: duration) }
+}

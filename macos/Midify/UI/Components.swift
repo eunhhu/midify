@@ -288,11 +288,28 @@ struct EmptyNote: View {
 // MARK: - 선반 · 카드 (홈)
 
 /// 가로로 넘기는 선반
+/// 가로로 넘기는 선반 (홈). 머리 오른쪽 ‹ ›로 한 화면 가까이 넘긴다 (휠만 있는 마우스로는 가로로 못 넘긴다)
 struct Shelf<Content: View, Action: View>: View {
     let title: String
     var sub: String? = nil
     @ViewBuilder var action: Action
     @ViewBuilder var content: Content
+    @State private var position = ScrollPosition(edge: .leading)
+    @State private var geo = Geo()
+    /// 넘기는 중인 목표 (움직이는 사이에 또 누르면 여기서부터 한 장 더)
+    @State private var aim: (x: CGFloat, at: Date)?
+
+    /// 가로 스크롤 상태: 지금 위치 · 보이는 폭 · 전체 폭.
+    /// 본문이 사이드바 밑까지 깔려서 왼쪽에 사이드바 폭만큼 여백(contentInsets)이 붙는다 → 그만큼 더해 0부터 세고, scrollTo(x:)도 같은 기준이다
+    private struct Geo: Equatable {
+        var x: CGFloat = 0
+        var view: CGFloat = 0
+        var content: CGFloat = 0
+        var atStart: Bool { x <= 4 }
+        var atEnd: Bool { x + view >= content - 4 }
+    }
+
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .bottom) {
@@ -302,13 +319,59 @@ struct Shelf<Content: View, Action: View>: View {
                 }
                 Spacer()
                 action
+                if geo.content > geo.view + 4 {
+                    HStack(spacing: 4) {
+                        ShelfArrow(systemName: "chevron.left", label: "\(title) 앞으로 넘기기") { page(-1) }.disabled(geo.atStart)
+                        ShelfArrow(systemName: "chevron.right", label: "\(title) 뒤로 넘기기") { page(1) }.disabled(geo.atEnd)
+                    }
+                    .padding(.leading, 8)
+                }
             }
             .padding(.horizontal, 32)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 16) { content }
                     .padding(.horizontal, 32).padding(.bottom, 4)
             }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Geo.self) { g in
+                Geo(x: g.contentOffset.x + g.contentInsets.leading, view: g.containerSize.width, content: g.contentSize.width)
+            } action: { _, now in geo = now }
+
         }
+    }
+
+    /// 한 화면의 85%쯤 넘기되 카드 시작에 맞춰 멈춘다 (웹 Shelf page와 같은 규칙, 이동 곡선)
+    private func page(_ dir: CGFloat) {
+        let from = aim.flatMap { Date().timeIntervalSince($0.at) < 0.45 ? $0.x : nil } ?? geo.x
+        let want = from + dir * geo.view * 0.85
+        let step: CGFloat = 164 + 16 // 카드 하나 + 사이 간격: 넘긴 뒤 카드 시작에 맞춰 멈춘다
+        let snapped = (want / step).rounded() * step
+        let x = min(max(0, geo.content - geo.view), max(0, snapped))
+        aim = (x, Date())
+        withAnimation(Motion.move(0.45)) { position.scrollTo(x: x) }
+    }
+}
+
+/// 선반 머리의 ‹ › 버튼
+private struct ShelfArrow: View {
+    let systemName: String
+    let label: String
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName).font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(hovering && enabled ? Theme.fg : Theme.dim)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(Color.white.opacity(hovering && enabled ? 0.12 : 0.06)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressStyle(pressed: 0.9))
+        .opacity(enabled ? 1 : 0.3)
+        .onHover { hovering = $0 }
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 

@@ -20,6 +20,10 @@ struct ShortcutHelp: View {
             Item(keys: ["⌘", "S"], label: "셔플 켜기 / 끄기"),
             Item(keys: ["⌘", "R"], label: "반복 (끔 → 전체 → 한 곡)"),
             Item(keys: ["⌘", "L"], label: "지금 곡 좋아요"),
+            Item(keys: ["⌘", "↑"], label: "음량 높이기"),
+            Item(keys: ["⌘", "↓"], label: "음량 낮추기"),
+            Item(keys: ["⇧", "⌘", "M"], label: "음소거"),
+            Item(keys: ["⌘", "Z"], label: "실행 취소 (큐·플레이리스트에서 빼기, 큐 비우기)"),
         ]),
         ("이동", [
             Item(keys: ["⌘", "F"], label: "검색"),

@@ -45,6 +45,11 @@ struct AppCommands: Commands {
             Button("5초 앞으로") { store.engine.seekTrack(store.engine.position + 5) }.keyboardShortcut(.rightArrow, modifiers: [.command, .option])
             Button("5초 뒤로") { store.engine.seekTrack(store.engine.position - 5) }.keyboardShortcut(.leftArrow, modifiers: [.command, .option])
             Divider()
+            // 음악 앱과 같은 자리: ⌘↑ ⌘↓
+            Button("음량 높이기") { store.engine.setVolume(store.engine.audibleVolume + 0.1) }.keyboardShortcut(.upArrow, modifiers: .command)
+            Button("음량 낮추기") { store.engine.setVolume(store.engine.audibleVolume - 0.1) }.keyboardShortcut(.downArrow, modifiers: .command)
+            Button(store.engine.muted ? "음소거 해제" : "음소거") { store.engine.toggleMute() }.keyboardShortcut("m", modifiers: [.command, .shift])
+            Divider()
             Button(store.shuffleOn ? "셔플 끄기" : "셔플") { Task { await store.setShuffle(!store.shuffleOn) } }
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(store.engine.latest?.items.isEmpty ?? true)

@@ -5,6 +5,8 @@ struct RootView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    /// 창의 실행 취소 관리자: 큐·플레이리스트에서 빼기를 편집 › 실행 취소(⌘Z)로 되돌린다
+    @Environment(\.undoManager) private var undoManager
     @State private var mainWidth: CGFloat = 1000
     @State private var columns: NavigationSplitViewVisibility = .all
     /// 확인·이름 입력 알림창: 떠 있는지(SwiftUI가 닫을 때 직접 끈다)와 입력한 글자
@@ -32,6 +34,7 @@ struct RootView: View {
         .task {
             store.openMainWindow = { [openWindow] in openWindow(id: "main") }
             store.openSettingsWindow = { [openSettings] in openSettings() }
+            store.undoManager = undoManager
             await store.bootstrap()
         }
     }
@@ -145,6 +148,8 @@ struct RootView: View {
         case .library: LibraryView()
         case .liked: LikedView()
         case .playlist(let id): PlaylistView(id: id)
+        case .artist(let id): ArtistView(id: id)
+        case .album(let id): AlbumView(id: id)
         case .admin: AdminView()
         case .queue:
             ScrollView {
@@ -238,16 +243,42 @@ struct ToastHost: View {
     var body: some View {
         VStack(spacing: 8) {
             ForEach(store.toasts) { t in
-                Text(t.text)
-                    .font(.pd(14, .medium))
-                    .foregroundStyle(t.isError ? Color(hex: 0xFECACA) : Theme.fg)
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(Capsule().fill(t.isError ? Color(hex: 0x2A1215) : Theme.raise))
-                    .overlay(Capsule().stroke(t.isError ? Theme.danger.opacity(0.3) : Theme.line))
-                    .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                HStack(spacing: 14) {
+                    Text(t.text)
+                        .foregroundStyle(t.isError ? Color(hex: 0xFECACA) : Theme.fg)
+                        .lineLimit(1)
+                    // 되돌리기: 이 버튼이 있는 알림만 눌린다 (나머지는 아래 화면을 가리지 않게 통과)
+                    if let a = t.action {
+                        ToastButton(label: a.label, run: a.run)
+                    }
+                }
+                .font(.pd(14, .medium))
+                .padding(.leading, 16).padding(.trailing, t.action == nil ? 16 : 8).padding(.vertical, t.action == nil ? 10 : 6)
+                .background(Capsule().fill(t.isError ? Color(hex: 0x2A1215) : Theme.raise))
+                .overlay(Capsule().stroke(t.isError ? Theme.danger.opacity(0.3) : Theme.line))
+                .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
+                .allowsHitTesting(t.action != nil)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .allowsHitTesting(false)
+        .frame(maxWidth: 560)
+    }
+}
+
+/// 알림 안 버튼 (되돌리기)
+private struct ToastButton: View {
+    let label: String
+    let run: @MainActor () -> Void
+    @State private var hovering = false
+    var body: some View {
+        Button(action: run) {
+            Text(label).font(.pd(14, .semibold)).foregroundStyle(Theme.accent)
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(Capsule().fill(hovering ? Theme.accent.opacity(0.15) : .clear))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle(pressed: 0.94))
+        .onHover { hovering = $0 }
+        .help("\(label) (⌘Z)")
     }
 }

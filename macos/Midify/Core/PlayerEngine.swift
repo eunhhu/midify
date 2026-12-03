@@ -34,6 +34,11 @@ final class PlayerEngine {
     @ObservationIgnored var onPlayRecorded: (() -> Void)?
     /// 반복 모드 (AppStore가 내 설정에서 넣어 준다)
     @ObservationIgnored var repeatMode: RepeatMode = .off
+    /// 음량 0…1 · 음소거. 이 기기에만 기억한다 (웹 lib/volume.ts와 같은 규칙)
+    private(set) var volume: Double = PlayerEngine.savedVolume.level
+    private(set) var muted: Bool = PlayerEngine.savedVolume.muted
+    /// 귀에 들리는 음량 (음소거면 0): 막대·아이콘이 이걸 보여준다
+    var audibleVolume: Double { muted ? 0 : volume }
 
     var currentItem: QueueItem? { shownItem }
     /// 지금 곡(또는 이어 들을 곡)의 최신 큐에서의 위치. 없으면 -1 (반응형, 하이라이트용)
@@ -48,6 +53,40 @@ final class PlayerEngine {
         return q.items[safe: indexHint]?.status
     }
     var progress: Double { duration > 0 ? min(1, max(0, position / duration)) : 0 }
+
+    // MARK: 음량
+
+    private static let volumeKey = "midify.volume"
+    private static var savedVolume: (level: Double, muted: Bool) {
+        let d = UserDefaults.standard.dictionary(forKey: volumeKey)
+        let level = (d?["level"] as? Double).map { min(1, max(0, $0)) } ?? 1
+        return (level, d?["muted"] as? Bool ?? false)
+    }
+
+    /// 막대로 바꿀 때: 소리가 나게 올리면 음소거도 푼다
+    func setVolume(_ v: Double) {
+        volume = min(1, max(0, v.isFinite ? v : 1))
+        if muted && volume > 0 { muted = false }
+        applyVolume()
+    }
+
+    /// 음소거 켜고 끄기 (0까지 내려 둔 상태면 절반으로 올린다)
+    func toggleMute() {
+        if volume == 0 {
+            volume = 0.5
+            muted = false
+        } else {
+            muted.toggle()
+        }
+        applyVolume()
+    }
+
+    private func applyVolume() {
+        player.volume = Float(volume)
+        player.isMuted = muted || E2E.enabled // 자동 점검은 소리 없이
+        // 자동 점검은 저장하지 않는다 (같은 앱 설정을 쓰는 설치본의 음량을 바꾸지 않게)
+        if !E2E.enabled { UserDefaults.standard.set(["level": volume, "muted": muted], forKey: Self.volumeKey) }
+    }
     var hasItem: Bool { shownItem != nil }
 
     private struct Current {
@@ -93,7 +132,7 @@ final class PlayerEngine {
 
     init() {
         player.automaticallyWaitsToMinimizeStalling = true
-        if E2E.enabled { player.isMuted = true } // 자동 점검은 소리 없이
+        applyVolume()
         _ = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: Self.tickInterval, preferredTimescale: 600), queue: .main
         ) { [weak self] time in

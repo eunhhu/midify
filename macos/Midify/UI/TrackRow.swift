@@ -29,12 +29,53 @@ struct TrackMenuItems: View {
         Button { Task { await store.toggleLike(id) } } label: {
             Label(store.isLiked(id) ? "좋아요 취소" : "좋아요", systemImage: store.isLiked(id) ? "heart.slash" : "heart")
         }
+        Divider()
+        Button { Task { await store.openArtist(id) } } label: { Label("아티스트로 가기", systemImage: "person") }
+        Button { Task { await store.openAlbum(id) } } label: { Label("앨범 보기", systemImage: "square.stack") }
         if !extra.isEmpty {
             Divider()
             ForEach(extra) { e in
                 Button(role: e.danger ? .destructive : nil) { e.run() } label: { Label(e.label, systemImage: e.icon) }
             }
         }
+    }
+}
+
+/// 큐 맨 뒤에 추가: 메뉴를 열지 않고 한 번에. 넣으면 잠깐 체크로 바뀐다 (웹 QueueAddButton)
+struct QueueAddButton: View {
+    @Environment(AppStore.self) private var store
+    let itunesId: Int
+    let title: String
+    @State private var done = false
+    @State private var hovering = false
+    @State private var resetTask: Task<Void, Never>?
+
+    var body: some View {
+        Button {
+            Task {
+                guard await store.enqueue([itunesId], mode: "append") else { return }
+                withAnimation(Motion.enter(0.2)) { done = true }
+                resetTask?.cancel()
+                resetTask = Task {
+                    try? await Task.sleep(for: .seconds(1.4))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(Motion.exit(0.14)) { done = false }
+                }
+            }
+        } label: {
+            Image(systemName: done ? "checkmark" : "text.append")
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: done)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(done ? Theme.accent : hovering ? Theme.fg : Theme.faint)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(hovering ? Color.white.opacity(0.1) : .clear))
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressStyle(pressed: 0.9))
+        .onHover { hovering = $0 }
+        .help("큐 맨 뒤에 추가")
+        .accessibilityLabel("\(title) 큐 맨 뒤에 추가")
     }
 }
 
@@ -108,6 +149,7 @@ struct TrackRow<Trailing: View>: View {
                 LikeButton(itunesId: track.itunesId)
                 Text(fmtMs(track.durationMs)).font(.pd(13).monospacedDigit()).foregroundStyle(Theme.faint).frame(width: 40, alignment: .trailing)
             }
+            QueueAddButton(itunesId: track.itunesId, title: track.title)
             trailing
             Menu { TrackMenuItems(track: track, extra: extra) } label: {
                 Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.dim).frame(width: 32, height: 32).contentShape(Circle())
@@ -146,12 +188,16 @@ struct TrackList: View {
     var ranked = false
     var meta: ((Track, Int) -> String?)? = nil
     var extra: ((Track, Int) -> [MenuExtra])? = nil
+    /// 끌어서 순서 바꾸기 (플레이리스트): from 자리의 곡을 to 자리로. list는 끌기를 받을 목록 이름
+    var reorder: (list: String, move: @MainActor (Int, Int) -> Void)? = nil
     let onPlay: (Int) -> Void
 
     var body: some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
-                TrackRow(track: t, rank: ranked ? i + 1 : nil, meta: meta?(t, i), extra: extra?(t, i) ?? []) { onPlay(i) }
+                let moves = reorder.map { r in moveItems(i, in: 0...max(0, tracks.count - 1), onMove: r.move) } ?? []
+                TrackRow(track: t, rank: ranked ? i + 1 : nil, meta: meta?(t, i), extra: (extra?(t, i) ?? []) + moves) { onPlay(i) }
+                    .reorderable(reorder?.list ?? "", index: i, enabled: reorder != nil && tracks.count > 1) { reorder?.move($0, $1) }
             }
         }
     }

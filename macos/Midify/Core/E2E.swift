@@ -11,6 +11,8 @@ import MediaPlayer
 ///           shuffle:on|off · repeat:off|all|one · autoplay:on|off · waitnext:초(지금 곡이 바뀔 때까지)
 ///     화면: nav:home|search|trending|library|liked|settings|queue|now|playlist:ID · panel:queue|lyrics|none · shot:이름
 ///     동작: search:검색어 · playresult:N(검색 결과 N번째) · playall:N(검색 결과 전체를 큐로, N번째부터) · playids:iTunesID;iTunesID… · like · mkpl:이름(지금 곡으로) · addpl:이름 · playpl:이름 · next+:N(검색 결과 N번째를 다음에)
+///           qmove:from;to(큐 인덱스) · rmq:N(큐에서 빼기) · clearq · undo(편집 › 실행 취소) · undotoast(알림의 되돌리기) · volume:0~1 · mute
+///           artistof:N · albumof:N(지금 큐 N번째 곡의 아티스트·앨범 화면) · plmove:이름;from;to · rmpl:이름;N
 ///           user:아이디 · login:아이디(비밀번호는 MIDIFY_E2E_PASSWORD — 로그에 안 남게) · logout · quit
 @MainActor
 enum E2E {
@@ -75,6 +77,38 @@ enum E2E {
             let routes: [String: Route] = ["home": .home, "search": .search, "trending": .trending, "library": .library, "liked": .liked, "queue": .queue, "admin": .admin]
             if arg == "now" { s.showNow = true } else if arg == "settings" { s.openSettingsWindow?() } else if arg.hasPrefix("playlist:"), let id = Int(arg.dropFirst(9)) { s.go(.playlist(id)) } else if let r = routes[arg] { s.go(r) }
         case "panel": s.panel = Panel(rawValue: arg)
+        case "qmove":
+            let n = arg.split(separator: ";").compactMap { Int($0) }
+            if n.count == 2 { await s.moveInQueue(from: n[0], to: n[1]) }
+        case "rmq": await s.removeAt(Int(num))
+        case "clearq": await s.clearUpcoming()
+        case "undo":
+            // 편집 › 실행 취소가 보는 창의 관리자와 같은지도 (메뉴·⌘Z가 같은 걸 되돌리는지)
+            let win = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 600 && !($0 is IslandPanel) })
+            if let um = s.undoManager {
+                emit(["undo": um.canUndo ? um.undoActionName : "-", "sameAsWindow": win?.undoManager === um, "menuTitle": win?.undoManager?.undoMenuItemTitle ?? "-"])
+                um.undo()
+            } else { emit(["undo": "noManager"]) }
+        case "undotoast":
+            if let a = s.toasts.last(where: { $0.action != nil })?.action { a.run() } else { emit(["undotoast": "none"]) }
+        case "volume": e.setVolume(num)
+        case "mute": e.toggleMute()
+        case "artistof":
+            if let it = e.latest?.items[safe: Int(num)] { await s.openArtist(it.itunesId) }
+        case "albumof":
+            if let it = e.latest?.items[safe: Int(num)] { await s.openAlbum(it.itunesId) }
+        case "plmove", "rmpl":
+            let p = arg.split(separator: ";").map(String.init)
+            guard let pl = s.playlists.first(where: { $0.name == p.first }) else { emit(["plNotFound": arg]); break }
+            let n = p.dropFirst().compactMap { Int($0) }
+            if name == "plmove", n.count == 2 { await s.moveInPlaylist(id: pl.id, from: n[0], to: n[1]) }
+            if name == "rmpl", n.count == 1, let d = try? await APIClient.current.playlist(pl.id), let t = d.tracks[safe: n[0]] {
+                await s.removeFromPlaylist(id: pl.id, index: n[0], track: t)
+            }
+        case "pltracks":
+            if let pl = s.playlists.first(where: { $0.name == arg }), let d = try? await APIClient.current.playlist(pl.id) {
+                emit(["pltracks": d.tracks.map(\.title)])
+            }
         case "shot": shot(arg)
         case "island": AppDelegate.island?.force(arg == "open" ? true : arg == "close" ? false : nil)
         case "shotisland":
@@ -172,6 +206,9 @@ enum E2E {
             "liked": s.likedIds.count,
             "playlists": s.playlists.map(\.name),
             "toasts": s.toasts.map(\.text),
+            "queue": e.latest?.items.map(\.title) ?? [],
+            "volume": (e.volume * 100).rounded() / 100,
+            "muted": e.muted,
             "prompt": s.prompt?.title ?? "-",
             "err": e.errorText ?? NSNull(),
         ])

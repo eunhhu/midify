@@ -7,7 +7,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.5.0"
+    MARKETING_VERSION: "0.6.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   Midify:
@@ -27,6 +27,10 @@ targets:
         MidifyUpdateKey: $(MIDIFY_UPDATE_KEY) # 자동 업데이트 서명 확인용 공개 키. 비어 있으면(개발 빌드) 자동 업데이트를 하지 않는다
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true # 개발 중 http://127.0.0.1
+        UTExportedTypeDeclarations: # 끌어서 순서 바꾸기의 끌기 내용 (앱 안에서만. UI/Reorder.swift)
+          - UTTypeIdentifier: dev.midify.row
+            UTTypeDescription: midify 곡 자리
+            UTTypeConformsTo: [public.data]
     settings:
       base:
         PRODUCT_NAME: midify

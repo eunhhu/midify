@@ -275,6 +275,12 @@ struct APIClient: Sendable {
     func home() async throws -> Home { try await get("/api/home") }
     func chart(_ country: String) async throws -> Chart { try await get("/api/charts/\(country)") }
 
+    // MARK: - 아티스트 · 앨범 (iTunes 카탈로그)
+
+    func links(_ itunesId: Int) async throws -> TrackLinks { try await get("/api/links/\(itunesId)") }
+    func artist(_ artistId: Int) async throws -> ArtistPage { try await get("/api/artists/\(artistId)") }
+    func album(_ collectionId: Int) async throws -> AlbumPage { try await get("/api/albums/\(collectionId)") }
+
     // MARK: - 좋아요 · 플레이리스트
 
     func likes() async throws -> [Track] { try await get("/api/likes") }
@@ -293,12 +299,18 @@ struct APIClient: Sendable {
     private struct Rename: Encodable { let name: String }
     func renamePlaylist(_ id: Int, name: String) async throws { _ = try await call("PATCH", "/api/playlists/\(id)", Rename(name: name), as: Ok.self) }
     func deletePlaylist(_ id: Int) async throws { _ = try await call("DELETE", "/api/playlists/\(id)", as: Ok.self) }
-    private struct Ids: Encodable { let itunesIds: [Int] }
+    private struct Ids: Encodable { let itunesIds: [Int]; let at: Int? }
     private struct Added: Decodable { let added: Int }
-    func addToPlaylist(_ id: Int, itunesIds: [Int]) async throws -> Int {
-        try await call("POST", "/api/playlists/\(id)/tracks", Ids(itunesIds: itunesIds), as: Added.self).added
+    /// at: 이 자리에 끼운다 (빼기 되돌리기). 없으면 맨 뒤에
+    func addToPlaylist(_ id: Int, itunesIds: [Int], at: Int? = nil) async throws -> Int {
+        try await call("POST", "/api/playlists/\(id)/tracks", Ids(itunesIds: itunesIds, at: at), as: Added.self).added
     }
     func removeFromPlaylist(_ id: Int, index: Int) async throws { _ = try await call("DELETE", "/api/playlists/\(id)/tracks/\(index)", as: Ok.self) }
+    private struct Move: Encodable { let from: Int; let to: Int }
+    /// 끌어서 순서 바꾸기: from 자리의 곡을 빼서 to 자리에
+    func moveInPlaylist(_ id: Int, from: Int, to: Int) async throws {
+        _ = try await call("POST", "/api/playlists/\(id)/move", Move(from: from, to: to), as: Ok.self)
+    }
     private struct PlayPlaylist: Encodable { let startAt: Int?; let shuffle: Bool? }
     func playPlaylist(_ id: Int, startAt: Int? = nil, shuffle: Bool = false) async throws -> QueueState {
         try await call("POST", "/api/playlists/\(id)/play", PlayPlaylist(startAt: startAt, shuffle: shuffle ? true : nil))
@@ -320,6 +332,11 @@ struct APIClient: Sendable {
         try await send(request("/api/queue/items/\(index)", method: "DELETE", query: ["version": String(version)]), as: QueueState.self)
     }
     func clearQueue() async throws -> QueueState { try await call("POST", "/api/queue/clear") }
+    private struct QueueMove: Encodable { let version: Int; let from: Int; let to: Int }
+    /// 끌어서 순서 바꾸기 (큐 인덱스). 그새 큐가 바뀌었으면 409
+    func moveInQueue(from: Int, to: Int, version: Int) async throws -> QueueState {
+        try await call("POST", "/api/queue/move", QueueMove(version: version, from: from, to: to))
+    }
 
     private struct CursorBody: Encodable { let version: Int; let index: Int; let positionSec: Double }
     /// 오래된 version이면 false (그새 큐가 바뀜)

@@ -226,6 +226,8 @@ struct Transport: View {
 struct Subline: View {
     @Environment(AppStore.self) private var store
     var size: CGFloat = 13
+    /// 아티스트 이름을 누르면 아티스트 화면으로 (창 안에서만. 메뉴바 창은 글자만)
+    var linked = false
     var body: some View {
         let e = store.engine
         if e.waiting {
@@ -234,8 +236,62 @@ struct Subline: View {
                 Text("곡을 준비하는 중")
             }
             .font(.pd(size)).foregroundStyle(Theme.accent)
+        } else if linked, let item = e.currentItem {
+            ArtistLink(item.artist, color: Theme.dim) { Task { await store.openArtist(item.itunesId) } }
+                .font(.pd(size)).lineLimit(1)
         } else {
             Text(e.currentItem?.artist ?? "").font(.pd(size)).foregroundStyle(Theme.dim).lineLimit(1)
+        }
+    }
+}
+
+/// 음량: 아이콘 = 음소거, 막대 = 음량 (웹 VolumeControl). 음소거로 바뀔 땐 손잡이가 미끄러지고, 끌 땐 바로 따라간다
+struct VolumeControl: View {
+    @Environment(AppStore.self) private var store
+    @State private var hovering = false
+    @State private var dragging = false
+
+    var body: some View {
+        let e = store.engine
+        let level = e.audibleVolume
+        let lit = hovering || dragging
+        HStack(spacing: 2) {
+            IconButton(systemName: level == 0 ? "speaker.slash.fill" : level < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill",
+                       active: e.muted, help: e.muted ? "음소거 해제 (⇧⌘M)" : "음소거 (⇧⌘M)") {
+                withAnimation(Motion.move(0.25)) { e.toggleMute() }
+            }
+            .accessibilityLabel("음소거")
+            .accessibilityAddTraits(e.muted ? .isSelected : [])
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color(hex: 0x3A3A44)).frame(height: 4)
+                    Capsule().fill(lit ? Theme.accent : Theme.fg).frame(width: max(0, g.size.width * level), height: 4)
+                    Circle().fill(.white).frame(width: 12, height: 12).offset(x: g.size.width * level - 6).opacity(lit ? 1 : 0)
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { v in
+                            dragging = true
+                            e.setVolume(v.location.x / max(g.size.width, 1))
+                        }
+                        .onEnded { _ in dragging = false }
+                )
+            }
+            .frame(width: 96, height: 16)
+            .onHover { hovering = $0 }
+            .help("음량 (⌘↑ ⌘↓)")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("음량")
+            .accessibilityValue("\(Int((level * 100).rounded()))%")
+            .accessibilityAdjustableAction { dir in
+                switch dir {
+                case .increment: e.setVolume(level + 0.05)
+                case .decrement: e.setVolume(level - 0.05)
+                @unknown default: break
+                }
+            }
         }
     }
 }
@@ -257,7 +313,7 @@ struct PlayerBar: View {
                         Button { store.showNow = true } label: { Text(item.title).font(.pd(14, .medium)).foregroundStyle(Theme.fg).lineLimit(1) }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("bar-title")
-                        Subline()
+                        Subline(linked: true)
                     }
                     LikeButton(itunesId: item.itunesId)
                 } else {
@@ -274,9 +330,10 @@ struct PlayerBar: View {
             }
             .frame(maxWidth: 600)
 
-            // 오른쪽: 패널 · 크게 보기
+            // 오른쪽: 음량 · 패널 · 크게 보기
             HStack(spacing: 4) {
                 Spacer(minLength: 0)
+                VolumeControl().padding(.trailing, 4)
                 IconButton(systemName: "quote.bubble", active: store.panel == .lyrics, help: "가사") {
                     store.panel = store.panel == .lyrics ? nil : .lyrics
                 }

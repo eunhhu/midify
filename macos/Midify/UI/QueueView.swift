@@ -35,7 +35,8 @@ struct QueueView: View {
                         if !upcoming.isEmpty { LinkButton("비우기") { Task { await store.clearUpcoming() } } }
                     }
                     .padding(.horizontal, 8)
-                    ForEach(upcoming) { row($0, cur: cur) }
+                    let movable = (upcoming.first?.index ?? 0)...(upcoming.last?.index ?? 0)
+                    ForEach(upcoming) { row($0, cur: cur, movable: upcoming.count > 1 ? movable : nil) }
                 }
 
                 if !compact && !played.isEmpty {
@@ -62,15 +63,19 @@ struct QueueView: View {
         }
     }
 
-    private func row(_ it: QueueItem, cur: Int, dim: Bool = false) -> some View {
+    /// movable: 끌어서 옮길 수 있는 자리 (다음 곡들의 큐 인덱스). nil이면 못 옮김
+    private func row(_ it: QueueItem, cur: Int, dim: Bool = false, movable: ClosedRange<Int>? = nil) -> some View {
         let failed = it.status == "failed"
+        let move = { (from: Int, to: Int) in Task { await store.moveInQueue(from: from, to: to) } }
         var extra = [MenuExtra(label: "큐에서 빼기", icon: "xmark") { Task { await store.removeAt(it.index) } }]
         if failed { extra.append(MenuExtra(label: "다시 가져오기", icon: "arrow.clockwise") { Task { await store.retryTrack(it.trackId) } }) }
+        if let movable { extra += moveItems(it.index, in: movable) { _ = move($0, $1) } }
         return TrackRow(track: it.track, showStatus: true, active: it.index == cur, dim: dim, extra: extra, onPlay: {
             if failed { Task { await store.retryTrack(it.trackId) } } else { store.engine.jumpTo(it.index) }
         }) {
             RemoveButton { Task { await store.removeAt(it.index) } }
         }
+        .reorderable("queue", index: it.index, enabled: movable != nil) { _ = move($0, $1) }
     }
 
     /// 재생 방식: 셔플 · 반복 · 자동 재생(끄면 큐·플레이리스트만). 큐가 끝나면 어떻게 되는지 한 줄로 (웹 QueueView와 같은 자리)

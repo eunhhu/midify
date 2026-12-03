@@ -37,7 +37,8 @@ struct LibraryView: View {
     }
 }
 
-private struct CoverTile<Cover: View>: View {
+/// 정사각 커버 + 제목 (보관함의 플레이리스트, 아티스트 화면의 앨범)
+struct CoverTile<Cover: View>: View {
     let title: String
     let sub: String?
     let onOpen: () -> Void
@@ -78,6 +79,10 @@ struct CollectionHeader<Cover: View, Extra: View>: View {
     let title: String
     let sub: String
     var disabled = false
+    /// 둥근 커버 (아티스트)
+    var round = false
+    /// 부제 맨 앞의 링크 (앨범 화면의 아티스트 이름)
+    var lead: (label: String, open: () -> Void)? = nil
     let onPlay: () -> Void
     let onShuffle: () -> Void
     @ViewBuilder var cover: Cover
@@ -87,12 +92,19 @@ struct CollectionHeader<Cover: View, Extra: View>: View {
         HStack(alignment: .bottom, spacing: 24) {
             Color.clear.frame(width: 208, height: 208)
                 .overlay { cover }
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(round ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 12, style: .continuous)))
                 .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
             VStack(alignment: .leading, spacing: 0) {
                 Text(kind).font(.pd(12, .semibold)).foregroundStyle(Theme.dim)
                 Text(title).font(.pd(48, .bold)).tracking(-1).lineLimit(2).minimumScaleFactor(0.5).padding(.top, 4)
-                Text(sub).font(.pd(14)).foregroundStyle(Theme.dim).padding(.top, 8)
+                HStack(spacing: 0) {
+                    if let lead {
+                        ArtistLink(lead.label, action: lead.open)
+                        if !sub.isEmpty { Text(" · ") }
+                    }
+                    Text(sub)
+                }
+                .font(.pd(14)).foregroundStyle(Theme.dim).lineLimit(1).padding(.top, 8)
                 HStack(spacing: 12) {
                     Button(action: onPlay) {
                         Image(systemName: "play.fill").font(.system(size: 22, weight: .bold)).offset(x: 1)
@@ -154,9 +166,9 @@ struct PlaylistView: View {
                         if d.tracks.isEmpty {
                             Text("아직 곡이 없어요. 곡 메뉴(⋯)에서 '플레이리스트에 추가'를 눌러보세요.").font(.pd(15)).foregroundStyle(Theme.dim).padding(.top, 24).padding(.horizontal, 8)
                         } else {
-                            TrackList(tracks: d.tracks, ranked: true, extra: { _, i in
-                                [MenuExtra(label: "이 플레이리스트에서 빼기", icon: "xmark", danger: true) { Task { await store.removeFromPlaylist(id: id, index: i) } }]
-                            }) { i in Task { await store.playPlaylist(id, startAt: i) } }
+                            TrackList(tracks: d.tracks, ranked: true, extra: { t, i in
+                                [MenuExtra(label: "이 플레이리스트에서 빼기", icon: "xmark", danger: true) { Task { await store.removeFromPlaylist(id: id, index: i, track: t) } }]
+                            }, reorder: (list: "playlist:\(id)", move: move)) { i in Task { await store.playPlaylist(id, startAt: i) } }
                         }
                     }
                     .padding(.horizontal, 24)
@@ -167,6 +179,16 @@ struct PlaylistView: View {
             .padding(.bottom, 40)
         }
         .task(id: store.revision) { await pl.load { try await APIClient.current.playlist(id) } }
+    }
+
+    /// 화면에서 먼저 옮기고(낙관적) 서버에 저장 → 다시 받는다
+    private func move(_ from: Int, _ to: Int) {
+        guard from != to else { return }
+        pl.update { d in
+            guard d.tracks.indices.contains(from), d.tracks.indices.contains(to) else { return }
+            d.tracks.insert(d.tracks.remove(at: from), at: to)
+        }
+        Task { await store.moveInPlaylist(id: id, from: from, to: to) }
     }
 }
 

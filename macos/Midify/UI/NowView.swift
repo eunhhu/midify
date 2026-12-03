@@ -47,7 +47,7 @@ struct NowView: View {
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.title).font(.pd(24, .bold)).tracking(-0.3).lineLimit(1).accessibilityIdentifier("now-title")
-                                    Subline(size: 16)
+                                    Subline(size: 16, linked: true)
                                 }
                                 Spacer(minLength: 0)
                                 LikeButton(itunesId: item.itunesId, size: 40, icon: 22)

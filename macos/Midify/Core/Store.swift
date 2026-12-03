@@ -6,12 +6,14 @@ import SwiftUI
 enum Route: Hashable {
     case home, search, trending, library, liked, queue, admin
     case playlist(Int)
+    /// iTunes 카탈로그: 아티스트(artistId) · 앨범(collectionId). 곡 메뉴와 아티스트 이름에서 연다
+    case artist(Int), album(Int)
 
-    /// 사이드바 목록에 있는 화면 (재생 목록·관리는 다른 데서 연다)
+    /// 사이드바 목록에 있는 화면 (재생 목록·관리·카탈로그는 다른 데서 연다)
     var inSidebar: Bool {
         switch self {
         case .home, .search, .trending, .library, .liked, .playlist: true
-        case .queue, .admin: false
+        case .queue, .admin, .artist, .album: false
         }
     }
 }
@@ -22,6 +24,24 @@ struct Toast: Identifiable, Equatable {
     let id = UUID()
     let text: String
     let isError: Bool
+    /// 알림 안의 버튼 (되돌리기)
+    var action: ToastAction?
+
+    static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
+}
+
+struct ToastAction {
+    let label: String
+    let run: @MainActor () -> Void
+}
+
+/// 되돌릴 수 있는 동작 하나 (큐·플레이리스트에서 빼기, 큐 비우기). 알림의 '되돌리기'와 편집 › 실행 취소(⌘Z)가 같은 걸 실행한다
+@MainActor
+final class UndoEntry {
+    let run: @MainActor () async -> Void
+    var toast: UUID?
+    var done = false
+    init(_ run: @escaping @MainActor () async -> Void) { self.run = run }
 }
 
 /// 확인 창·이름 입력 창 (웹의 askText / askConfirm)
@@ -77,6 +97,15 @@ final class AppStore {
     var showShortcuts = false
     var toasts: [Toast] = []
     var prompt: Prompt?
+    /// 창의 실행 취소 관리자 (RootView가 채운다). 편집 › 실행 취소(⌘Z)에 '큐에서 빼기' 등이 올라간다.
+    /// 검색창에 글을 쓰는 중이면 같은 ⌘Z가 글자를 되돌린다 (맥 기본 동작 그대로)
+    @ObservationIgnored weak var undoManager: UndoManager?
+    /// 알림의 '되돌리기'가 가리키는 마지막 동작
+    @ObservationIgnored private var lastUndo: UndoEntry?
+    /// 끌어서 순서를 바꾸는 중인 행 (놓을 자리 선을 어느 쪽에 그을지)
+    @ObservationIgnored var dragRow: RowDrag?
+    /// 곡 → 아티스트·앨범 id (곡마다 한 번만 묻는다)
+    @ObservationIgnored private var linkCache: [Int: TrackLinks] = [:]
     /// 서버 데이터가 바뀌었음 (보고 있는 화면이 다시 불러온다)
     private(set) var revision = 0
 
@@ -157,16 +186,58 @@ final class AppStore {
 
     // MARK: - 알림 · 확인 창
 
-    func toast(_ text: String, error: Bool = false) {
-        let t = Toast(text: text, isError: error)
-        withAnimation(.easeOut(duration: 0.18)) { toasts.append(t) }
+    /// seconds: 떠 있는 시간 (기본 2.6초, 오류 4초, 되돌리기 6초)
+    @discardableResult
+    func toast(_ text: String, error: Bool = false, action: ToastAction? = nil, seconds: Double? = nil) -> UUID {
+        let t = Toast(text: text, isError: error, action: action)
+        withAnimation(Motion.enter(0.2)) { toasts.append(t) }
         // 보이스오버: 알림은 눈으로만 보이므로 읽어 준다 (웹의 role=status / alert)
-        var msg = AttributedString(text)
-        msg.accessibilitySpeechAnnouncementPriority = error ? .high : .default
-        AccessibilityNotification.Announcement(msg).post()
+        announce(text, high: error)
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(error ? 4 : 2.6))
-            withAnimation(.easeIn(duration: 0.18)) { self?.toasts.removeAll { $0.id == t.id } }
+            try? await Task.sleep(for: .seconds(seconds ?? (error ? 4 : 2.6)))
+            self?.dismissToast(t.id)
+        }
+        return t.id
+    }
+
+    func dismissToast(_ id: UUID) {
+        guard toasts.contains(where: { $0.id == id }) else { return }
+        withAnimation(Motion.exit(0.14)) { toasts.removeAll { $0.id == id } }
+    }
+
+    /// 보이스오버로 한 줄 읽어 주기
+    func announce(_ text: String, high: Bool = false) {
+        var msg = AttributedString(text)
+        msg.accessibilitySpeechAnnouncementPriority = high ? .high : .default
+        AccessibilityNotification.Announcement(msg).post()
+    }
+
+    // MARK: - 되돌리기 (웹 lib/ui.ts undoable)
+
+    /// 빼기·비우기처럼 되돌릴 수 있는 동작을 알린다: 알림에 '되돌리기'(6초), 편집 메뉴에 '실행 취소 <name>'
+    func undoable(_ text: String, name: String, _ undo: @escaping @MainActor () async -> Void) {
+        if let prev = lastUndo?.toast { dismissToast(prev) }
+        let entry = UndoEntry(undo)
+        entry.toast = toast(text, action: ToastAction(label: "되돌리기") { [weak self] in self?.runUndo(entry) }, seconds: 6)
+        lastUndo = entry
+        if let um = undoManager {
+            um.registerUndo(withTarget: entry) { [weak self] e in
+                MainActor.assumeIsolated { self?.runUndo(e, fromManager: true) }
+            }
+            um.setActionName(name)
+        }
+    }
+
+    private func runUndo(_ e: UndoEntry, fromManager: Bool = false) {
+        guard !e.done else { return }
+        e.done = true
+        if lastUndo === e { lastUndo = nil }
+        if let id = e.toast { dismissToast(id) }
+        // 알림에서 되돌렸으면 실행 취소 메뉴에서도 뺀다 (두 번 되돌리지 않게)
+        if !fromManager { undoManager?.removeAllActions(withTarget: e) }
+        Task { [weak self] in
+            await e.run()
+            self?.announce("되돌렸어요")
         }
     }
 
@@ -251,6 +322,8 @@ final class AppStore {
 
     private func clearState() {
         ResponseCache.values = [:]
+        lastUndo = nil
+        undoManager?.removeAllActions()
         searchText = ""
         chartCountry = nil
         me = nil
@@ -390,10 +463,46 @@ final class AppStore {
         }
     }
 
-    func removeFromPlaylist(id: Int, index: Int) async {
+    func removeFromPlaylist(id: Int, index: Int, track: Track) async {
+        // 값으로 잡아 둔다: 빼고 나면 그 자리에 다음 곡이 온다
+        let gone = (itunesId: track.itunesId, title: track.title)
         do {
             try await APIClient.current.removeFromPlaylist(id, index: index)
             await refreshLibrary()
+            undoable("플레이리스트에서 뺌: \(gone.title)", name: "플레이리스트에서 빼기") { [weak self] in
+                do {
+                    _ = try await APIClient.current.addToPlaylist(id, itunesIds: [gone.itunesId], at: index)
+                    await self?.refreshLibrary()
+                } catch { self?.toastError(error) }
+            }
+        } catch { toastError(error) }
+    }
+
+    /// 끌어서 순서 바꾸기: 화면은 PlaylistView가 먼저 옮겨 두고, 여기선 서버에 저장한 뒤 다시 받는다
+    func moveInPlaylist(id: Int, from: Int, to: Int) async {
+        guard from != to else { return }
+        do { try await APIClient.current.moveInPlaylist(id, from: from, to: to) } catch { toastError(error) }
+        await refreshLibrary()
+    }
+
+    // MARK: - 아티스트 · 앨범 (웹 lib/catalog.ts)
+
+    private func links(_ itunesId: Int) async throws -> TrackLinks {
+        if let l = linkCache[itunesId] { return l }
+        let l = try await APIClient.current.links(itunesId)
+        linkCache[itunesId] = l
+        return l
+    }
+
+    func openArtist(_ itunesId: Int) async {
+        do {
+            if let id = try await links(itunesId).artistId { go(.artist(id)) } else { toast("아티스트 정보를 찾지 못했어요") }
+        } catch { toastError(error) }
+    }
+
+    func openAlbum(_ itunesId: Int) async {
+        do {
+            if let id = try await links(itunesId).collectionId { go(.album(id)) } else { toast("앨범 정보를 찾지 못했어요") }
         } catch { toastError(error) }
     }
 
@@ -416,23 +525,50 @@ final class AppStore {
         } catch { toastError(error, prefix: "재생 못 함: ") }
     }
 
-    /// next: 지금 곡 바로 뒤에 / append: 큐 끝에
-    func enqueue(_ itunesIds: [Int], mode: String) async {
+    /// next: 지금 곡 바로 뒤에 / append: 큐 끝에. 넣었으면 true
+    @discardableResult
+    func enqueue(_ itunesIds: [Int], mode: String) async -> Bool {
         do {
             let after = mode == "next" && engine.currentIndex >= 0 ? engine.currentIndex : nil
             let state = try await APIClient.current.addToQueue(itunesIds, mode: mode, after: after)
             engine.setQueue(state)
             let n = itunesIds.count > 1 ? "\(itunesIds.count)곡" : "1곡"
             toast(mode == "next" ? "다음에 재생: \(n)" : "큐에 추가: \(n)")
-        } catch { toastError(error) }
+            return true
+        } catch {
+            toastError(error)
+            return false
+        }
     }
 
     func removeAt(_ index: Int) async {
-        guard let q = engine.latest else { return }
+        guard let q = engine.latest, let it = q.items[safe: index] else { return }
+        let gone = (itunesId: it.itunesId, title: it.title) // 빼고 나면 그 자리엔 다음 곡이 온다
         do {
             engine.setQueue(try await APIClient.current.removeFromQueue(index: index, version: q.version))
+            undoable("큐에서 뺌: \(gone.title)", name: "큐에서 빼기") { [weak self] in await self?.insertAt(index, [gone.itunesId]) }
         } catch {
             await engine.refresh() // 그새 큐가 바뀜(409) → 새로 받기
+        }
+    }
+
+    /// 큐의 index 자리에 곡들을 끼운다 (빼기·비우기 되돌리기)
+    private func insertAt(_ index: Int, _ itunesIds: [Int]) async {
+        guard !itunesIds.isEmpty else { return }
+        do {
+            engine.setQueue(try await APIClient.current.addToQueue(itunesIds, mode: "next", after: index - 1))
+        } catch { toastError(error) }
+    }
+
+    /// 끌어서 순서 바꾸기 (큐 인덱스: from 자리의 곡을 빼서 to 자리에)
+    func moveInQueue(from: Int, to: Int) async {
+        guard let q = engine.latest, from != to else { return }
+        do {
+            engine.setQueue(try await APIClient.current.moveInQueue(from: from, to: to, version: q.version))
+        } catch {
+            // 그사이 큐가 바뀜(자동 재생·다른 기기) → 최신 큐로
+            await engine.refresh()
+            toast("큐가 바뀌어서 다시 불러왔어요")
         }
     }
 
@@ -447,7 +583,20 @@ final class AppStore {
     var shuffleOn: Bool { engine.latest?.isShuffled ?? false }
 
     func clearUpcoming() async {
-        do { engine.setQueue(try await APIClient.current.clearQueue()) } catch { toastError(error) }
+        let q = engine.latest
+        // 서버는 지금 곡 하나만 남긴다 (아직 아무것도 안 틀었으면 커서 자리)
+        let cur = engine.currentIndex >= 0 ? engine.currentIndex : (q?.cursorIndex ?? 0)
+        let before = q?.items.prefix(cur).map(\.itunesId) ?? []
+        let after = q?.items.dropFirst(cur + 1).map(\.itunesId) ?? []
+        do {
+            engine.setQueue(try await APIClient.current.clearQueue())
+            guard !before.isEmpty || !after.isEmpty else { return }
+            undoable("큐를 비움: \(before.count + after.count)곡", name: "큐 비우기") { [weak self] in
+                // 남은 건 지금 곡 하나: 뒤에 다음 곡들, 앞에 들은 곡들을 제자리로
+                await self?.insertAt(1, after)
+                await self?.insertAt(0, before)
+            }
+        } catch { toastError(error) }
     }
 
     func retryTrack(_ trackId: Int) async {
@@ -480,6 +629,14 @@ final class Remote<T> {
     init(_ key: String) {
         self.key = key
         data = ResponseCache.values[key] as? T
+    }
+
+    /// 서버 응답 전에 화면을 먼저 바꾼다 (끌어서 순서 바꾸기)
+    func update(_ change: (inout T) -> Void) {
+        guard var v = data else { return }
+        change(&v)
+        data = v
+        ResponseCache.values[key] = v
     }
 
     func load(_ key: String? = nil, _ fetch: () async throws -> T) async {

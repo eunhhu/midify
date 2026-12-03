@@ -155,7 +155,50 @@ struct PlaylistDetail: Decodable, Sendable {
     let name: String
     let count: Int
     let artwork: [String]
+    /// 끌어서 순서를 바꾸면 화면에서 먼저 옮긴다 (서버 응답 전에)
+    var tracks: [Track]
+}
+
+/// 곡 → 그 곡의 아티스트·앨범 id (GET /api/links/:itunesId)
+struct TrackLinks: Decodable, Sendable {
+    let artistId: Int?
+    let collectionId: Int?
+}
+
+/// iTunes 앨범 요약 (아티스트 화면의 앨범 목록)
+struct Album: Decodable, Hashable, Identifiable, Sendable {
+    let collectionId: Int
+    let title: String
+    let artist: String
+    let artistId: Int?
+    let artworkUrl: String?
+    let releaseDate: String?
+    let trackCount: Int?
+
+    var id: Int { collectionId }
+    /// 발매 연도 ("2024-03-01T…" → "2024")
+    var year: String { releaseDate.map { String($0.prefix(4)) } ?? "" }
+}
+
+/// 아티스트 화면: 인기곡 + 앨범 (GET /api/artists/:artistId)
+struct ArtistPage: Decodable, Sendable {
+    let artistId: Int
+    let name: String
+    let songs: [Track]
+    let albums: [Album]
+}
+
+/// 앨범 화면: 앨범 정보 + 수록곡 (GET /api/albums/:collectionId)
+struct AlbumPage: Decodable, Sendable {
+    let collectionId: Int
+    let title: String
+    let artist: String
+    let artistId: Int?
+    let artworkUrl: String?
+    let releaseDate: String?
     let tracks: [Track]
+
+    var year: String { releaseDate.map { String($0.prefix(4)) } ?? "" }
 }
 
 struct Chart: Decodable, Sendable {
