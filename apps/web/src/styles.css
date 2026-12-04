@@ -232,6 +232,17 @@ textarea,
   font-size: 13px;
 }
 
+/*
+ * 크게 보기 시트가 움직이는 동안 (lib/nowSheet.ts가 <html data-sheet-moving>): 뒤에 깔린 반투명 막대의 배경 흐림을 끈다.
+ * 배경 흐림은 뒤가 움직이면 매 프레임 다시 계산해서 폰에서 시트가 끊겼다. 막대는 거의 불투명이라 잠깐 꺼도 티가 안 난다.
+ * 시트 뒤에 까는 보던 화면의 복사본(.now-stage)은 줄어들며 움직이니 늘 끈다
+ */
+html[data-sheet-moving] .calm-when-sheet,
+.now-stage * {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* 재생 중 표시 막대 */
 @keyframes eq {
   0%,

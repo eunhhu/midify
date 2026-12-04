@@ -1,6 +1,6 @@
 /** 아티스트 · 앨범 화면 (iTunes 카탈로그). 곡 메뉴의 '아티스트로 가기'·'앨범 보기', 재생 화면의 아티스트 이름에서 연다 */
 import { Link, useParams } from '@tanstack/solid-router'
-import { createSignal, For, Show } from 'solid-js'
+import { createEffect, createSignal, For, on, Show } from 'solid-js'
 import { Artwork } from '../components/Artwork.tsx'
 import { ErrorNote } from '../components/Shelf.tsx'
 import { TrackList, TrackListSkeleton } from '../components/TrackRow.tsx'
@@ -8,6 +8,7 @@ import { api, unwrap } from '../lib/api.ts'
 import { fmtTotal } from '../lib/format.ts'
 import { createQ } from '../lib/query.ts'
 import { playTracks } from '../lib/queue.ts'
+import { keepFlag, recallFlag } from '../lib/tabs.ts'
 import { CollectionHeader } from './Library.tsx'
 
 /** 발매 연도. API 클라이언트(Eden)가 날짜 문자열을 Date로 바꿔 주므로 둘 다 받는다 */
@@ -20,7 +21,14 @@ export function ArtistPage() {
   const id = () => Number(params().id)
   const q = createQ(() => ({ queryKey: ['artist', id()], queryFn: () => unwrap(api.artists({ artistId: id() }).get()), staleTime: STALE }))
   const a = () => q.data
-  const [all, setAll] = createSignal(false)
+  // 인기곡 펼침: 앨범에 들어갔다 뒤로 오면 그대로 (접혀 버리면 되살린 스크롤 자리가 없어진다. lib/tabs.ts)
+  const [all, setAll] = createSignal(recallFlag('artist.all'))
+  const toggleAll = () => {
+    setAll(!all())
+    keepFlag('artist.all', all())
+  }
+  // 같은 화면에서 다른 아티스트로 바뀌면 그 아티스트 기준으로 다시
+  createEffect(on(id, () => setAll(recallFlag('artist.all')), { defer: true }))
   const ids = () => (a()?.songs ?? []).map((t) => t.itunesId)
   const shown = () => (all() ? a()!.songs : a()!.songs.slice(0, 10))
 
@@ -41,7 +49,7 @@ export function ArtistPage() {
             <h2 class="px-2 pt-2 pb-1 text-xl font-bold tracking-tight">인기곡</h2>
             <TrackList tracks={shown()} ranked onPlay={(i) => void playTracks(ids(), i)} />
             <Show when={a()!.songs.length > 10}>
-              <button class="mt-2 ml-2 rounded-full px-3 py-1.5 text-sm text-dim hover:bg-white/[0.06] hover:text-fg" onClick={() => setAll(!all())} aria-expanded={all()}>
+              <button class="mt-2 ml-2 rounded-full px-3 py-1.5 text-sm text-dim hover:bg-white/[0.06] hover:text-fg" onClick={toggleAll} aria-expanded={all()}>
                 {all() ? '접기' : `${a()!.songs.length}곡 모두 보기`}
               </button>
             </Show>

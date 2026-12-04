@@ -20,6 +20,34 @@ enum Route: Hashable {
 
 enum Panel: String { case queue, lyrics }
 
+/// 기록 한 칸 = 한 번 들어간 화면. 같은 화면을 두 번 열어도 칸은 따로 (보던 자리도 따로)
+struct Visit: Equatable {
+    let id: UUID
+    let route: Route
+}
+
+/**
+ 화면 하나(기록 한 칸)에서 보던 상태: 다른 화면에 갔다가 뒤로 돌아오면 그대로 (웹 lib/tabs.ts·routes/Catalog.tsx와 같은 규칙).
+ 새로 들어간 화면은 맨 위·처음 모습. 화면이 그릴 때마다 바뀌는 값이라 관찰하지 않는다 (다시 그리게 하지 않음)
+ */
+final class PageMemory: @unchecked Sendable {
+    /// 어느 칸의 것인지: 떠나는 화면이 사라지는 동안 다음 칸에 덮어쓰지 않게 (RememberScroll)
+    let visit: UUID
+    /// 세로 스크롤 (맨 위 = 0)
+    var scrollY: CGFloat = 0
+    /// 가로 선반 스크롤 (선반 제목별)
+    var shelves: [String: CGFloat] = [:]
+    /// 펼친 것들 (아티스트 '모두 보기' 등)
+    var flags: Set<String> = []
+
+    init(visit: UUID) { self.visit = visit }
+}
+
+extension EnvironmentValues {
+    /// 지금 화면의 PageMemory (RootView가 넣는다)
+    @Entry var pageMemory = PageMemory(visit: UUID())
+}
+
 struct Toast: Identifiable, Equatable {
     let id = UUID()
     let text: String
@@ -81,8 +109,20 @@ final class AppStore {
     var playlists: [PlaylistInfo] = []
 
     // 화면
-    var route: Route = .home
-    private(set) var history: [Route] = []
+    /// 지금 화면. 바꾸는 건 go·back으로만 (기록·보던 자리가 같이 움직이게)
+    private(set) var route: Route = .home
+    /// 지금 기록 칸 (화면을 새로 그리는 기준: 같은 칸이면 그대로, 다른 칸이면 새로)
+    private(set) var visitId = UUID()
+    private(set) var history: [Visit] = []
+    /// 기록 칸마다 보던 상태 (뒤로 돌아오면 되살린다). 기록에서 빠진 칸은 지운다
+    @ObservationIgnored private var memories: [UUID: PageMemory] = [:]
+    /// 지금 화면의 보던 상태
+    var pageMemory: PageMemory {
+        if let m = memories[visitId] { return m }
+        let m = PageMemory(visit: visitId)
+        memories[visitId] = m
+        return m
+    }
     var panel: Panel? {
         didSet { UserDefaults.standard.set(panel?.rawValue ?? "", forKey: "midify.panel") }
     }
@@ -129,8 +169,26 @@ final class AppStore {
         // 창을 닫으면 Dock에서 빠진다 (AppDelegate) → 다시 열 땐 Dock·메뉴 막대를 먼저 되살린다
         if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
         openMainWindow?()
-        NSApp.activate()
+        Self.bringToFront()
         if now { showNow = true }
+    }
+
+    /// 앱을 맨 앞으로 + 메인 창에 포커스.
+    /// 노치 섬·메뉴바는 앱을 깨우지 않는 패널이라 거기서 누르면 다른 앱이 앞에 그대로 있다. 협조적 활성화(activate())는
+    /// 그때 무시될 수 있어 다른 앱을 제치고 앞으로 나오게 하고, 창도 직접 앞으로 올려 키 창으로 만든다
+    static func bringToFront() {
+        NSApp.activate(ignoringOtherApps: true)
+        for w in NSApp.windows where AppDelegate.isMainWindow(w) {
+            if w.isMiniaturized { w.deminiaturize(nil) }
+            w.makeKeyAndOrderFront(nil)
+        }
+        // 창이 방금 새로 열렸으면 다음 차례에 생긴다
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                NSApp.activate(ignoringOtherApps: true)
+                NSApp.windows.first(where: AppDelegate.isMainWindow)?.makeKeyAndOrderFront(nil)
+            }
+        }
     }
 
     init(engine: PlayerEngine) {
@@ -164,11 +222,13 @@ final class AppStore {
 
     // MARK: - 이동
 
+    /// 새 화면으로 (맨 위·처음 모습으로 연다). 지금 화면은 기록에 남아 뒤로 오면 보던 그대로
     func go(_ r: Route) {
         showNow = false
         guard r != route else { return }
-        history.append(route)
-        if history.count > 50 { history.removeFirst() }
+        history.append(Visit(id: visitId, route: route))
+        if history.count > 50 { memories.removeValue(forKey: history.removeFirst().id) }
+        visitId = UUID()
         route = r
     }
 
@@ -180,8 +240,10 @@ final class AppStore {
             showNow = false
             return
         }
-        guard let r = history.popLast() else { return }
-        route = r
+        guard let v = history.popLast() else { return }
+        memories.removeValue(forKey: visitId) // 떠나는 칸은 다시 갈 길이 없다 (앞으로 가기 없음)
+        visitId = v.id
+        route = v.route
     }
 
     // MARK: - 알림 · 확인 창
@@ -330,6 +392,8 @@ final class AppStore {
         likedIds = []
         playlists = []
         history = []
+        memories = [:]
+        visitId = UUID()
         route = .home
         showNow = false
         prompt = nil
@@ -346,6 +410,8 @@ final class AppStore {
 
     var repeatMode: RepeatMode { me?.settings.repeatMode ?? .off }
     var autoplayOn: Bool { me?.settings.autoplay ?? true }
+    /// 유튜브 소스 사용 (검색에 YouTube 영상도 곡으로)
+    var youtubeSource: Bool { me?.settings.youtube ?? false }
 
     /// 반복 모드: 화면·엔진에 바로 반영하고(낙관적) 서버에 저장 (기기 간 공유)
     func setRepeat(_ mode: RepeatMode) async {
@@ -359,6 +425,12 @@ final class AppStore {
         me?.settings.autoplay = on
         toast(on ? "자동 재생 켬: 큐가 끝나면 어울리는 곡을 이어서" : "자동 재생 끔: 큐(플레이리스트)만 재생")
         await saveSettings(.init(autoplay: on))
+    }
+
+    /// 유튜브 소스 사용: 켜면 검색 결과에 YouTube 영상도 곡으로 섞인다 (서버가 이 설정을 보고 검색 결과를 만든다: library/search.ts).
+    /// 검색 화면은 이 값이 바뀌면 다시 찾으므로 낙관적으로 먼저 바꾸지 않는다 (저장 전에 다시 찾으면 예전 결과가 온다)
+    func setYoutubeSource(_ on: Bool) async {
+        await saveSettings(.init(youtube: on))
     }
 
     private func saveSettings(_ s: APIClient.MePatch.S) async {
@@ -510,19 +582,40 @@ final class AppStore {
 
     /// 목록에서 곡을 눌렀을 때: 큐를 그 목록으로 바꾸고 누른 곡부터
     /// shuffle: 셔플을 켜고(true)/끄고(false) 재생, nil이면 지금 셔플 상태대로 (셔플 중이면 누른 곡부터, 나머지는 섞어서)
+    /// 누른 곡을 서버에 보내는 중 (그 곡의 itunesId, 어느 곡부터인지 모르면 0). 줄과 재생 버튼이 바로 로딩으로 바뀐다
+    private(set) var starting: Int?
+    @ObservationIgnored private var startSeq = 0
+
+    /// 곡을 누른 순간: 지금 곡을 멈추고 '준비 중'으로 (서버가 느려도 누른 게 먹었는지 바로 안다).
+    /// 연달아 누르면 마지막 것만 남는다 (앞선 응답이 늦게 와도 덮지 않게)
+    private func beginStart(_ itunesId: Int?) -> Int {
+        startSeq += 1
+        starting = itunesId ?? 0
+        if engine.isPlaying { engine.pause() }
+        return startSeq
+    }
+
+    private func endStart(_ seq: Int) { if seq == startSeq { starting = nil } }
+
     func playTracks(_ itunesIds: [Int], startAt: Int? = nil, shuffle: Bool? = nil) async {
         guard !itunesIds.isEmpty else { return }
+        let seq = beginStart(itunesIds[safe: startAt ?? (shuffle == true ? -1 : 0)])
+        defer { endStart(seq) }
         do {
             let state = try await APIClient.current.addToQueue(itunesIds, mode: "replace", startAt: startAt, shuffle: shuffle)
+            guard seq == startSeq else { return }
             engine.setQueue(state, play: true, startIndex: state.cursorIndex)
-        } catch { toastError(error, prefix: "재생 못 함: ") }
+        } catch { if seq == startSeq { toastError(error, prefix: "재생 못 함: ") } }
     }
 
     func playPlaylist(_ id: Int, startAt: Int? = nil, shuffle: Bool = false) async {
+        let seq = beginStart(nil)
+        defer { endStart(seq) }
         do {
             let state = try await APIClient.current.playPlaylist(id, startAt: startAt, shuffle: shuffle)
+            guard seq == startSeq else { return }
             engine.setQueue(state, play: true, startIndex: state.cursorIndex)
-        } catch { toastError(error, prefix: "재생 못 함: ") }
+        } catch { if seq == startSeq { toastError(error, prefix: "재생 못 함: ") } }
     }
 
     /// next: 지금 곡 바로 뒤에 / append: 큐 끝에. 넣었으면 true
@@ -611,7 +704,30 @@ final class AppStore {
 /// 화면 간 이동해도 바로 보여줄 마지막 응답 (웹의 쿼리 캐시 역할)
 @MainActor
 enum ResponseCache {
-    static var values: [String: Any] = [:]
+    static var values = Recent()
+
+    /// 오래 켜 두면 검색어·가사·아티스트 화면 응답이 끝없이 쌓이므로 최근에 넣은 것만 남긴다
+    /// (다시 받으면 맨 뒤로 가니 자주 보는 화면은 남는다)
+    struct Recent: ExpressibleByDictionaryLiteral {
+        static let limit = 200
+        private var items: [String: Any] = [:]
+        private var order: [String] = []
+
+        init(dictionaryLiteral elements: (String, Any)...) {
+            for (k, v) in elements { self[k] = v }
+        }
+
+        subscript(key: String) -> Any? {
+            get { items[key] }
+            set {
+                if items[key] != nil { order.removeAll { $0 == key } }
+                items[key] = newValue
+                guard newValue != nil else { return }
+                order.append(key)
+                if order.count > Self.limit { items[order.removeFirst()] = nil }
+            }
+        }
+    }
 }
 
 /// 화면 데이터: 마지막 응답을 바로 보여주고 뒤에서 새로 받는다.

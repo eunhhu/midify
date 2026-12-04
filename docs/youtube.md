@@ -4,7 +4,7 @@ midify는 처음 듣는 곡을 YouTube에서 받아 Pi에 HLS로 저장한다 (`
 공식 API가 아니라 YouTube 앱인 척하는 방식이라 **YouTube가 막으면 막힌다.** 막혀도:
 
 - 이미 받은 곡은 Pi(`data/media`)에 있어 계속 재생된다. 곡 용량 상한(`MEDIA_MAX_GB`)을 안 걸어 두면 지워지지도 않는다
-- 검색·차트·앨범 정보는 Apple(iTunes) 데이터라 영향 없다
+- 검색·차트·앨범 정보는 Apple(iTunes) 데이터라 영향 없다. 단 설정 'YouTube 소스 사용'을 켠 사람의 검색에 섞이는 YouTube 결과는 빠진다 (iTunes 결과만 나온다. 6초 넘게 걸려도 그렇다: `apps/server/src/library/search.ts`)
 - 안 되는 건 **처음 듣는 곡을 새로 받는 것** 하나 (앱에선 그 곡이 '실패'로 뜬다)
 
 할 일은 결국 두 가지다: **막힌 걸 빨리 알아채기**, **라이브러리를 올려 배포하기**.

@@ -35,7 +35,7 @@ export async function recommend(
 ): Promise<Recommendation[]> {
   const seeds = [...new Set(opts.seeds)].slice(0, 5)
   const limit = opts.limit ?? 10
-  const acc = new Map<number, Scored>() // key: itunesId
+  const acc = new Map<number, Scored>() // key: 곡 키 (itunesId 칸: YouTube 곡은 음수)
   const add = (s: TrackSummary, pts: number, reason: Recommendation['reason']) => {
     const cur = acc.get(s.itunesId) ?? { s, score: 0, reason, best: 0 }
     cur.score += pts

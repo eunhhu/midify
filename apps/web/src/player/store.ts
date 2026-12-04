@@ -15,6 +15,7 @@ export const engine = () =>
   (instance ??= new PlayerEngine((patch) => setPlayer(patch), {
     trackChanged: (e) => hooks.trackChanged?.(e),
     progress: (e) => hooks.progress?.(e),
+    queueEnd: () => hooks.queueEnd?.() ?? Promise.resolve(null),
     unload: (p) => hooks.unload?.(p),
   }))
 

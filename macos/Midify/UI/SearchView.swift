@@ -3,11 +3,19 @@ import SwiftUI
 /// 검색: 타이핑이 멈추면(380ms) 검색, 검색어가 바뀌면 이전 요청은 취소 (서버의 iTunes 대기열에서도 빠짐)
 struct SearchView: View {
     @Environment(AppStore.self) private var store
-    @State private var text = ""
-    @State private var term = ""
-    @State private var results = Remote<[Track]>("search:")
+    @State private var text: String
+    @State private var term: String
+    @State private var results: Remote<[Track]>
     @State private var recent: [String] = SearchView.loadRecent()
     @FocusState private var focused: Bool
+
+    /// initial: 지난번 검색어 (다른 화면에 갔다 와도 그대로). 첫 프레임부터 그 결과를 캐시에서 그려야 보던 자리로 돌아간다
+    init(initial: String) {
+        let q = initial.trimmingCharacters(in: .whitespaces)
+        _text = State(initialValue: initial)
+        _term = State(initialValue: q)
+        _results = State(initialValue: Remote<[Track]>("search:\(q)"))
+    }
 
     private static let recentKey = "midify.recentSearches"
     private static func loadRecent() -> [String] { UserDefaults.standard.stringArray(forKey: recentKey) ?? [] }
@@ -18,7 +26,7 @@ struct SearchView: View {
                 .padding(.horizontal, 32).padding(.top, 56).padding(.bottom, 12)
                 .background(Theme.bg.opacity(0.85))
 
-            ScrollView {
+            PageScroll {
                 VStack(alignment: .leading, spacing: 0) {
                     if term.isEmpty {
                         recentSearches
@@ -30,8 +38,6 @@ struct SearchView: View {
             }
         }
         .onAppear {
-            text = store.searchText
-            term = store.searchText.trimmingCharacters(in: .whitespaces)
             if text.isEmpty { focused = true }
         }
         // 타이핑이 멈추면 검색어 확정
@@ -41,8 +47,8 @@ struct SearchView: View {
             guard !Task.isCancelled else { return }
             term = text.trimmingCharacters(in: .whitespaces)
         }
-        // 검색어가 바뀌면 새로 (이전 요청은 Task 취소로 끊긴다)
-        .task(id: term) {
+        // 검색어가 바뀌면 새로 (이전 요청은 Task 취소로 끊긴다). 'YouTube 소스 사용'을 바꿔도 결과가 달라지니 다시
+        .task(id: "\(term)|\(store.youtubeSource)") {
             store.searchText = term
             guard !term.isEmpty else { return }
             let q = term

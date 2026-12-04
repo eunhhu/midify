@@ -69,6 +69,8 @@ export interface EngineHooks {
   progress?(e: CurrentTrack & { position: number }): void
   /** 탭이 정말 닫힐 때 마지막 기록 (sendBeacon으로) */
   unload?(prev: PlayReport | null): void
+  /** 큐 끝에 닿음 (다 들음·마지막 곡에서 다음 곡): 자동 재생 추천곡을 붙여 새 큐를 돌려준다. 안 붙으면 null (멈춘다) */
+  queueEnd?(): Promise<QueueState | null>
 }
 
 function isAppleWebKit(): boolean {
@@ -287,6 +289,7 @@ export class PlayerEngine {
     const qi = this.#queueIndex(latest, this.#pos)
     if (qi >= 0 && qi + 1 < latest.items.length) this.jumpTo(qi + 1)
     else if (qi >= 0 && this.#repeat === 'all') this.jumpTo(0) // 큐 끝 → 처음으로
+    else if (qi >= 0 && this.#repeat === 'off') this.#continueAtEnd(qi, false) // 큐 끝 → 추천곡 (자동 재생)
   }
 
   prev() {
@@ -575,9 +578,64 @@ export class PlayerEngine {
         this.#wantPlay = true
         return this.#waitFor(qi + 1, latest)
       }
+      // 큐 끝: 자동 재생이 켜져 있으면 추천곡을 받아 이어서
+      if (qi >= 0 && this.#repeat === 'off') return this.#continueAtEnd(qi, true)
     }
     this.#wantPlay = false
     this.#setCurrent(null) // 큐 끝: 마지막 곡 기록
+  }
+
+  #extendingAtEnd = false
+  /** 다음 곡을 눌러 추천곡을 받는 사이 지금 곡이 끝남: 받아 와서 붙은 게 없으면 멈춘다 */
+  #endedWhileExtending = false
+  /**
+   * 큐 끝(다 들음 ended · 마지막 곡에서 다음 곡): 서버에 추천곡을 붙여 달라고 하고, 지금 곡 뒤에 곡이 생기면 그 곡으로.
+   * 곡이 바뀔 때 미리 붙여 두지만 그 요청이 실패했거나 자동 재생을 나중에 켰으면 여기서 받아 온다.
+   * 붙은 게 없으면(자동 재생 끔·요청 실패): 다 들은 거면 멈추고, 다음 곡을 누른 거면 지금 곡을 그대로 둔다
+   */
+  #continueAtEnd(qi: number, ended: boolean) {
+    if (this.#extendingAtEnd) {
+      if (ended) this.#endedWhileExtending = true
+      return
+    }
+    this.#endedWhileExtending = false
+    const stop = () => {
+      this.emit({ waiting: false })
+      if (!ended) return
+      this.#wantPlay = false
+      this.#setCurrent(null) // 큐 끝: 마지막 곡 기록
+    }
+    if (!this.hooks.queueEnd) return stop()
+    this.#extendingAtEnd = true
+    const track = this.#current?.trackId
+    if (ended) this.#wantPlay = true
+    this.emit({ waiting: true })
+    void this.hooks
+      .queueEnd()
+      .catch(() => null)
+      .then((r) => {
+        this.#extendingAtEnd = false
+        if (this.#endedWhileExtending) ended = true
+        this.#endedWhileExtending = false
+        // 그새 다른 곡을 골랐으면 그쪽이 맞다 (기다림 표시도 그쪽이 정한다)
+        if (this.#current?.trackId !== track) return
+        // 이전 요청의 응답만 잃어버렸어도(서버엔 붙음) 다시 물으면 added 0이다: 붙은 수가 아니라 뒤에 곡이 있는지로 본다
+        const latest = this.#latest
+        const state = r && (!latest || r.version >= latest.version) ? r : latest
+        // 지금 곡이 없으면(큐 끝에서 멈춤) 받은 자리 그대로
+        const i = !state ? -1 : track !== undefined ? queueIndexOf(state, track, qi) : qi < state.items.length ? qi : -1
+        if (state && i >= 0 && i + 1 < state.items.length) {
+          if (!ended || this.#wantPlay) return this.setQueue(state, { play: true, startIndex: i + 1 })
+          // 기다리는 사이 멈춤을 눌렀으면 다음 곡에 멈춘 채로
+          const p = streamPos(state, i + 1)
+          if (p >= 0) {
+            this.#latest = state
+            return this.#load(state, p, 0, false)
+          }
+        }
+        if (r && (!latest || r.version > latest.version)) this.setQueue(r)
+        stop()
+      })
   }
 
   #seekStream(t: number) {

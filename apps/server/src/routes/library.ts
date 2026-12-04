@@ -17,17 +17,17 @@ import {
 } from '../library/library.ts'
 import { ensureTracks } from '../library/tracks.ts'
 import { queueFor, setTracks } from '../queue/service.ts'
-import { Id, ItunesIds, num, denyAnonymous } from './common.ts'
+import { Id, ItunesIds, Key, num, denyAnonymous } from './common.ts'
 
 export const libraryRoutes = new Elysia({ prefix: '/api' }).use(identity).onBeforeHandle(denyAnonymous)
   // ---- 좋아요
   .get('/likes', ({ user }) => likedTracks(user!))
   .get('/likes/ids', ({ user }) => likedItunesIds(user!))
   .put('/likes/:itunesId', async ({ user, params }) => ({ ok: await setLike(user!, num(params.itunesId), true) }), {
-    params: t.Object({ itunesId: Id }),
+    params: t.Object({ itunesId: Key }),
   })
   .delete('/likes/:itunesId', async ({ user, params }) => ({ ok: await setLike(user!, num(params.itunesId), false) }), {
-    params: t.Object({ itunesId: Id }),
+    params: t.Object({ itunesId: Key }),
   })
 
   // ---- 플레이리스트

@@ -88,7 +88,7 @@ export function Sidebar(p: { inert?: boolean }) {
  */
 export function TabBar(p: { inert?: boolean }) {
   return (
-    <nav class="pb-safe grid grid-cols-4 border-t border-line bg-bg/90 backdrop-blur-xl md:hidden" aria-label="탭" inert={p.inert || undefined}>
+    <nav class="pb-safe calm-when-sheet grid grid-cols-4 border-t border-line bg-bg/90 backdrop-blur-xl md:hidden" aria-label="탭" inert={p.inert || undefined}>
       <For each={NAV}>
         {(n) => (
           <Link

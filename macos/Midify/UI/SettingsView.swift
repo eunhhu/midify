@@ -70,6 +70,14 @@ struct SettingsView: View {
                 }
             }
 
+            Section("검색") {
+                Toggle(isOn: Binding(get: { store.youtubeSource }, set: { v in Task { await store.setYoutubeSource(v) } })) {
+                    Text("YouTube 소스 사용")
+                    Text("검색에 YouTube 영상도 곡으로 섞어 보여줘요. iTunes에 없는 곡도 듣고 담을 수 있어요. 목록엔 YouTube 뱃지가 붙고, 이름은 영상 제목에서 와요")
+                }
+                .accessibilityIdentifier("settings-youtube")
+            }
+
             Section("메뉴 막대") {
                 Toggle(isOn: Binding(get: { store.liveMenuBar }, set: { store.liveMenuBar = $0 })) {
                     Text("메뉴 막대에 곡 정보")

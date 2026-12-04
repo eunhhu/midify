@@ -18,7 +18,10 @@ export function denyAnonymous({ user }: { user: unknown }) {
  */
 export const Id = t.String({ pattern: '^[0-9]{1,12}$' })
 export const num = (s: string) => Number.parseInt(s, 10)
-export const ItunesIds = t.Array(t.Integer({ minimum: 1 }), { minItems: 1, maxItems: 500 })
+/** 곡 키 목록: iTunes id(양수) 또는 YouTube 곡의 -trackId(음수). library/tracks.ts 참고 */
+export const ItunesIds = t.Array(t.Integer(), { minItems: 1, maxItems: 500 })
+/** 경로의 곡 키 (음수 = YouTube 곡) */
+export const Key = t.String({ pattern: '^-?[0-9]{1,12}$' })
 
 /** 관리자 전용 묶음: .onBeforeHandle(denyAnonymous).onBeforeHandle(denyNonAdmin) */
 export function denyNonAdmin({ user }: { user: { isAdmin: boolean } | null }) {

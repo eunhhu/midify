@@ -6,7 +6,7 @@ struct HomeView: View {
     @State private var home = Remote<Home>("home")
 
     var body: some View {
-        ScrollView {
+        PageScroll {
             VStack(alignment: .leading, spacing: 36) {
                 header
 

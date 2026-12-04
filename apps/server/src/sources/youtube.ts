@@ -11,7 +11,7 @@ import { Writable } from 'node:stream'
 import vm from 'node:vm'
 import { Innertube, Log, Platform, UniversalCache, YTNodes, type Types } from 'youtubei.js'
 import { env } from '../env.ts'
-import type { Candidate } from '../match/score.ts'
+import { channelArtist, thumbnailOf, VIDEO_ID, type VideoResult } from './youtube-song.ts'
 
 // YouTube 응답 형식이 라이브러리보다 앞서 바뀌면 파서 경고가 로그를 뒤덮는다. 에러만 남긴다.
 Log.setLevel(Log.Level.ERROR)
@@ -25,7 +25,7 @@ Platform.shim.eval = (data: Types.BuildScriptResult, args: Record<string, Types.
   return vm.runInNewContext(`${data.output}\n;${call}`, {}, { timeout: 5000 })
 }
 
-export const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
+export { VIDEO_ID }
 export const AUDIO_ITAG = 140
 
 type Client = NonNullable<Types.InnerTubeClient>
@@ -42,9 +42,6 @@ export const yt = () =>
     cache: new UniversalCache(true, join(env.mediaDir, 'cache', 'youtubei')),
   }))
 
-/** "BIBI - Topic" → "BIBI" */
-const channelArtist = (name: string) => name.replace(/\s*-\s*Topic$/i, '').replace(/\s*(VEVO|Official)$/i, '').trim()
-
 const clock = (s: string | undefined) => {
   if (!s || !/^\d+(:\d{2}){1,2}$/.test(s)) return null
   return s.split(':').reduce((acc, p) => acc * 60 + Number(p), 0)
@@ -54,7 +51,7 @@ const clock = (s: string | undefined) => {
  * 새 레이아웃(LockupView, view-model 기반) → 후보. 같은 검색이라도 세션에 따라
  * 예전 Video 노드 대신 이걸로 온다(2026-12). 필드가 자주 바뀌어 방어적으로 읽는다.
  */
-function fromLockup(node: YTNodes.LockupView): Candidate | null {
+function fromLockup(node: YTNodes.LockupView): VideoResult | null {
   if (node.content_type !== 'VIDEO' || !node.content_id || !VIDEO_ID.test(node.content_id)) return null
   // biome-ignore lint: 라이브러리 타입보다 응답이 앞서 바뀌는 부분이라 any로 읽는다
   const meta = node.metadata as any
@@ -62,20 +59,22 @@ function fromLockup(node: YTNodes.LockupView): Candidate | null {
   if (!title) return null
   const part = meta?.metadata?.metadata_rows?.[0]?.metadata_parts?.[0]
   const channel: string = part?.text?.toString?.() ?? part?.avatar_stack?.text?.toString?.() ?? ''
-  const badges = JSON.stringify(node.content_image ?? {}).match(/"text":"(\d+(?::\d{2}){1,2})"/)
+  const image = JSON.stringify(node.content_image ?? {})
+  const badges = image.match(/"text":"(\d+(?::\d{2}){1,2})"/)
   return {
     videoId: node.content_id,
     title,
     artists: channel ? [channelArtist(channel)] : [],
     channel,
     durationSec: clock(badges?.[1]),
+    thumbnail: thumbnailOf(node.content_id, image.match(/"url":"(https:\/\/i\d?\.ytimg\.com\/[^"]+)"/)?.[1]),
   }
 }
 
-export async function searchVideos(query: string): Promise<Candidate[]> {
+export async function searchVideos(query: string): Promise<VideoResult[]> {
   // type:'video' 필터를 걸면 결과가 비는 경우가 있어(2026-12) 필터 없이 검색한다
   const res = await (await yt()).search(query)
-  const out: Candidate[] = []
+  const out: VideoResult[] = []
   for (const node of res.results ?? []) {
     if (node.is(YTNodes.Video)) {
       const channel = node.author?.name ?? ''
@@ -85,6 +84,9 @@ export async function searchVideos(query: string): Promise<Candidate[]> {
         artists: channel ? [channelArtist(channel)] : [],
         channel,
         durationSec: node.duration?.seconds ?? null,
+        thumbnail: thumbnailOf(node.video_id, node.thumbnails?.[0]?.url),
+        // 노래방 업체 음원은 제목이 'Supernova (By aespa)'뿐이고 설명란에만 'ZZang KARAOKE'가 있다 (match/score.ts)
+        snippet: node.description.slice(0, 300) || null,
       })
     } else if (node.is(YTNodes.LockupView)) {
       const c = fromLockup(node)

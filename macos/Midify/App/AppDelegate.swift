@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Self.statusItem = StatusItemController(store: store)
         Self.island = IslandController(store: store)
         store.updater.start()
+        Self.installTextFieldManners()
 
         let nc = NotificationCenter.default
         nc.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
@@ -56,6 +57,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateCancel
         }
         return .terminateNow
+    }
+
+    // MARK: - 입력칸 예절
+
+    /// 글자를 입력하는 중엔 앱 단축키보다 입력칸이 먼저, 입력칸 밖을 누르면 입력칸에서 빠진다.
+    /// - 화살표·Home/End·Page·스페이스는 입력칸으로 바로 보낸다: ⌘← 는 줄 맨 앞으로 (이전 곡 X), 스페이스는 띄어쓰기 (재생 X)
+    /// - 그 밖의 재생·이동 메뉴 단축키(⌘S ⌘R ⌘L ⌘1 …)는 입력 중엔 먹지 않는다. 편집(⌘A C V X Z)·창·설정·도움말은 그대로
+    /// - AppKit은 빈 곳·버튼을 눌러도 입력칸 포커스를 그대로 둬서 Esc로만 빠져나올 수 있었다
+    private static func installTextFieldManners() {
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { e in
+            // 모니터는 메인 스레드에서 불린다. NSEvent는 Sendable이 아니라 넘기는 것만 표시하고, 돌려받는 건 통과 여부
+            nonisolated(unsafe) let ev = e
+            let pass = MainActor.assumeIsolated { textFieldManners(ev) }
+            return pass ? e : nil
+        }
+    }
+
+    /// 지금 글자를 입력받고 있는 칸 (SwiftUI TextField의 필드 편집기도 NSTextView)
+    private static func editingText(in w: NSWindow?) -> NSTextView? {
+        guard let tv = w?.firstResponder as? NSTextView, tv.isEditable else { return nil }
+        return tv
+    }
+
+    /// ← → ↓ ↑ · Home End PageUp PageDown · Space
+    private static let textKeys: Set<UInt16> = [123, 124, 125, 126, 115, 119, 116, 121, 49]
+
+    /// 이 이벤트를 원래대로 흘려보낼지 (false = 여기서 끝)
+    private static func textFieldManners(_ e: NSEvent) -> Bool {
+        guard let w = e.window, let tv = editingText(in: w) else { return true }
+        let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
+        switch e.type {
+        case .keyDown:
+            if textKeys.contains(e.keyCode) && !mods.contains(.control) {
+                tv.keyDown(with: e)
+                return false
+            }
+            if mods.contains(.command) && isPlayerShortcut(e, mods: mods) { return false }
+            return true
+        case .leftMouseDown:
+            // 필드 편집기는 그 입력칸(NSTextField) 안에 떠 있다: 그 칸 안을 누른 건 커서 옮기기
+            let field: NSView = (tv.isFieldEditor ? tv.delegate as? NSView : nil) ?? tv
+            if field.bounds.contains(field.convert(e.locationInWindow, from: nil)) { return true }
+            // 다른 입력칸을 누른 거면 그쪽이 포커스를 가져간다
+            if let hit = w.contentView?.hitTest(e.locationInWindow), hit is NSTextView || hit is NSTextField || hit.superview is NSTextField {
+                return true
+            }
+            w.makeFirstResponder(nil)
+            return true
+        default:
+            return true
+        }
+    }
+
+    /// 앱의 '재생' · '이동' 메뉴에 걸린 단축키인지 (메뉴에서 바로 읽어 단축키를 바꿔도 따라간다)
+    private static func isPlayerShortcut(_ e: NSEvent, mods: NSEvent.ModifierFlags) -> Bool {
+        guard let key = e.charactersIgnoringModifiers?.lowercased(), !key.isEmpty else { return false }
+        for title in ["재생", "이동"] {
+            guard let menu = NSApp.mainMenu?.item(withTitle: title)?.submenu else { continue }
+            for item in menu.items where !item.keyEquivalent.isEmpty {
+                let itemMods = item.keyEquivalentModifierMask.intersection([.command, .option, .control, .shift])
+                if item.keyEquivalent.lowercased() == key && itemMods == mods { return true }
+            }
+        }
+        return false
     }
 
     /// 알림이 가리키는 창 (알림 자체는 메인 액터로 넘길 수 없어 식별자만 꺼낸다)

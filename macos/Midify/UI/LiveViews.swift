@@ -97,22 +97,7 @@ struct NowPlayingCard: View {
                         PrepSteps(status: e.preparingStatus, compact: true)
                     }
                 } else {
-                    VStack(spacing: 4) {
-                        GeometryReader { g in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.white.opacity(0.1))
-                                Capsule().fill(LinearGradient(colors: [Theme.accentStrong, Theme.accent], startPoint: .leading, endPoint: .trailing))
-                                    .frame(width: g.size.width * e.progress)
-                            }
-                        }
-                        .frame(height: 3)
-                        HStack {
-                            Text(fmtTime(e.position))
-                            Spacer()
-                            Text("-" + fmtTime(max(0, e.duration - e.position)))
-                        }
-                        .font(.pd(10).monospacedDigit()).foregroundStyle(Theme.faint)
-                    }
+                    CardProgress()
                 }
             }
             .padding(10)
@@ -132,6 +117,33 @@ struct NowPlayingCard: View {
             .pressable("지금 재생 중: \(item.title), \(item.artist)", value: e.waiting ? "곡을 준비하는 중" : e.isPlaying ? "재생 중" : "일시정지됨",
                        hint: "크게 보기", radius: 12) { store.showNow = true }
             .accessibilityIdentifier("sidebar-now-playing")
+        }
+    }
+}
+
+/// 카드의 진행 막대 · 시간. 재생 위치를 읽는 건 여기뿐이라, 초가 바뀔 때 이것만 다시 그린다
+/// (카드 본문에서 읽으면 창이 열려 있는 내내 아트 번짐 배경까지 초당 4번 다시 그렸다)
+private struct CardProgress: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let e = store.engine
+        let at = Double(e.wholeSecond)
+        VStack(spacing: 4) {
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.1))
+                    Capsule().fill(LinearGradient(colors: [Theme.accentStrong, Theme.accent], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: g.size.width * (e.duration > 0 ? min(1, max(0, at / e.duration)) : 0))
+                }
+            }
+            .frame(height: 3)
+            HStack {
+                Text(fmtTime(at))
+                Spacer()
+                Text("-" + fmtTime(max(0, e.duration - at)))
+            }
+            .font(.pd(10).monospacedDigit()).foregroundStyle(Theme.faint)
         }
     }
 }

@@ -170,8 +170,10 @@ export async function refreshOnce(now = Date.now()): Promise<RefreshResult> {
     await db
       .select({ trackId: assets.trackId })
       .from(assets)
+      .innerJoin(tracks, eq(tracks.id, assets.trackId))
       .leftJoin(sources, eq(sources.trackId, assets.trackId))
-      .where(and(eq(assets.status, 'failed'), isNull(sources.trackId)))
+      // YouTube 곡은 찾는 곡이 아니다 (영상이 정해져 있다)
+      .where(and(eq(assets.status, 'failed'), isNull(sources.trackId), eq(tracks.source, 'itunes')))
   )
     .map((r) => r.trackId)
     .filter((id) => !triedMissing.has(id) && !isDeferred(id))

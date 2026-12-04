@@ -121,7 +121,7 @@ struct PlayButton: View {
     var icon: CGFloat = 16
     var body: some View {
         let e = store.engine
-        let loading = e.waiting || (e.buffering && e.isPlaying)
+        let loading = store.starting != nil || e.waiting || (e.buffering && e.isPlaying)
         Button { e.togglePlay() } label: {
             ZStack {
                 Circle().fill(Theme.fg)
@@ -236,6 +236,12 @@ struct Subline: View {
                 Text("곡을 준비하는 중")
             }
             .font(.pd(size)).foregroundStyle(Theme.accent)
+        } else if let item = e.currentItem, item.isYoutube {
+            // YouTube 곡: 아티스트 화면이 없다 → 뱃지 + 글자
+            HStack(spacing: 6) {
+                YoutubeBadge()
+                Text(item.artist).font(.pd(size)).foregroundStyle(Theme.dim).lineLimit(1)
+            }
         } else if linked, let item = e.currentItem {
             ArtistLink(item.artist, color: Theme.dim) { Task { await store.openArtist(item.itunesId) } }
                 .font(.pd(size)).lineLimit(1)

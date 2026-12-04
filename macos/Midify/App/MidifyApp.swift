@@ -86,7 +86,9 @@ struct AppCommands: Commands {
             SettingsLink { Text("설정…") }.keyboardShortcut(",", modifiers: .command)
         }
         CommandGroup(replacing: .help) {
+            // 같은 키로 열고 닫는다 (열려 있을 땐 도움말 창 안의 ⌘/ 가 먼저 받아 닫는다)
             Button("키보드 단축키") {
+                if store.showShortcuts { return store.showShortcuts = false }
                 store.showMainWindow()
                 store.showShortcuts = true
             }

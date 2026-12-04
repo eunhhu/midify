@@ -151,6 +151,14 @@ export async function setAutoplay(on: boolean) {
   await updateMe({ settings: { autoplay: on } })
 }
 
+/**
+ * 유튜브 소스 사용: 검색에 YouTube 영상도 곡으로 섞는다 (서버가 이 설정을 보고 검색 결과를 만든다: library/search.ts).
+ * 낙관적으로 먼저 바꾸지 않는다: 검색 캐시 키가 이 값이라, 저장되기 전에 다시 검색하면 예전 결과가 새 키로 남는다
+ */
+export async function setYoutubeSource(on: boolean) {
+  await updateMe({ settings: { youtube: on } })
+}
+
 export async function updateMe(patch: { name?: string; settings?: Partial<UserSettings> }) {
   try {
     const next = await unwrap(api.me.patch(patch as never))

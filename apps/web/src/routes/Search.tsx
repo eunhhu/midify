@@ -16,6 +16,7 @@ import { ErrorNote } from '../components/Shelf.tsx'
 import { TrackList, TrackListSkeleton } from '../components/TrackRow.tsx'
 import { api, ApiError, unwrap } from '../lib/api.ts'
 import { warmArt } from '../components/Artwork.tsx'
+import { me } from '../lib/library.ts'
 import { createQ, queryClient } from '../lib/query.ts'
 import { playTracks } from '../lib/queue.ts'
 import { onPrefetch } from '../lib/tabs.ts'
@@ -30,8 +31,9 @@ let lastText: string = (() => {
     return ''
   }
 })()
+/** 설정 '유튜브 소스 사용'에 따라 결과가 달라지므로 키에 넣는다 (켜고 끄면 바로 다시 검색) */
 const searchQuery = (q: string) => ({
-  queryKey: ['search', q],
+  queryKey: ['search', q, !!me()?.settings.youtube] as const,
   queryFn: ({ signal }: { signal: AbortSignal }) => unwrap(api.search.get({ query: { q }, fetch: { signal } })),
   staleTime: 10 * 60_000,
 })
@@ -119,7 +121,7 @@ export function SearchPage() {
     <div class="pb-8" data-tab="/search">
       {/* 떠 있는 반투명 검색창: 결과가 뒤로 흐리게 지나간다. 위쪽은 살짝 어둡게 번져 글자가 겹쳐 보이지 않게 */}
       <div class="pointer-events-none sticky top-0 z-10 bg-gradient-to-b from-bg/90 via-bg/60 to-transparent px-3 pt-3 pb-5 md:px-8 md:pt-6">
-        <label class="pointer-events-auto flex items-center gap-3 rounded-full border border-white/[0.08] bg-raise/70 px-4 shadow-lg shadow-black/40 ring-accent/60 backdrop-blur-xl backdrop-saturate-150 transition focus-within:bg-raise/85 focus-within:ring-2">
+        <label class="calm-when-sheet pointer-events-auto flex items-center gap-3 rounded-full border border-white/[0.08] bg-raise/70 px-4 shadow-lg shadow-black/40 ring-accent/60 backdrop-blur-xl backdrop-saturate-150 transition focus-within:bg-raise/85 focus-within:ring-2">
           <Show when={busy()} fallback={<SearchIcon class="size-5 shrink-0 text-dim" />}>
             <LoaderCircle class="size-5 shrink-0 animate-spin text-accent" />
           </Show>

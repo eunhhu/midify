@@ -28,7 +28,7 @@ interface RssSong {
   genres?: { name: string }[]
 }
 
-type Stored = { at: number; entries: Omit<ChartEntry, 'trackId' | 'status'>[] }
+type Stored = { at: number; entries: Omit<ChartEntry, 'trackId' | 'status' | 'source'>[] }
 
 /** 1시간마다 새로 받되, 실패하면 마지막으로 받은 것을 쓴다 (RSS가 가끔 502·타임아웃). 디스크에도 둬서 재시작해도 남음 */
 const FRESH_MS = 60 * 60_000
@@ -116,6 +116,6 @@ export async function chart(
   return {
     country,
     updatedAt: new Date(at).toISOString(),
-    entries: slice.map((e, i) => ({ ...e, trackId: known[i]!.trackId, status: known[i]!.status })),
+    entries: slice.map((e, i) => ({ ...e, trackId: known[i]!.trackId, source: 'itunes' as const, status: known[i]!.status })),
   }
 }

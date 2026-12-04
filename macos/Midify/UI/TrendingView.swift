@@ -8,7 +8,7 @@ struct TrendingView: View {
     private var countryCode: String { store.chartCountry ?? store.me?.settings.chartCountry ?? "kr" }
 
     var body: some View {
-        ScrollView {
+        PageScroll {
             VStack(alignment: .leading, spacing: 0) {
                 PageTitle("트렌딩", sub: "Apple Music 국가별 많이 재생된 곡")
 

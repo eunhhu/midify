@@ -5,8 +5,10 @@ import { createSignal, For, type JSX, onCleanup, onMount, Show } from 'solid-js'
 import { Motion } from 'solid-motionone'
 import { longPress } from '../lib/gestures.ts'
 import { fx, scrollGlide } from '../lib/motion.ts'
+import { keepShelf, recallShelf } from '../lib/tabs.ts'
 import { player } from '../player/store.ts'
 import { Artwork } from './Artwork.tsx'
+import { fromYoutube, YoutubeBadge } from './SourceBadge.tsx'
 import { Eq, type Track, trackMenu } from './TrackRow.tsx'
 import { openMenu } from './Menu.tsx'
 import { UpButton } from './UpButton.tsx'
@@ -17,8 +19,21 @@ import { UpButton } from './UpButton.tsx'
 export function Shelf(p: { title: string; sub?: string; action?: JSX.Element; children: JSX.Element }) {
   let row!: HTMLDivElement
   const [edge, setEdge] = createSignal({ start: true, end: true })
+  // 넘겨 둔 자리: 뒤로·탭으로 돌아왔으면 그대로 (lib/tabs.ts). 새로 들어왔으면 처음부터.
+  // 그리는 동안 읽는다 (마운트 뒤엔 화면 바뀜 처리가 끝나 '돌아온 것'인지 모른다)
+  const left = recallShelf(p.title)
+  const path = location.pathname
   const update = () => setEdge({ start: row.scrollLeft <= 4, end: row.scrollLeft + row.clientWidth >= row.scrollWidth - 4 })
   onMount(() => {
+    // 막 붙은 줄은 아직 폭이 없어 맞춰지지 않는다 → 맞을 때까지 몇 프레임 (본문 스크롤 되살리기와 같이 0.6초까지)
+    if (left > 0) {
+      const until = performance.now() + 600
+      const apply = () => {
+        row.scrollLeft = left
+        if (Math.abs(row.scrollLeft - left) > 1 && performance.now() < until) requestAnimationFrame(apply)
+      }
+      apply()
+    }
     update()
     // 카드가 나중에 채워지거나 창 크기가 바뀌면 다시
     const ro = new ResizeObserver(update)
@@ -60,7 +75,14 @@ export function Shelf(p: { title: string; sub?: string; action?: JSX.Element; ch
           </Show>
         </div>
       </div>
-      <div ref={row} onScroll={update} class="no-scrollbar flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 md:scroll-px-8 md:gap-4 md:px-8">
+      <div
+        ref={row}
+        onScroll={() => {
+          if (!row.isConnected) return // 화면을 떠나며 떼어진 뒤에 온 이벤트 (위치가 0으로 읽힌다)
+          update()
+          keepShelf(p.title, row.scrollLeft, path)
+        }}
+        class="no-scrollbar flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 md:scroll-px-8 md:gap-4 md:px-8">
         {p.children}
       </div>
     </Motion.section>
@@ -84,16 +106,21 @@ export function TrackCard(p: { track: Track; onPlay: () => void; badge?: string 
           <Play class="size-4 translate-x-px" fill="currentColor" />
         </div>
         <Show when={active()}>
-          <div class="absolute top-2 left-2 grid size-7 place-items-center rounded-full bg-black/60 text-accent backdrop-blur">
+          <div class="absolute top-2 left-2 grid size-7 place-items-center rounded-full bg-black/70 text-accent">
             <Eq paused={player.paused} />
           </div>
         </Show>
         <Show when={p.badge}>
-          <div class="absolute top-2 right-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white/90 backdrop-blur">{p.badge}</div>
+          <div class="absolute top-2 right-2 rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-medium text-white/90">{p.badge}</div>
         </Show>
       </div>
       <div class={`mt-2 truncate text-sm font-medium ${active() ? 'text-accent' : ''}`}>{p.track.title}</div>
-      <div class="truncate text-[13px] text-dim">{p.track.artist}</div>
+      <div class="flex min-w-0 items-center gap-1.5 text-[13px] text-dim">
+        <Show when={fromYoutube(p.track)}>
+          <YoutubeBadge />
+        </Show>
+        <span class="truncate">{p.track.artist}</span>
+      </div>
     </div>
   )
 }

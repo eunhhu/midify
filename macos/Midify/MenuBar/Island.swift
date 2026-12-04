@@ -23,6 +23,10 @@ final class IslandController {
     private let panel: IslandPanel
     private var lastTrack: Int?
     private var collapseTask: Task<Void, Never>?
+    /// 마우스가 섬 위에 있는 동안 진짜 마우스 자리를 지켜본다 (hoverWatch)
+    private var hoverTask: Task<Void, Never>?
+    /// 섬이 가 있을(펼쳐지는 중이면 다 펼쳐질) 자리
+    private var targetFrame: NSRect = .zero
     private var screenObserver: Any?
 
     static let wing: CGFloat = 44
@@ -114,19 +118,35 @@ final class IslandController {
         }
     }
 
+    /// 마우스가 들어오면 펼치고, 나갔는지는 진짜 마우스 자리로 판단한다.
+    /// 추적 영역(mouseExited)은 섬이 아래로 커지는 동안 작은 크기에 머물러 있어서, 펼치자마자 버튼 쪽으로 조금만 내려가도
+    /// '나갔다'가 와서 다시 접혀 버렸다. 그래서 나감 알림은 무시하고, 펼쳐질 자리(+ 여유) 밖에 0.35초 넘게 있으면 접는다
     private func hoverChanged(_ inside: Bool) {
-        guard inside != model.hovering else { return }
-        if inside {
-            collapseTask?.cancel()
-            model.hovering = true
-        } else {
-            // 가장자리에서 살짝 벗어난 건 봐준다
-            collapseTask?.cancel()
-            collapseTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled else { return }
-                self?.model.hovering = false
+        guard inside else { return }
+        if !model.hovering { model.hovering = true }
+        hoverWatch()
+    }
+
+    private func hoverWatch() {
+        guard hoverTask == nil else { return }
+        hoverTask = Task { [weak self] in
+            var outsideSince: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(80))
+                guard let self else { return }
+                let zone = self.targetFrame.insetBy(dx: -14, dy: -14)
+                if zone.contains(NSEvent.mouseLocation) {
+                    outsideSince = nil
+                    continue
+                }
+                let since = outsideSince ?? Date()
+                outsideSince = since
+                if Date().timeIntervalSince(since) >= 0.35 {
+                    self.model.hovering = false
+                    break
+                }
             }
+            self?.hoverTask = nil
         }
     }
 
@@ -141,6 +161,7 @@ final class IslandController {
             ? CGSize(width: max(Self.expandedWidth, n.width + Self.wing * 2), height: n.height + Self.expandedExtra)
             : CGSize(width: n.width + Self.wing * 2, height: n.height)
         let frame = NSRect(x: s.frame.midX - size.width / 2, y: s.frame.maxY - size.height, width: size.width, height: size.height)
+        targetFrame = frame
         if !panel.isVisible { panel.setFrame(frame, display: true); panel.orderFrontRegardless() }
         if animated && panel.frame != frame {
             NSAnimationContext.runAnimationGroup { ctx in

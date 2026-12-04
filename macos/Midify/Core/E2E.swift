@@ -8,11 +8,13 @@ import MediaPlayer
 ///   MIDIFY_E2E_SHOTS=<dir>   → shot:이름 단계가 창을 PNG로 저장할 곳
 ///   MIDIFY_E2E_SCRIPT="..."  → 쉼표로 이은 동작을 차례로 실행
 ///     재생: play · pause · next · prev · jump:큐인덱스 · seekend:남길초 · wait:초 · waitplay:초(재생될 때까지)
-///           shuffle:on|off · repeat:off|all|one · autoplay:on|off · waitnext:초(지금 곡이 바뀔 때까지)
+///           shuffle:on|off · repeat:off|all|one · autoplay:on|off · youtube:on|off(YouTube 소스 사용) · waitnext:초(지금 곡이 바뀔 때까지)
 ///     화면: nav:home|search|trending|library|liked|settings|queue|now|playlist:ID · panel:queue|lyrics|none · shot:이름
 ///     동작: search:검색어 · playresult:N(검색 결과 N번째) · playall:N(검색 결과 전체를 큐로, N번째부터) · playids:iTunesID;iTunesID… · like · mkpl:이름(지금 곡으로) · addpl:이름 · playpl:이름 · next+:N(검색 결과 N번째를 다음에)
 ///           qmove:from;to(큐 인덱스) · rmq:N(큐에서 빼기) · clearq · undo(편집 › 실행 취소) · undotoast(알림의 되돌리기) · volume:0~1 · mute
 ///           artistof:N · albumof:N(지금 큐 N번째 곡의 아티스트·앨범 화면) · plmove:이름;from;to · rmpl:이름;N
+///           artist:ID · album:ID(그 화면으로) · back · scroll:Y(본문 세로) · shelf:제목;X(선반 가로) · expand(아티스트 '모두 보기')
+///           closewin · openwin(메인 창 닫기·다시 열기)
 ///           user:아이디 · login:아이디(비밀번호는 MIDIFY_E2E_PASSWORD — 로그에 안 남게) · logout · quit
 @MainActor
 enum E2E {
@@ -49,12 +51,25 @@ enum E2E {
 
     private static var lastSearch: [Track] = []
 
+    /// 지금 화면이 맡겨 두는 손잡이 (PageScroll·Shelf·ArtistView). 보이는 화면 것만 남는다
+    static var scrollPage: ((CGFloat) -> Void)?
+    static var scrollShelf: [String: (CGFloat) -> Void] = [:]
+    static var expand: (() -> Void)?
+    /// 실제로 보이는 위치 (기억한 값이 아니라): 되살리기가 정말 옮겼는지 본다
+    static var liveY: CGFloat = 0
+    static var liveShelves: [String: CGFloat] = [:]
+
     private static func run(_ step: String, _ s: AppStore) async {
         let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
         let name = parts.first ?? ""
         let arg = parts.count > 1 ? parts[1] : ""
         let num = Double(arg) ?? 0
         let e = s.engine
+        // 화면을 옮기면 다음 화면의 값만 보이게 (떠난 화면의 값이 남아 있으면 되살리기가 안 돼도 된 것처럼 보인다)
+        if ["artist", "album", "back", "nav", "search"].contains(name) {
+            liveY = 0
+            liveShelves = [:]
+        }
         switch name {
         case "wait": try? await Task.sleep(for: .seconds(num))
         case "waitplay":
@@ -73,6 +88,7 @@ enum E2E {
         case "shuffle": await s.setShuffle(arg == "on")
         case "repeat": await s.setRepeat(RepeatMode(rawValue: arg) ?? .off)
         case "autoplay": await s.setAutoplay(arg == "on")
+        case "youtube": await s.setYoutubeSource(arg == "on")
         case "nav":
             let routes: [String: Route] = ["home": .home, "search": .search, "trending": .trending, "library": .library, "liked": .liked, "queue": .queue, "admin": .admin]
             if arg == "now" { s.showNow = true } else if arg == "settings" { s.openSettingsWindow?() } else if arg.hasPrefix("playlist:"), let id = Int(arg.dropFirst(9)) { s.go(.playlist(id)) } else if let r = routes[arg] { s.go(r) }
@@ -119,7 +135,8 @@ enum E2E {
             s.searchText = arg
             s.go(.search)
             lastSearch = (try? await APIClient.current.search(arg)) ?? []
-            emit(["searchResults": lastSearch.count])
+            emit(["searchResults": lastSearch.count, "youtubeResults": lastSearch.filter(\.isYoutube).count,
+                  "firstYoutube": lastSearch.firstIndex(where: \.isYoutube) ?? -1])
         case "playresult":
             if let t = lastSearch[safe: Int(num)] { await s.playTracks([t.itunesId]) }
         case "playids":
@@ -144,6 +161,18 @@ enum E2E {
             if let pl = s.playlists.first(where: { $0.name == arg }), let id = e.currentItem?.itunesId { await s.addToPlaylist(pl, itunesIds: [id]) }
         case "playpl":
             if let pl = s.playlists.first(where: { $0.name == arg }) { await s.playPlaylist(pl.id) }
+        case "artist": if let id = Int(arg) { s.go(.artist(id)) }
+        case "album": if let id = Int(arg) { s.go(.album(id)) }
+        case "back": s.back()
+        case "scroll": scrollPage?(CGFloat(num))
+        case "shelf":
+            let a = arg.split(separator: ";").map(String.init)
+            if a.count == 2, let x = Double(a[1]) { scrollShelf[a[0]]?(CGFloat(x)) }
+        case "expand": expand?()
+        case "closewin": NSApp.windows.first(where: AppDelegate.isMainWindow)?.performClose(nil)
+        case "openwin":
+            liveY = 0
+            s.showMainWindow()
         case "user": await s.switchUser(arg)
         case "login":
             let err = await s.login(server: Settings.serverURL.absoluteString, username: arg, password: env["MIDIFY_E2E_PASSWORD"] ?? "")
@@ -185,6 +214,7 @@ enum E2E {
             "mainWindow": AppDelegate.mainWindowVisible, // 메인 창이 떠 있나 (창 다시 열기 점검)
             "dock": NSApp.activationPolicy() == .regular,
             "item": e.currentItem?.title ?? NSNull(),
+            "itemYoutube": e.currentItem?.isYoutube ?? false,
             "qi": qi,
             "qlen": e.latest?.items.count ?? 0,
             "ver": e.latest?.version ?? -1,
@@ -201,6 +231,12 @@ enum E2E {
             "npElapsed": ((info[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double ?? -1) * 10).rounded() / 10,
             "npState": center.playbackState == .playing ? "playing" : center.playbackState == .paused ? "paused" : "other",
             "route": "\(s.route)",
+            "depth": s.history.count,
+            "pageY": (s.pageMemory.scrollY * 10).rounded() / 10,
+            "liveY": (liveY * 10).rounded() / 10,
+            "liveShelves": liveShelves.mapValues { ($0 * 10).rounded() / 10 },
+            "shelves": s.pageMemory.shelves.mapValues { ($0 * 10).rounded() / 10 },
+            "flags": s.pageMemory.flags.sorted(),
             "user": s.me?.identity ?? NSNull(),
             "auth": s.needsLogin ? "login" : (s.authChecked ? "ok" : "checking"),
             "liked": s.likedIds.count,
@@ -214,7 +250,7 @@ enum E2E {
         ])
     }
 
-    private static func emit(_ obj: [String: Any]) {
+    static func emit(_ obj: [String: Any]) {
         var o = obj
         o["t"] = (Date().timeIntervalSince1970 * 10).rounded() / 10
         guard let data = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return }

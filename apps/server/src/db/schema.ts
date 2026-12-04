@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import {
   bigint,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -31,8 +32,10 @@ export interface UserSettings {
   chartCountry: string
   /** 반복: 큐 전체 / 한 곡. 재생은 클라이언트가 하고, 서버는 반복 중엔 자동 재생을 붙이지 않는다 */
   repeat: RepeatMode
+  /** 검색에 YouTube 영상도 곡으로 섞어 보여 준다 (iTunes 카탈로그에 없는 곡용). 기본 꺼짐 */
+  youtube: boolean
 }
-export const DEFAULT_SETTINGS: UserSettings = { autoplay: true, chartCountry: 'kr', repeat: 'off' }
+export const DEFAULT_SETTINGS: UserSettings = { autoplay: true, chartCountry: 'kr', repeat: 'off', youtube: false }
 
 /** 사용자. identity = 로그인 아이디 (관리자가 발급) 또는 개발용 쿠키 이름 */
 export const users = pgTable('users', {
@@ -80,23 +83,42 @@ export const loginLinks = pgTable(
   (t) => [index('login_links_user_idx').on(t.userId)],
 )
 
-/** iTunes 메타데이터 (정본) */
-export const tracks = pgTable('tracks', {
-  id: serial('id').primaryKey(),
-  itunesId: bigint('itunes_id', { mode: 'number' }).notNull().unique(),
-  artistId: bigint('artist_id', { mode: 'number' }),
-  title: text('title').notNull(),
-  artist: text('artist').notNull(),
-  album: text('album'),
-  genre: text('genre'),
-  durationMs: integer('duration_ms'),
-  artworkUrl: text('artwork_url'),
-  releaseDate: text('release_date'),
-  /** 카탈로그 스토어(US) 표기. 한글 ↔ 영문 매칭·가사 검색용 */
-  altTitle: text('alt_title'),
-  altArtist: text('alt_artist'),
-  createdAt: createdAt(),
-})
+/**
+ * 곡의 메타데이터 출처.
+ * - itunes: iTunes 카탈로그(정본). 음원은 YouTube에서 맞는 영상을 찾아 받는다 (match/)
+ * - youtube: YouTube 검색 결과 영상을 그대로 곡으로 (설정 '유튜브 소스 사용'). 매칭 없이 그 영상을 받는다
+ */
+export const trackSource = pgEnum('track_source', ['itunes', 'youtube'])
+export type TrackSource = (typeof trackSource.enumValues)[number]
+
+/** 곡 메타데이터. iTunes 곡은 itunesId, YouTube 곡은 videoId가 정체 */
+export const tracks = pgTable(
+  'tracks',
+  {
+    id: serial('id').primaryKey(),
+    source: trackSource('source').notNull().default('itunes'),
+    /** iTunes 곡만 (YouTube 곡은 null) */
+    itunesId: bigint('itunes_id', { mode: 'number' }).unique(),
+    /** YouTube 곡만: 이 영상이 곧 음원 (iTunes 곡의 음원 영상은 sources에) */
+    videoId: text('video_id').unique(),
+    artistId: bigint('artist_id', { mode: 'number' }),
+    title: text('title').notNull(),
+    artist: text('artist').notNull(),
+    album: text('album'),
+    genre: text('genre'),
+    durationMs: integer('duration_ms'),
+    artworkUrl: text('artwork_url'),
+    releaseDate: text('release_date'),
+    /** 카탈로그 스토어(US) 표기. 한글 ↔ 영문 매칭·가사 검색용 */
+    altTitle: text('alt_title'),
+    altArtist: text('alt_artist'),
+    createdAt: createdAt(),
+  },
+  () => [
+    // 출처마다 정체가 되는 칸이 있어야 한다
+    check('tracks_source_key', sql`(source = 'itunes' and itunes_id is not null) or (source = 'youtube' and video_id is not null)`),
+  ],
+)
 
 /** 트랙 → YouTube 영상 매핑 */
 export const sources = pgTable('sources', {

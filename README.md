@@ -4,6 +4,7 @@
 
 - **메타데이터 정본**: iTunes Search API (키 없음). 검색은 US 스토어, 표시명은 같은 id를 KR 스토어에서 lookup한 한글 표기
 - **음원**: YouTube → 서버가 받아서 HLS로 저장 (youtubei.js, 키·CLI 없음)
+- **YouTube 곡** (설정 'YouTube 소스 사용', 기본 꺼짐): 켜면 검색에 YouTube 영상도 곡으로 섞인다 (iTunes 두 곡마다 하나, iTunes에 있는 노래는 빼고). 영상 제목을 다듬어 이름으로, 썸네일을 아트로 쓰고 매칭 없이 그 영상을 받는다. 목록엔 `YouTube` 뱃지, 아티스트·앨범 화면은 없다. 큐·좋아요·플레이리스트엔 iTunes 곡과 똑같이 섞인다: 곡 키(API의 `itunesId` 칸)가 iTunes 곡은 iTunes id, YouTube 곡은 `-trackId`(음수) — 이미 깔린 맥 앱도 그대로 재생·좋아요가 된다 (`apps/server/src/library/search.ts`, `library/tracks.ts`, `sources/youtube-song.ts`)
 - **가사**: LRCLIB (키 없음)
 - **클라이언트**: 데스크톱 웹 + 폰·태블릿은 홈 화면 앱(PWA)으로만 + macOS 네이티브 앱 (웹과 같은 화면 전부 + 메뉴바·노치에 지금 곡을 실시간으로). 폰 브라우저 탭에서 열면 앱 대신 기기·브라우저(Safari·Chrome·삼성 인터넷·카카오톡 안 브라우저 …)에 맞춘 설치 안내가 뜬다 (`routes/Install.tsx`, 개발 서버에선 `?inbrowser`로 건너뜀)
 - **사용자별**: 큐·이어 듣기 위치·좋아요·플레이리스트·재생 기록·설정이 사람마다 따로. 계정은 관리자가 아이디·비밀번호를 발급 (가입 없음)

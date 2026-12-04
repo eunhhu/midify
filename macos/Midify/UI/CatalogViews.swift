@@ -7,16 +7,26 @@ struct ArtistView: View {
     @Environment(AppStore.self) private var store
     let id: Int
     @State private var page: Remote<ArtistPage>
-    /// 인기곡을 10곡 넘게 펼쳤음
-    @State private var all = false
+    /// 인기곡을 10곡 넘게 펼쳤음 (뒤로 돌아오면 그대로: 접혀 버리면 보던 자리가 없어진다)
+    @State private var all: Bool
+    private let memory: PageMemory
 
-    init(id: Int) {
+    init(id: Int, memory: PageMemory) {
         self.id = id
+        self.memory = memory
         _page = State(initialValue: Remote<ArtistPage>("artist:\(id)"))
+        _all = State(initialValue: memory.flags.contains(Self.allFlag))
+    }
+
+    private static let allFlag = "artist.all"
+
+    private func toggleAll() {
+        withAnimation(Motion.move(0.3)) { all.toggle() }
+        if all { memory.flags.insert(Self.allFlag) } else { memory.flags.remove(Self.allFlag) }
     }
 
     var body: some View {
-        ScrollView {
+        PageScroll {
             VStack(alignment: .leading, spacing: 0) {
                 if let e = page.error, page.data == nil {
                     ErrorNote(error: e) { Task { await load() } }.padding(.top, 64)
@@ -29,6 +39,7 @@ struct ArtistView: View {
             .padding(.bottom, 40)
         }
         .task { await load() } // 카탈로그는 자주 안 바뀐다: 열 때 한 번
+        .onAppear { if E2E.enabled { E2E.expand = toggleAll } }
     }
 
     private func load() async { await page.load { try await APIClient.current.artist(id) } }
@@ -50,9 +61,9 @@ struct ArtistView: View {
                     Task { await store.playTracks(ids, startAt: i) }
                 }
                 if a.songs.count > 10 {
-                    LinkButton(all ? "접기" : "\(a.songs.count)곡 모두 보기") { withAnimation(Motion.move(0.3)) { all.toggle() } }
-                        .padding(.horizontal, 8).padding(.top, 8)
-                        .accessibilityValue(all ? "펼쳐짐" : "접힘")
+                    LinkButton(all ? "접기" : "\(a.songs.count)곡 모두 보기", action: toggleAll)
+                    .padding(.horizontal, 8).padding(.top, 8)
+                    .accessibilityValue(all ? "펼쳐짐" : "접힘")
                 }
             }
             .padding(.horizontal, 24)
@@ -86,7 +97,7 @@ struct AlbumView: View {
     }
 
     var body: some View {
-        ScrollView {
+        PageScroll {
             VStack(alignment: .leading, spacing: 0) {
                 if let e = page.error, page.data == nil {
                     ErrorNote(error: e) { Task { await load() } }.padding(.top, 64)

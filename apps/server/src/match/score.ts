@@ -18,6 +18,8 @@ export interface Candidate {
   channel?: string | null
   album?: string | null
   durationSec?: number | null
+  /** 검색 결과의 설명란 앞부분. YouTube가 만든 음원이면 'Provided to YouTube by 레이블 · 제목 · 연주자 · 앨범 …' */
+  snippet?: string | null
 }
 
 export interface Scored {
@@ -52,7 +54,33 @@ const PENALTY = [
   '라이브', '커버', '반주', '노래방', '밴드', '무대', '직캠', '히든싱어', '비긴어게인', '불후의 명곡', '복면가왕',
   '오픈마이크', '교차편집', '연습', '쇼케이스', '페스티벌', '콘서트', '킬링보이스', '릴레이댄스',
   '엠카운트다운', '뮤직뱅크', '인기가요', '음악중심', '쇼챔피언', '더쇼', '미방분', '방송', '譜面',
+  // 공연 실황 ('DOME TOUR 2009 … IN TOKYO DOME': 팬이 올린 공연 영상이 원곡 없는 곡에서 68점으로 통과했다).
+  // 'ライブ'는 안 넣는다: 비ASCII는 부분 문자열로 봐서 'ドライブ'(Drive)에도 걸린다
+  'tour',
 ]
+
+/**
+ * 원곡 가수의 목소리가 아닌 녹음. 감점이 아니라 기준 아래로 묶는다(NOT_ORIGINAL_CAP): 원곡 영상이 검색에 안 걸린 곡에선
+ * 길이·제목이 똑같은 반주·노래방 음원이 가사 영상(68점)보다 높게 나와 반주가 재생됐다 (2026-12).
+ * 묶음마다, 타깃 제목에 같은 묶음의 표식이 있으면(반주·커버 곡을 찾는 중) 보지 않는다
+ */
+/** 목소리 없는(또는 목소리만 있는) 녹음: 반주·노래방·MR·Off Vocal·カラオケ */
+const VOICELESS = [
+  'inst', 'instr', 'instrumental', 'instrumentals', 'karaoke', 'off vocal', 'offvocal', 'backing track', 'minus one',
+  'no vocal', 'no vocals', 'without vocal', 'without vocals', 'vocal removed', 'vocals removed', 'vocal only', 'vocals only',
+  'acapella', 'acappella', 'a cappella',
+  '반주', '노래방', '伴奏', 'カラオケ', 'インスト', 'オフボーカル', '卡拉ok',
+]
+/** 다른 사람이 부른 녹음: 커버·노래방 업체 음원('Originally Performed By', '原曲歌手')·'○○가 부르는'·歌ってみた */
+const OTHER_SINGER = [
+  'cover', 'covered', 'originally', 'made famous', 'in the style of', 'tribute',
+  '커버', '부르는', '歌ってみた', '弾いてみた', '原曲歌手', '翻唱',
+]
+/** 노래방 업체 음원의 제목: 'Supernova (By aespa)'. '(Prod. by …)'는 아니다 */
+const BY_SINGER = /[([（]\s*by\s/i
+/** 반주를 뜻하는 대문자 MR ('밤양갱 MR', 'MR 제거'). 'Mr.Children'·'MR. TAXI'처럼 점이 붙은 건 호칭 */
+const MR = /(?<![A-Za-z])MR(?![A-Za-z.])/
+export const NOT_ORIGINAL_CAP = ACCEPT_SCORE - 20
 
 /** '(HUENINGKAI Ver.)', '(English Version)', '(한국어 버전)' → 'hueningkai', 'english', '한국어'. 원곡과 같은 뜻인 표기는 뺀다 */
 const SAME_AS_ORIGINAL = new Set(['original', 'album', 'full', 'single', 'mv', 'official', 'normal'])
@@ -117,6 +145,38 @@ const has = (text: string, w: string) => (/[^\x00-\x7f]/.test(w) ? text.includes
 
 const SCRIPTS = [/\p{Script=Hangul}/u, /\p{Script=Latin}/u, /\p{Script=Han}/u, /[\p{Script=Hiragana}\p{Script=Katakana}]/u]
 const sharesScript = (a: string, b: string) => SCRIPTS.some((re) => re.test(a) && re.test(b))
+
+/** 괄호를 지우지 않는 정규화 (표식 찾기용). normalize는 '(Inst. ver. from OST)'처럼 from·with가 든 괄호를 통째로 지운다 */
+const loose = (s: string) =>
+  s
+    .normalize('NFKC')
+    .toLowerCase()
+    .replaceAll('インストール', ' install ') // 'インスト'(반주) 표식이 'インストール'(설치)에 걸리지 않게
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+
+/** 아티스트 이름 속 낱말은 빼고 본다 ('Rematch Band'의 band, 'Live'라는 밴드, 'Mr.Children'의 mr) */
+const withoutArtists = (text: string, artists: string[]) => artists.reduce((s, a) => (a.length >= 2 ? ` ${s} `.replaceAll(` ${a} `, ' ').trim() : s), text)
+
+/** 원곡 가수의 목소리가 아닌 녹음이면 그 표식 (위 VOICELESS·OTHER_SINGER) */
+function notOriginal(target: MatchTarget, c: Candidate, tArtists: string[]): string | null {
+  const wanted = target.titles.map(loose).join(' ')
+  const title = withoutArtists(loose(c.title), tArtists)
+  // YouTube가 만든 음원 설명란만 본다 (다른 영상의 설명란엔 수록곡 목록 '… (Inst.)' 같은 게 섞인다)
+  const auto = c.snippet && /^provided to youtube by\s/i.test(c.snippet.trim()) ? withoutArtists(loose(c.snippet.slice(0, 200)), tArtists) : ''
+  if (!VOICELESS.some((w) => has(wanted, w)) && !hasWord(wanted, 'mr')) {
+    const w = VOICELESS.find((x) => has(title, x) || (auto && has(auto, x)))
+    if (w) return w
+    const raw = target.artists.reduce((s, a) => (a ? s.replaceAll(a, ' ') : s), c.title.normalize('NFKC'))
+    if (MR.test(raw)) return 'MR'
+  }
+  if (!OTHER_SINGER.some((w) => has(wanted, w)) && !target.titles.some((t) => BY_SINGER.test(t))) {
+    const w = OTHER_SINGER.find((x) => has(title, x))
+    if (w) return w
+    if (BY_SINGER.test(c.title)) return '(By …)'
+  }
+  return null
+}
 
 export function scoreCandidate(target: MatchTarget, c: Candidate): Scored {
   let score = 0
@@ -215,8 +275,7 @@ export function scoreCandidate(target: MatchTarget, c: Candidate): Scored {
 
   // 7) 감점
   const targetTitles = target.titles.map(normalize).join(' ')
-  // 아티스트 이름 속 낱말은 빼고 본다 ('Rematch Band'의 band, 'Live'라는 밴드)
-  const ctTitleOnly = tArtists.reduce((s, a) => (a.length >= 2 ? ` ${s} `.replaceAll(` ${a} `, ' ').trim() : s), ct)
+  const ctTitleOnly = withoutArtists(ct, tArtists)
   for (const w of PENALTY) {
     if (has(ctTitleOnly, w) && !has(targetTitles, w)) {
       // 다른 녹음(반주·라이브·리믹스…)이다. 공식 채널이 올렸어도 그것만 있으면 기준 아래로, 무관한 채널의 원곡 재업로드보다 뒤로
@@ -249,7 +308,14 @@ export function scoreCandidate(target: MatchTarget, c: Candidate): Scored {
     reasons.push('missing version -20')
   }
 
-  return { candidate: c, score: Math.max(0, Math.min(100, score)), reasons }
+  score = Math.max(0, Math.min(100, score))
+  // 8) 원곡 가수의 목소리가 아닌 녹음은 다른 점수가 아무리 높아도 기준 아래
+  const not = notOriginal(target, c, tArtists)
+  if (not) {
+    reasons.push(`not original "${not}" ≤${NOT_ORIGINAL_CAP}`)
+    score = Math.min(score, NOT_ORIGINAL_CAP)
+  }
+  return { candidate: c, score, reasons }
 }
 
 export function pickBest(target: MatchTarget, candidates: Candidate[]): Scored | null {

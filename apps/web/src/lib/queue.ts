@@ -6,6 +6,7 @@
  * "다음에 재생"은 끼워 넣을 위치를, "큐 비우기"는 남길 곡을 커서로 판단한다.
  */
 import type { QueueState } from '@midify/server'
+import { createSignal } from 'solid-js'
 import type { CurrentTrack, PlayReport } from '../player/engine.ts'
 import { engine, player, setEngineHooks } from '../player/store.ts'
 import { api, unwrap } from './api.ts'
@@ -71,7 +72,9 @@ async function maybeAutofill(c: CurrentTrack) {
   if (autofilledAt === key) return
   autofilledAt = key
   const r = await unwrap(api.queue.autofill.post()).catch(() => null)
-  if (r && r.added > 0) apply(r.state)
+  // 실패하면(느린 망·서버 재시작) 잊어서 다음 확인 때 다시
+  if (!r) return void (autofilledAt === key && (autofilledAt = ''))
+  if (r.added > 0) apply(r.state)
 }
 
 /** 플레이 기록의 "이 곡 전에 들은 곡" (건너뛴 곡은 흐름에서 뺀다) */
@@ -90,7 +93,16 @@ setEngineHooks({
       void putCursor(next, position).then(() => maybeAutofill(next))
     }
   },
-  progress: (e) => void putCursor(e, e.position),
+  // 재생 중 주기적으로: 곡이 바뀔 때의 자동 재생 요청이 실패했거나 설정을 바꾼 뒤에도 붙게 다시 판단
+  progress: (e) => void putCursor(e, e.position).then(() => maybeAutofill(e)),
+  // 큐 끝에 닿음: 추천곡을 붙여 받아 온다 (엔진이 그 곡부터 잇는다)
+  queueEnd: async () => {
+    const r = await unwrap(api.queue.autofill.post()).catch(() => null)
+    if (!r) return null
+    // 붙은 게 없어도 큐는 돌려준다: 앞서 붙인 응답을 놓쳤으면 서버 큐엔 이미 다음 곡이 있다
+    if (r.added > 0) queryClient.setQueryData(QK, r.state)
+    return r.state
+  },
   unload: (prev) => {
     if (!prev || !recordable(prev)) return
     const body = JSON.stringify({ ...prev, prevTrackId: lastRecorded !== prev.trackId ? lastRecorded : null })
@@ -104,26 +116,46 @@ setEngineHooks({
  * 목록에서 곡을 눌렀을 때: 큐를 그 목록으로 바꾸고 누른 곡부터.
  * 클릭 핸들러에서 await 전에 불러야 한다 (iOS: 제스처 안에서 오디오 잠금 해제)
  */
-export async function playTracks(itunesIds: number[], startAt?: number, opts: { shuffle?: boolean } = {}) {
+/**
+ * 누른 곡을 서버에 보내는 중 (그 곡의 itunesId, 어느 곡부터인지 모르면 0). 응답을 기다리지 않고 그 줄과 재생 버튼이
+ * 바로 '준비 중'으로 바뀌고 지금 곡은 멈춘다: 서버가 느려도 누른 게 먹었는지 바로 안다
+ */
+const [starting, setStarting] = createSignal<number | null>(null)
+export { starting }
+let startSeq = 0
+/** 연달아 누르면 마지막 것만: 앞선 응답이 늦게 와도 덮지 않는다 */
+function beginStart(itunesId: number | undefined) {
   engine().unlock()
+  setStarting(itunesId ?? 0)
+  if (!player.paused) engine().pause()
+  return ++startSeq
+}
+const endStart = (seq: number) => seq === startSeq && setStarting(null)
+
+export async function playTracks(itunesIds: number[], startAt?: number, opts: { shuffle?: boolean } = {}) {
+  const seq = beginStart(startAt !== undefined ? itunesIds[startAt] : opts.shuffle ? undefined : itunesIds[0])
   try {
     // startAt 없이(재생 버튼) 셔플 중이면 아무 곡부터, 있으면(곡을 누름) 그 곡부터
     const state = await unwrap(
       api.queue.items.post({ itunesIds, mode: 'replace', ...(startAt !== undefined ? { startAt } : {}), ...(opts.shuffle !== undefined ? { shuffle: opts.shuffle } : {}) }),
     )
-    apply(state, { play: true, startIndex: state.cursorIndex })
+    if (seq === startSeq) apply(state, { play: true, startIndex: state.cursorIndex })
   } catch (e) {
-    toastError(e, '재생 못 함: ')
+    if (seq === startSeq) toastError(e, '재생 못 함: ')
+  } finally {
+    endStart(seq)
   }
 }
 
 export async function playPlaylist(id: number, opts: { startAt?: number; shuffle?: boolean } = {}) {
-  engine().unlock()
+  const seq = beginStart(undefined)
   try {
     const state = await unwrap(api.playlists({ id }).play.post(opts))
-    apply(state, { play: true, startIndex: state.cursorIndex })
+    if (seq === startSeq) apply(state, { play: true, startIndex: state.cursorIndex })
   } catch (e) {
-    toastError(e, '재생 못 함: ')
+    if (seq === startSeq) toastError(e, '재생 못 함: ')
+  } finally {
+    endStart(seq)
   }
 }
 

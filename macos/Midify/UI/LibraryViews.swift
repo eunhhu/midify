@@ -4,7 +4,7 @@ struct LibraryView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        ScrollView {
+        PageScroll {
             VStack(alignment: .leading, spacing: 0) {
                 PageTitle(title: "보관함") {
                     Button { Task { await store.createPlaylist() } } label: {
@@ -143,7 +143,7 @@ struct PlaylistView: View {
     }
 
     var body: some View {
-        ScrollView {
+        PageScroll {
             VStack(alignment: .leading, spacing: 0) {
                 if let e = pl.error, pl.data == nil {
                     ErrorNote(error: e).padding(.top, 64)
@@ -198,7 +198,7 @@ struct LikedView: View {
 
     var body: some View {
         let tracks = liked.data ?? []
-        ScrollView {
+        PageScroll {
             VStack(alignment: .leading, spacing: 0) {
                 CollectionHeader(kind: "모음", title: "좋아요한 곡", sub: "\(tracks.count)곡", disabled: tracks.isEmpty,
                                  onPlay: { Task { await store.playTracks(tracks.map(\.itunesId)) } },

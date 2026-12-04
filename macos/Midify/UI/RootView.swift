@@ -132,10 +132,12 @@ struct RootView: View {
     private var inApp: Bool { !store.needsLogin && (store.authChecked || store.me != nil) }
 
     private var main: some View {
+        // 기록 칸마다 새로 그린다 (같은 화면을 두 번 열어도 따로). 그 칸에서 보던 자리·펼침은 pageMemory로 되살린다
         page
-            .id(store.route)
+            .id(store.visitId)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .environment(\.contentWidth, mainWidth)
+            .environment(\.pageMemory, store.pageMemory)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mainWidth = $0 }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -143,16 +145,16 @@ struct RootView: View {
     @ViewBuilder private var page: some View {
         switch store.route {
         case .home: HomeView()
-        case .search: SearchView()
+        case .search: SearchView(initial: store.searchText)
         case .trending: TrendingView()
         case .library: LibraryView()
         case .liked: LikedView()
         case .playlist(let id): PlaylistView(id: id)
-        case .artist(let id): ArtistView(id: id)
+        case .artist(let id): ArtistView(id: id, memory: store.pageMemory)
         case .album(let id): AlbumView(id: id)
         case .admin: AdminView()
         case .queue:
-            ScrollView {
+            PageScroll {
                 VStack(alignment: .leading, spacing: 0) {
                     PageTitle("재생 목록")
                     QueueView().padding(.horizontal, 24)

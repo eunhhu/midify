@@ -34,22 +34,9 @@ struct LyricsView: View {
                     } else if loading && lyrics == nil {
                         empty("가사 불러오는 중…")
                     } else if !lines.isEmpty {
-                        VStack(alignment: .leading, spacing: big ? 20 : 12) {
-                            ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
-                                Button { store.engine.seekTrack(l.time) } label: {
-                                    Text(l.text.isEmpty ? "♪" : l.text)
-                                        .font(.pd(big ? 30 : 18, .semibold))
-                                        .lineSpacing(2)
-                                        .foregroundStyle(i == current ? (scrubbing ? Theme.accent : Theme.fg) : Theme.fg.opacity(i < current ? 0.35 : 0.45))
-                                        .multilineTextAlignment(.leading)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .id(i)
-                            }
-                        }
-                        .padding(.vertical, 240)
+                        LyricLines(lines: lines, current: current, scrubbing: scrubbing, big: big) { store.engine.seekTrack($0) }
+                            .equatable()
+                            .padding(.vertical, 240)
                     } else if let plain = lyrics?.plain, !plain.isEmpty {
                         Text(plain)
                             .font(.pd(big ? 20 : 15, big ? .semibold : .regular))
@@ -151,5 +138,37 @@ private final class ParsedLrc {
             cached = parseLrc(lrc)
         }
         return cached
+    }
+}
+
+/// 줄 목록. 위의 body는 재생 위치를 읽어 0.25초마다 다시 도는데, 줄 수십 개를 그때마다 다시 만들지 않게
+/// 지금 줄(·끄는 중인지)이 바뀔 때만 다시 그린다 (.equatable())
+private struct LyricLines: View, Equatable {
+    let lines: [LyricLine]
+    let current: Int
+    let scrubbing: Bool
+    let big: Bool
+    let seek: (Double) -> Void
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.current == b.current && a.scrubbing == b.scrubbing && a.big == b.big && a.lines == b.lines
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: big ? 20 : 12) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
+                Button { seek(l.time) } label: {
+                    Text(l.text.isEmpty ? "♪" : l.text)
+                        .font(.pd(big ? 30 : 18, .semibold))
+                        .lineSpacing(2)
+                        .foregroundStyle(i == current ? (scrubbing ? Theme.accent : Theme.fg) : Theme.fg.opacity(i < current ? 0.35 : 0.45))
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .id(i)
+            }
+        }
     }
 }

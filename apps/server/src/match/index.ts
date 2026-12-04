@@ -8,10 +8,11 @@ type Track = typeof tracks.$inferSelect
  * 매칭 방식 버전. 점수 매기기(score.ts)나 후보 찾기(아래 질의)를 바꿔 고른 영상이 달라질 수 있으면 올린다.
  * 올리고 배포하면 예전 버전으로 고른 곡을 서버가 혼자 천천히 다시 맞춘다 (match/refresh.ts).
  * 1: 처음 · 2: 괄호 정규화 버그(반주 버전 통과), 무대·게임 영상·다른 버전 감점 (2026-12)
+ * 3: 반주·노래방·커버('(By 가수)', カラオケ, 歌ってみた, 설명란의 KARAOKE)는 점수와 상관없이 기준 아래, 공연 실황 감점 (2026-12)
  */
-export const MATCHER_VERSION = 2
+export const MATCHER_VERSION = 3
 
-export function targetOf(t: Track): MatchTarget {
+export function targetOf(t: Pick<Track, 'title' | 'altTitle' | 'artist' | 'altArtist' | 'album' | 'durationMs'>): MatchTarget {
   return {
     titles: [t.title, t.altTitle].filter((x): x is string => !!x),
     artists: [t.artist, t.altArtist].filter((x): x is string => !!x),

@@ -3,11 +3,12 @@ import { Elysia, t } from 'elysia'
 import { chart, CHART_COUNTRIES, type ChartCountry } from '../discover/charts.ts'
 import { recommend } from '../discover/recommend.ts'
 import { listPlaylists, recentTracks } from '../library/library.ts'
+import { searchTracks } from '../library/search.ts'
 import { attachKnown } from '../library/tracks.ts'
 import { homeRecommendations } from '../queue/autofill.ts'
 import { queueFor } from '../queue/service.ts'
-import { albumPage, artistPage, searchSongs, trackLinks } from '../sources/itunes.ts'
-import { Id, num, denyAnonymous } from './common.ts'
+import { albumPage, artistPage, trackLinks } from '../sources/itunes.ts'
+import { Id, Key, num, denyAnonymous } from './common.ts'
 
 const settle = async <T>(p: Promise<T>, fallback: T): Promise<T> => {
   try {
@@ -21,7 +22,8 @@ const settle = async <T>(p: Promise<T>, fallback: T): Promise<T> => {
 const country = (c: string): ChartCountry => ((CHART_COUNTRIES as readonly string[]).includes(c) ? (c as ChartCountry) : 'kr')
 
 export const discoverRoutes = new Elysia({ prefix: '/api' }).use(identity).onBeforeHandle(denyAnonymous)
-  .get('/search', async ({ query, request }) => attachKnown(await searchSongs(query.q, 30, request.signal)), {
+  /** iTunes 곡 + (설정 '유튜브 소스 사용'이면) YouTube 영상. library/search.ts */
+  .get('/search', ({ user, query, request }) => searchTracks(user!, query.q, request.signal), {
     query: t.Object({ q: t.String({ minLength: 1, maxLength: 200 }) }),
   })
   /** 홈 화면을 한 번에: 요청 수를 줄이고, 일부가 실패해도 나머지는 보여준다 */
@@ -55,8 +57,11 @@ export const discoverRoutes = new Elysia({ prefix: '/api' }).use(identity).onBef
     },
     { params: t.Object({ collectionId: Id }) },
   )
-  /** 곡 → 아티스트·앨범 id (곡 메뉴에서 그 화면으로 갈 때) */
-  .get('/links/:itunesId', ({ params }) => trackLinks(num(params.itunesId)), { params: t.Object({ itunesId: Id }) })
+  /** 곡 → 아티스트·앨범 id (곡 메뉴에서 그 화면으로 갈 때). YouTube 곡(음수 키)은 iTunes 정보가 없다 */
+  .get('/links/:itunesId', ({ params }) => {
+    const key = num(params.itunesId)
+    return key > 0 ? trackLinks(key) : { artistId: null, collectionId: null }
+  }, { params: t.Object({ itunesId: Key }) })
   .get('/charts/:country', ({ params }) => chart(country(params.country)), {
     params: t.Object({ country: t.String({ pattern: '^[a-z]{2}$' }) }),
   })

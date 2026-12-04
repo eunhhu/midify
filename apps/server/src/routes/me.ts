@@ -20,6 +20,7 @@ export const meRoutes = new Elysia({ prefix: '/api' }).use(identity).onBeforeHan
           autoplay: t.Optional(t.Boolean()),
           chartCountry: t.Optional(t.Union(CHART_COUNTRIES.map((c) => t.Literal(c)))),
           repeat: t.Optional(t.Union([t.Literal('off'), t.Literal('all'), t.Literal('one')])),
+          youtube: t.Optional(t.Boolean()),
         }),
       ),
     }),

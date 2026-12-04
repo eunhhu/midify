@@ -2,6 +2,7 @@
  * 아래 탭 (홈 · 검색 · 트렌딩 · 보관함) 사이를 오갈 때 화면이 그대로 남아 있게.
  * - 스크롤: 화면(경로)마다 떠날 때 위치를 적어 두고, 탭으로 돌아오거나 뒤로 갈 때 되살린다. 새 화면으로 들어가면 맨 위.
  * - 검색어·차트 국가 같은 화면 상태는 각 화면이 스스로 기억한다 (routes/Search.tsx, routes/Trending.tsx).
+ * - 펼친 것·선반 가로 위치는 여기(recallFlag·recallShelf)에 스크롤과 같은 규칙으로 (routes/Catalog.tsx, components/Shelf.tsx).
  * - 지금 탭을 다시 누르면 맨 위로 (이미 맨 위인 검색 탭이면 검색창에 커서).
  * - 탭 화면에선 좌우로 밀어 옆 탭으로 (lib/gestures.ts installTabSwipe). 미는 동안 옆 탭이 마지막으로 본 모습 그대로
  *   (떠날 때 찍어 둔 화면 복사본) 따라 들어오고, 옆 탭 데이터는 미리 받아 둔다 → 넘어가면 바로 그려진다.
@@ -59,6 +60,38 @@ function scrollMainTo(top: number): Promise<void> {
   })
 }
 
+// ---------------------------------------------------------------- 화면 안 상태 (펼침 · 선반 가로 위치)
+
+/**
+ * 화면(경로)마다 보던 상태: 아티스트 '모두 보기'처럼 펼친 것, 선반을 넘겨 둔 자리.
+ * 스크롤과 같은 규칙: 뒤로·탭으로 돌아오면 되살리고, 새로 들어오면 처음 모습 (그때 지난 기억은 버린다).
+ * 펼친 게 접혀 버리면 되살린 스크롤 자리도 없어지므로 같이 기억한다. 화면이 처음 그려질 때(마운트) 부른다
+ */
+const memo = new Map<string, Map<string, unknown>>()
+const here = () => location.pathname
+
+function recall<T>(key: string, fallback: T): T {
+  const m = memo.get(here())
+  if (!restoreNext) {
+    m?.delete(key)
+    return fallback
+  }
+  return m?.has(key) ? (m.get(key) as T) : fallback
+}
+
+function keep(key: string, value: unknown, path = here()) {
+  let m = memo.get(path)
+  if (!m) memo.set(path, (m = new Map()))
+  m.set(key, value)
+}
+
+/** 펼침 (예: 'artist.all') */
+export const recallFlag = (name: string) => recall(`flag:${name}`, false)
+export const keepFlag = (name: string, on: boolean) => keep(`flag:${name}`, on)
+/** 선반 가로 위치 (선반 제목별). path: 그 선반이 그려진 화면 (스크롤 이벤트가 화면이 바뀐 뒤에 와도 제자리에 적게) */
+export const recallShelf = (title: string) => recall(`shelf:${title}`, 0)
+export const keepShelf = (title: string, left: number, path: string) => keep(`shelf:${title}`, left, path)
+
 /** 다음 화면 바뀜이 다 그려지면 (스크롤까지) 부를 것 */
 let settled: (() => void) | null = null
 
@@ -70,9 +103,10 @@ const shownTab = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-tab]'
 /** 탭 화면을 떠날 때 찍어 둔 복사본과 그때 스크롤 */
 const shots = new Map<Tab, { node: HTMLElement; top: number }>()
 
-function capture(tab: Tab) {
+/** 지금 본문의 복사본과 스크롤 (보이기만 하는 그림: id·testid는 지운다). 옆 탭 미리보기, 크게 보기 뒤에 깔리는 화면 */
+export function snapshotMain(): { node: HTMLElement; top: number } | null {
   const el = main()
-  if (!el) return
+  if (!el) return null
   const wrap = document.createElement('div')
   for (const c of el.children) wrap.appendChild(c.cloneNode(true))
   // 입력칸의 지금 값(검색어)은 속성이 아니라 복사되지 않는다
@@ -80,7 +114,12 @@ function capture(tab: Tab) {
   wrap.querySelectorAll('input').forEach((d, i) => d.setAttribute('value', src[i]?.value ?? ''))
   wrap.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'))
   wrap.querySelectorAll('[data-testid]').forEach((n) => n.removeAttribute('data-testid'))
-  shots.set(tab, { node: wrap, top: el.scrollTop })
+  return { node: wrap, top: el.scrollTop }
+}
+
+function capture(tab: Tab) {
+  const shot = snapshotMain()
+  if (shot) shots.set(tab, shot)
 }
 
 const TITLE: Record<Tab, string> = { '/': '홈', '/search': '검색', '/trending': '트렌딩', '/library': '보관함' }

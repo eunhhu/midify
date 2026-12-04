@@ -9,7 +9,7 @@ struct MenuExtra: Identifiable {
     let run: @MainActor () -> Void
 }
 
-/// 곡 공통 메뉴: 다음에 재생 · 큐 맨 뒤에 · 플레이리스트에 · 좋아요 (+ 화면별 추가 항목). 우클릭과 ⋯ 버튼이 같이 쓴다
+/// 곡 공통 메뉴: 다음에 재생 · 큐 맨 뒤에 · 플레이리스트에 · 좋아요 · 아티스트 · 앨범 (+ 화면별 추가 항목). 우클릭과 ⋯ 버튼이 같이 쓴다
 struct TrackMenuItems: View {
     @Environment(AppStore.self) private var store
     let track: Track
@@ -29,9 +29,12 @@ struct TrackMenuItems: View {
         Button { Task { await store.toggleLike(id) } } label: {
             Label(store.isLiked(id) ? "좋아요 취소" : "좋아요", systemImage: store.isLiked(id) ? "heart.slash" : "heart")
         }
-        Divider()
-        Button { Task { await store.openArtist(id) } } label: { Label("아티스트로 가기", systemImage: "person") }
-        Button { Task { await store.openAlbum(id) } } label: { Label("앨범 보기", systemImage: "square.stack") }
+        // YouTube 곡은 아티스트·앨범 화면이 없다
+        if !track.isYoutube {
+            Divider()
+            Button { Task { await store.openArtist(id) } } label: { Label("아티스트로 가기", systemImage: "person") }
+            Button { Task { await store.openAlbum(id) } } label: { Label("앨범 보기", systemImage: "square.stack") }
+        }
         if !extra.isEmpty {
             Divider()
             ForEach(extra) { e in
@@ -109,19 +112,25 @@ struct TrackRow<Trailing: View>: View {
 
     var body: some View {
         let width = measured ?? self.width
-        let isActive = active ?? (store.engine.currentItem?.itunesId == track.itunesId)
+        // 방금 눌러 서버에 보내는 중인 곡: 응답이 오기 전에 이 줄이 바로 '준비 중'으로
+        let isStarting = store.starting == track.itunesId
+        let isActive = isStarting || (active ?? (store.starting == nil && store.engine.currentItem?.itunesId == track.itunesId))
         let paused = !store.engine.isPlaying
         HStack(spacing: 12) {
             if let rank {
                 Group {
-                    if isActive { Eq(paused: paused) } else { Text("\(rank)").font(.pd(14).monospacedDigit()).foregroundStyle(Theme.faint) }
+                    if isStarting { ProgressView().controlSize(.small).tint(Theme.accent) }
+                    else if isActive { Eq(paused: paused) } else { Text("\(rank)").font(.pd(14).monospacedDigit()).foregroundStyle(Theme.faint) }
                 }
                 .frame(width: 24)
             }
             Artwork(track.artworkUrl, size: 120)
                 .frame(width: 44, height: 44)
                 .overlay {
-                    if hovering {
+                    if rank == nil && isStarting {
+                        ProgressView().controlSize(.small).tint(.white)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity).background(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.55)))
+                    } else if hovering {
                         Image(systemName: "play.fill").font(.system(size: 14)).foregroundStyle(.white)
                             .frame(maxWidth: .infinity, maxHeight: .infinity).background(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.5)))
                     } else if rank == nil && isActive {
@@ -132,6 +141,7 @@ struct TrackRow<Trailing: View>: View {
                 Text(track.title).font(.pd(15, isActive ? .medium : .regular)).foregroundStyle(isActive ? Theme.accent : Theme.fg).lineLimit(1)
                 HStack(spacing: 6) {
                     if showStatus, let s = track.status, s != "ready" { StatusBadge(status: s) }
+                    if track.isYoutube { YoutubeBadge() }
                     Text(track.artist).foregroundStyle(Theme.dim).lineLimit(1)
                     if let meta, !meta.isEmpty {
                         Text("·").foregroundStyle(Theme.faint)

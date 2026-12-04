@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { ACCEPT_SCORE, normalize, pickBest, scoreCandidate, splitArtists, type MatchTarget } from '../../src/match/score.ts'
+import { ACCEPT_SCORE, normalize, pickBest, scoreCandidate, splitArtists, type Candidate, type MatchTarget } from '../../src/match/score.ts'
 
 const target: MatchTarget = {
   titles: ['밤양갱', 'Bam Yang Gang'],
@@ -199,5 +199,80 @@ describe('Pi에서 나온 오답 사례 (2026-12, 매칭 방식 v2)', () => {
       durationSec: 172,
     })
     expect(s.score).toBeLessThan(ACCEPT_SCORE)
+  })
+})
+
+describe('반주·노래방·커버는 점수와 상관없이 기준 아래 (2026-12, 매칭 방식 v3)', () => {
+  // 원곡 영상이 검색에 안 걸린 곡에선 이것들이 가사 영상(68)보다 높게 나와 그대로 재생됐다 (실제 검색 결과)
+  const supernova = { titles: ['Supernova'], artists: ['aespa'], durationSec: 178.88 }
+  const karaoke: Candidate = {
+    videoId: 'kkkkkkkkk01',
+    title: 'Supernova (By aespa)',
+    artists: ['Release'],
+    channel: 'Release - Topic',
+    durationSec: 180,
+    snippet: 'Provided to YouTube by SongMate Supernova (By aespa) · ZZang KARAOKE ZZang KARAOKE 2024 K-POP Vol.132 Released ...',
+  }
+  const lyrics: Candidate = { videoId: 'kkkkkkkkk02', title: 'aespa - Supernova (Lyrics)', artists: ['7clouds K-pop'], channel: '7clouds K-pop', durationSec: 179 }
+
+  test("노래방 업체 음원 '(By 가수)': 제목만으로도, 설명란만으로도 탈락", () => {
+    expect(scoreCandidate(supernova, karaoke).score).toBeLessThan(ACCEPT_SCORE)
+    expect(scoreCandidate(supernova, { ...karaoke, snippet: null }).score).toBeLessThan(ACCEPT_SCORE) // 저장된 영상을 다시 볼 땐 설명란이 없다
+    expect(scoreCandidate(supernova, { ...karaoke, title: 'Supernova' }).score).toBeLessThan(ACCEPT_SCORE)
+    expect(pickBest(supernova, [karaoke, lyrics])?.candidate.videoId).toBe('kkkkkkkkk02')
+  })
+
+  test('カラオケ·歌ってみた·○○가 부르는', () => {
+    const hanabi = { titles: ['Hanabi'], artists: ['Mr.Children'], durationSec: 342.8 }
+    const cases: Candidate[] = [
+      { videoId: 'kkkkkkkkk03', title: 'HANABI (カラオケ) (原曲歌手:Mr.Children)', artists: ['歌っちゃ王'], channel: '歌っちゃ王 - Topic', durationSec: 342 },
+      { videoId: 'kkkkkkkkk04', title: 'HANABI -1Key (原曲歌手:Mr.Children) (ガイド無しカラオケ)', artists: ['歌っちゃ王'], channel: '歌っちゃ王 - Topic', durationSec: 342 },
+      { videoId: 'kkkkkkkkk05', title: 'HANABI - Mr.Children Covered by 理芽 / RIM｜from 神椿【歌ってみた】', artists: ['理芽 -RIM-'], channel: '理芽 -RIM-', durationSec: 343 },
+      { videoId: 'kkkkkkkkk06', title: 'Mr.Children 「HANABI」DOME TOUR 2009 〜SUPERMARKET FANTASY〜 IN TOKYO DOME', artists: ['ミスチルラブ'], channel: 'ミスチルラブ', durationSec: 344 },
+    ]
+    for (const c of cases) expect(scoreCandidate(hanabi, c).score).toBeLessThan(ACCEPT_SCORE)
+    // 'Mr.Children'의 Mr는 반주(MR)가 아니다: 가사 영상은 그대로 통과
+    const lyric = { videoId: 'kkkkkkkkk07', title: 'Mr.Children HANABI(歌詞付き)', artists: ['詞章字幕機構'], channel: '詞章字幕機構', durationSec: 343 }
+    expect(scoreCandidate(hanabi, lyric).score).toBeGreaterThanOrEqual(ACCEPT_SCORE)
+    const tbh = { titles: ['고민중독', 'T.B.H'], artists: ['QWER'], durationSec: 175.88 }
+    const ft = { videoId: 'kkkkkkkkk08', title: 'FT아일랜드가 부르는 ‘QWER - 고민중독’', artists: ['홍기종기'], channel: '홍기종기 (이홍기)', durationSec: 176 }
+    expect(scoreCandidate(tbh, ft).score).toBeLessThan(ACCEPT_SCORE)
+  })
+
+  test('공식 채널의 반주도: 괄호째 지워지는 표기, Off Vocal, 설명란의 반주 앨범', () => {
+    const t = { titles: ['Song'], artists: ['Artist'], durationSec: 200 }
+    const official = { artists: ['Artist'], channel: 'Artist - Topic', durationSec: 200 }
+    // normalize가 from·with·ost가 든 괄호를 통째로 지워 원곡과 같은 제목이 되던 것
+    expect(normalize("Song (Inst. ver. from 'Drama' OST)")).toBe('song')
+    expect(scoreCandidate(t, { ...official, videoId: 'kkkkkkkkk09', title: "Song (Inst. ver. from 'Drama' OST)" }).score).toBeLessThan(ACCEPT_SCORE)
+    expect(scoreCandidate(t, { ...official, videoId: 'kkkkkkkk10', title: 'Song (Instrumental with Strings)' }).score).toBeLessThan(ACCEPT_SCORE)
+    for (const title of ['Song (Off Vocal)', 'Song (Instrumentals)', 'Song - Backing Track', 'Song (伴奏)', 'Song (インスト)', 'Song MR', 'Song (MR 제거)', 'Song (A Cappella)']) {
+      expect(scoreCandidate(t, { ...official, videoId: 'kkkkkkkkk11', title }).score).toBeLessThan(ACCEPT_SCORE)
+    }
+    const fromInstAlbum = { ...official, videoId: 'kkkkkkkkk12', title: 'Song', snippet: 'Provided to YouTube by Label Song · Artist Song (Instrumentals) ℗ 2024 Label Released on: 2024-01-01' }
+    expect(scoreCandidate(t, fromInstAlbum).score).toBeLessThan(ACCEPT_SCORE)
+    const orig = { ...official, videoId: 'kkkkkkkkk13', title: 'Song', snippet: 'Provided to YouTube by Label Song · Artist Song ℗ 2024 Label Released on: 2024-01-01' }
+    expect(scoreCandidate(t, orig).score).toBeGreaterThanOrEqual(90)
+    expect(pickBest(t, [fromInstAlbum, orig])?.candidate.videoId).toBe('kkkkkkkkk13')
+  })
+
+  test('원곡을 깎지 않는다: 호칭 Mr., 곡 이름의 MR, Prod. by, 반주를 찾는 중, 일반 설명란의 수록곡 목록', () => {
+    const taxi = { titles: ['MR.TAXI'], artists: ["Girls' Generation"], durationSec: 214 }
+    expect(scoreCandidate(taxi, { videoId: 'kkkkkkkkk14', title: 'MR. TAXI', artists: ["Girls' Generation"], channel: "Girls' Generation - Topic", durationSec: 214 }).score).toBeGreaterThanOrEqual(ACCEPT_SCORE)
+    expect(scoreCandidate(taxi, { videoId: 'kkkkkkkkk15', title: "Girls' Generation - MR TAXI", artists: ["Girls' Generation"], channel: "Girls' Generation", durationSec: 214 }).score).toBeGreaterThanOrEqual(ACCEPT_SCORE)
+    const mrs = { titles: ['Que Sera Sera'], artists: ['Mrs. GREEN APPLE'], durationSec: 272 }
+    expect(scoreCandidate(mrs, { videoId: 'kkkkkkkkk16', title: 'Que Sera Sera', artists: ['Mrs. GREEN APPLE'], channel: 'Mrs. GREEN APPLE', durationSec: 272 }).score).toBeGreaterThanOrEqual(ACCEPT_SCORE)
+    const prod = { titles: ['Without You (feat. ASH ISLAND)'], artists: ["BE'O"], durationSec: 196 }
+    expect(scoreCandidate(prod, { videoId: 'kkkkkkkkk17', title: 'Without You (Feat. ASH ISLAND) (Prod. by GRAY)', artists: ["BE'O"], channel: "BE'O", durationSec: 196 }).reasons.some((r) => r.startsWith('not original'))).toBe(false)
+    // iTunes 곡 자체가 반주 버전이면 반주 영상이 맞다
+    const inst = { titles: ['Song (Inst.)'], artists: ['Artist'], durationSec: 200 }
+    expect(scoreCandidate(inst, { videoId: 'kkkkkkkkk18', title: 'Song (Instrumental)', artists: ['Artist'], channel: 'Artist', durationSec: 200 }).reasons.some((r) => r.startsWith('not original'))).toBe(false)
+    // 비ASCII 표식은 부분 문자열로 찾으므로 비슷한 낱말에 걸리지 않게: ドライブ(Drive)의 ライブ, インストール(Install)의 インスト
+    const drive = { titles: ['Drive'], artists: ['Artist'], durationSec: 200 }
+    expect(scoreCandidate(drive, { videoId: 'kkkkkkkkk20', title: 'ドライブ', artists: ['Artist'], channel: 'Artist', durationSec: 200 }).score).toBe(scoreCandidate(drive, { videoId: 'kkkkkkkkk21', title: 'ドライバー', artists: ['Artist'], channel: 'Artist', durationSec: 200 }).score)
+    expect(scoreCandidate({ titles: ['Install'], artists: ['Artist'], durationSec: 200 }, { videoId: 'kkkkkkkkk22', title: 'インストール', artists: ['Artist'], channel: 'Artist', durationSec: 200 }).reasons.some((r) => r.startsWith('not original'))).toBe(false)
+    // YouTube가 만든 설명란이 아니면 보지 않는다 (MV 설명란의 수록곡 목록)
+    const mv = { videoId: 'kkkkkkkkk19', title: 'Song', artists: ['Artist'], channel: 'Artist', durationSec: 200, snippet: 'Tracklist 01. Song 02. Song (Inst.) Listen & Download ...' }
+    expect(scoreCandidate({ titles: ['Song'], artists: ['Artist'], durationSec: 200 }, mv).score).toBeGreaterThanOrEqual(ACCEPT_SCORE)
   })
 })

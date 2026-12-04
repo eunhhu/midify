@@ -6,6 +6,7 @@
 import { createSignal } from 'solid-js'
 import { player, engine } from '../player/store.ts'
 import { createPlaylist, toggleLike } from './library.ts'
+import { closeNow, nowOpening } from './nowSheet.ts'
 import { setPanel, panel, togglePanel, toast, undoLast } from './ui.ts'
 import { toggleMute } from './volume.ts'
 
@@ -102,10 +103,14 @@ export function installShortcuts(o: { go: Go; path: () => string; back: () => vo
       if (helpOpen()) return setHelpOpen(false)
       if (overlayOpen()) return // 메뉴·대화상자가 스스로 닫는다
       if (typing(e.target)) return void (e.target as HTMLElement).blur()
+      if (nowOpening()) return closeNow() // 열리는 중 (주소는 다 열린 뒤에 바뀐다)
       if (o.path() === '/now') return o.back()
       if (panel()) return setPanel(null)
       return
     }
+
+    // ? 로 연 도움말은 ? 로 다시 닫는다 (열려 있으면 대화상자라 아래의 다른 단축키는 쉰다)
+    if (helpOpen() && (key === '?' || (e.shiftKey && code === 'Slash'))) return (e.preventDefault(), setHelpOpen(false))
 
     // ⌘K / Ctrl+K: 검색 (입력 중에도)
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && code === 'KeyK') {
@@ -165,6 +170,7 @@ export function installShortcuts(o: { go: Go; path: () => string; back: () => vo
         return focusSearch()
       case 'KeyF':
         e.preventDefault()
+        if (nowOpening()) return closeNow()
         if (o.path() === '/now') return o.back()
         if (!player.item) return toast('재생 중인 곡이 없어요')
         return o.go('/now')

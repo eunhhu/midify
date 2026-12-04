@@ -3,12 +3,13 @@ import { createResource, createSignal, For, Show } from 'solid-js'
 import { PageTitle } from '../components/Shelf.tsx'
 import { api, ApiError, unwrap } from '../lib/api.ts'
 import { COUNTRIES } from '../lib/format.ts'
-import { me, updateMe } from '../lib/library.ts'
+import { me, setYoutubeSource, updateMe } from '../lib/library.ts'
 import { fetchMacApp, fmtMB, isMacDesktop } from '../lib/platform.ts'
 import { createQ } from '../lib/query.ts'
 import { setHelpOpen, setSingleKeys, singleKeys } from '../lib/keys.ts'
 import { askConfirm, toast } from '../lib/ui.ts'
 import { QueueView } from '../components/QueueView.tsx'
+import { YoutubeBadge } from '../components/SourceBadge.tsx'
 import { player } from '../player/store.ts'
 
 const DEV_COOKIE = 'midify_dev_user'
@@ -166,6 +167,22 @@ export function SettingsPage() {
             class="size-5 accent-[var(--color-accent-strong)]"
             checked={me()?.settings.autoplay ?? true}
             onChange={(e) => void updateMe({ settings: { autoplay: e.currentTarget.checked } })}
+          />
+        </label>
+
+        <label class={row}>
+          <div>
+            <div class="flex items-center gap-2 font-medium">
+              YouTube 소스 사용 <YoutubeBadge />
+            </div>
+            <div class="text-sm text-faint">검색에 YouTube 영상도 곡으로 섞어 보여줘요. iTunes에 없는 곡도 듣고 담을 수 있어요 (이름은 영상 제목에서 와요)</div>
+          </div>
+          <input
+            type="checkbox"
+            class="size-5 shrink-0 accent-[var(--color-accent-strong)]"
+            checked={me()?.settings.youtube ?? false}
+            onChange={(e) => void setYoutubeSource(e.currentTarget.checked)}
+            data-testid="youtube-source-toggle"
           />
         </label>
 

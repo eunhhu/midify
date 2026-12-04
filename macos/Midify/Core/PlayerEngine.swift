@@ -18,7 +18,11 @@ final class PlayerEngine {
     private(set) var loaded: QueueState?
     /// 지금 곡의 loaded.timeline 안 위치
     private(set) var pos = -1
-    private(set) var position: Double = 0
+    private(set) var position: Double = 0 {
+        didSet { if position.isFinite, Int(position) != wholeSecond { wholeSecond = Int(position) } }
+    }
+    /// 초 단위로만 바뀌는 재생 위치. 초만 보여 주는 곳(늘 떠 있는 메뉴바)은 이걸 읽어 0.25초마다 다시 그리지 않는다
+    private(set) var wholeSecond = 0
     private(set) var duration: Double = 0
     private(set) var isPlaying = false
     /// 재생하려는데 데이터를 기다리는 중 (네트워크·버퍼)
@@ -128,6 +132,10 @@ final class PlayerEngine {
     @ObservationIgnored private var lastProgress = Date.distantPast
     @ObservationIgnored private var lastRecorded: Int?
     @ObservationIgnored private var autofilledKey = ""
+    /// 큐 끝에서 추천곡을 받아 오는 중 (continueAtEnd)
+    @ObservationIgnored private var extendingAtEnd = false
+    /// 다음 곡을 눌러 추천곡을 받는 사이 지금 곡이 끝남: 받아 와서 붙은 게 없으면 멈춘다
+    @ObservationIgnored private var endedWhileExtending = false
     @ObservationIgnored private var statusWatch: AnyCancellable?
 
     init() {
@@ -163,6 +171,8 @@ final class PlayerEngine {
         seekTarget = nil
         seekDoneAt = nil
         startingItem = nil
+        extendingAtEnd = false
+        endedWhileExtending = false
         itemWatch = nil
         current = nil
         lastRecorded = nil
@@ -207,6 +217,7 @@ final class PlayerEngine {
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.refresh()
+                await self.maybeAutofillNow()
                 let pending = self.latest?.hasPending ?? false
                 try? await Task.sleep(for: .seconds(pending ? 2 : 10))
             }
@@ -319,7 +330,9 @@ final class PlayerEngine {
         guard let loaded else {
             // 켜자마자(멈춤) 다음 곡을 눌러도 넘어가야 한다
             guard let latest, let cur = idleIndex(latest) else { return }
-            if cur + 1 < latest.items.count { jumpTo(cur + 1) } else if repeatMode == .all { jumpTo(0) }
+            if cur + 1 < latest.items.count { jumpTo(cur + 1) }
+            else if repeatMode == .all { jumpTo(0) }
+            else if repeatMode == .off { continueAtEnd(after: cur, ended: false) }
             return
         }
         // 큐가 바뀐 채 지금 곡을 듣는 중이면 지금 스트림의 다음 곡은 옛 순서다 → 새 큐의 다음 곡으로
@@ -327,7 +340,9 @@ final class PlayerEngine {
         let tl = loaded.timeline
         if pos + 1 < tl.count { return seekStream(tl[pos + 1].start) }
         guard let latest, let qi = queueIndex(in: latest, pos: pos) else { return }
-        if qi + 1 < latest.items.count { jumpTo(qi + 1) } else if repeatMode == .all { wrapToStart() } // 큐 끝 → 처음으로
+        if qi + 1 < latest.items.count { jumpTo(qi + 1) }
+        else if repeatMode == .all { wrapToStart() } // 큐 끝 → 처음으로
+        else if repeatMode == .off { continueAtEnd(after: qi, ended: false) } // 큐 끝 → 추천곡 (자동 재생)
     }
 
     func prev() {
@@ -524,10 +539,60 @@ final class PlayerEngine {
                 wantPlay = true
                 return waitFor(qi + 1, latest)
             }
+            // 큐 끝: 자동 재생이 켜져 있으면 추천곡을 받아 이어서
+            if let qi, repeatMode == .off { return continueAtEnd(after: qi, ended: true) }
         }
         wantPlay = false
         setCurrent(nil) // 큐 끝: 마지막 곡 기록
         refreshPlaybackState()
+    }
+
+    /// 큐 끝에 닿았을 때(다 들음 ended · 마지막 곡에서 다음 곡): 서버에 추천곡을 붙여 달라고 하고 지금 곡 뒤에 곡이 생기면 그 곡으로.
+    /// 곡이 바뀔 때 미리 붙여 두지만 그 요청이 실패했거나 자동 재생을 나중에 켰으면 여기서 받아 온다.
+    /// 붙은 게 없으면(자동 재생 끔·반복 중·요청 실패): 다 들은 거면 멈추고, 다음 곡을 누른 거면 지금 곡을 그대로 둔다
+    private func continueAtEnd(after qi: Int, ended: Bool) {
+        guard !extendingAtEnd else {
+            if ended { endedWhileExtending = true }
+            return
+        }
+        extendingAtEnd = true
+        endedWhileExtending = false
+        let track = current?.trackId
+        if ended { wantPlay = true }
+        waiting = true
+        refreshPlaybackState()
+        Task { [weak self] in
+            let r = try? await APIClient.current.autofill()
+            guard let self else { return }
+            self.extendingAtEnd = false
+            let ended = ended || self.endedWhileExtending
+            self.endedWhileExtending = false
+            // 그새 다른 곡을 골랐으면 그쪽이 맞다 (기다림 표시도 그쪽이 정한다)
+            guard self.current?.trackId == track else { return }
+            // 이전 요청의 응답만 잃어버렸어도(서버엔 붙음) 다시 물으면 added 0이다: 붙은 수가 아니라 뒤에 곡이 있는지로 본다
+            let states = [r?.state, self.latest].compactMap { $0 }
+            let state = states.max(by: { $0.version < $1.version })
+            var i: Int?
+            if let state {
+                // 지금 곡이 없으면(막 켜서 멈춤 · 큐 끝에서 멈춤) 받은 자리 그대로
+                if let track { i = state.queueIndexOf(trackId: track, hint: qi) } else if state.items.indices.contains(qi) { i = qi }
+            }
+            if let state, let i, i + 1 < state.items.count {
+                if !ended || self.wantPlay { return self.setQueue(state, play: true, startIndex: i + 1) }
+                // 기다리는 사이 멈춤을 눌렀으면 다음 곡에 멈춘 채로
+                if let p = state.streamPos(i + 1) {
+                    self.latest = state
+                    return self.load(state, pos: p, offset: 0, play: false)
+                }
+            }
+            if let r, r.state.version > (self.latest?.version ?? -1) { self.setQueue(r.state) }
+            self.waiting = false
+            if ended {
+                self.wantPlay = false
+                self.setCurrent(nil) // 큐 끝: 마지막 곡 기록
+            }
+            self.refreshPlaybackState()
+        }
     }
 
     private func seekStream(_ t: Double) {
@@ -675,7 +740,18 @@ final class PlayerEngine {
         let key = "\(q.id):\(q.version):\(idx)"
         guard key != autofilledKey else { return }
         autofilledKey = key
-        if let r = try? await APIClient.current.autofill(), r.added > 0 { apply(r.state) }
+        // 실패하면(느린 망·서버 재시작) 잊어서 다음 확인(폴링) 때 다시
+        guard let r = try? await APIClient.current.autofill() else {
+            if autofilledKey == key { autofilledKey = "" }
+            return
+        }
+        if r.added > 0 { apply(r.state) }
+    }
+
+    /// 지금 곡 기준으로 자동 재생 판단을 다시 (폴링마다: 곡이 바뀔 때의 요청이 실패했거나 반복·자동 재생 설정을 바꾼 뒤에도 붙게)
+    private func maybeAutofillNow() async {
+        guard let c = current else { return }
+        await maybeAutofill(trackId: c.trackId, hint: c.index)
     }
 
     // MARK: - 제어 센터 / 미디어 키

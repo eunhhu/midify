@@ -3,17 +3,18 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../db/client.ts'
 import { assets, likes, playlists, plays, tracks } from '../db/schema.ts'
 import type { User } from '../users.ts'
-import { ensureTracks, summariesByTrackIds, type TrackSummary } from './tracks.ts'
+import { ensureTracks, keyOf, summariesByTrackIds, type TrackSummary } from './tracks.ts'
 
 // ---------------------------------------------------------------- 좋아요
 
+/** 좋아요한 곡의 곡 키 (iTunes id, YouTube 곡은 -trackId: library/tracks.ts) */
 export async function likedItunesIds(user: User): Promise<number[]> {
   const rows = await db
-    .select({ itunesId: tracks.itunesId })
+    .select({ id: tracks.id, itunesId: tracks.itunesId })
     .from(likes)
     .innerJoin(tracks, eq(tracks.id, likes.trackId))
     .where(eq(likes.userId, user.id))
-  return rows.map((r) => r.itunesId)
+  return rows.map(keyOf)
 }
 
 export async function likedTracks(user: User): Promise<TrackSummary[]> {
@@ -25,8 +26,8 @@ export async function likedTracks(user: User): Promise<TrackSummary[]> {
   return summariesByTrackIds(rows.map((r) => r.trackId))
 }
 
-export async function setLike(user: User, itunesId: number, liked: boolean) {
-  const [trackId] = await ensureTracks([itunesId])
+export async function setLike(user: User, key: number, liked: boolean) {
+  const [trackId] = await ensureTracks([key])
   if (trackId === undefined) return false
   if (liked) await db.insert(likes).values({ userId: user.id, trackId }).onConflictDoNothing()
   else await db.delete(likes).where(and(eq(likes.userId, user.id), eq(likes.trackId, trackId)))
@@ -114,10 +115,10 @@ export async function deletePlaylist(user: User, id: number) {
 }
 
 /** 맨 뒤에 (at을 주면 그 자리에: 빼기 되돌리기) */
-export async function addToPlaylist(user: User, id: number, itunesIds: number[], at?: number) {
+export async function addToPlaylist(user: User, id: number, keys: number[], at?: number) {
   const row = await owned(user, id)
   if (!row) return null
-  const ids = await ensureTracks(itunesIds)
+  const ids = await ensureTracks(keys)
   const seen = new Set(row.trackIds)
   const fresh = ids.filter((t) => !seen.has(t) && (seen.add(t), true)) // 이미 있는 곡·입력 안 중복 모두 제거
   const pos = at === undefined ? row.trackIds.length : Math.min(Math.max(at, 0), row.trackIds.length)

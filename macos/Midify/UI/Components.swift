@@ -1,38 +1,68 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 // MARK: - 이미지
 
-/// 앨범 아트 캐시 (스크롤해도 다시 받지 않게)
+/// 앨범 아트 캐시 (스크롤해도 다시 받지 않게).
+/// - 받은 그림은 뒤에서 미리 풀어 둔다: 예전엔 메인 스레드가 처음 그릴 때 JPEG를 풀어 목록을 넘길 때 걸렸다
+/// - 캐시는 풀린 크기(가로×세로×4바이트)로 센다: 장 수로만 세면 큰 아트(1000px = 4MB)가 600장까지 쌓일 수 있었다
 @MainActor
 final class ImageLoader {
     static let shared = ImageLoader()
     private let cache = NSCache<NSURL, NSImage>()
-    private var inflight: [URL: Task<NSImage?, Never>] = [:]
+    private var inflight: [URL: Task<Decoded?, Never>] = [:]
 
-    init() { cache.countLimit = 600 }
+    struct Decoded: Sendable {
+        let image: NSImage
+        let bytes: Int
+    }
+
+    init() {
+        cache.countLimit = 600
+        cache.totalCostLimit = 64 << 20
+    }
 
     func cached(_ url: URL) -> NSImage? { cache.object(forKey: url as NSURL) }
 
     func load(_ url: URL) async -> NSImage? {
         if let img = cached(url) { return img }
-        if let t = inflight[url] { return await t.value }
-        let t = Task<NSImage?, Never> {
+        if let t = inflight[url] { return await t.value?.image }
+        let t = Task<Decoded?, Never> {
             guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
-            return NSImage(data: data)
+            return await Self.decode(data)
         }
         inflight[url] = t
-        let img = await t.value
+        let got = await t.value
         inflight[url] = nil
-        if let img { cache.setObject(img, forKey: url as NSURL) }
-        return img
+        if let got { cache.setObject(got.image, forKey: url as NSURL, cost: got.bytes) }
+        return got?.image
+    }
+
+    private nonisolated static func decode(_ data: Data) async -> Decoded? {
+        await Task.detached(priority: .userInitiated) { () -> Decoded? in
+            let now = [kCGImageSourceShouldCacheImmediately as String: true] as CFDictionary
+            guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+                  let cg = CGImageSourceCreateImageAtIndex(src, 0, now)
+            else {
+                // ImageIO가 못 읽는 형식이면 예전처럼 (그릴 때 푼다)
+                guard let img = NSImage(data: data) else { return nil }
+                return Decoded(image: img, bytes: data.count * 4)
+            }
+            return Decoded(image: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)), bytes: cg.bytesPerRow * cg.height)
+        }.value
     }
 }
 
-/// iTunes CDN은 경로의 크기만 바꾸면 작은 이미지를 준다 → 목록에선 작게 (웹 Artwork와 같은 규칙)
+/// iTunes CDN은 경로의 크기만 바꾸면 작은 이미지를 준다 → 목록에선 작게 (웹 Artwork와 같은 규칙).
+/// YouTube 곡의 아트는 영상 썸네일: 작은 자리엔 320x180(mqdefault)이면 충분
 func artworkURL(_ s: String?, size: Int?) -> URL? {
     guard let s else { return nil }
     guard let size else { return URL(string: s) }
+    let youtube = #"^(https://i\.ytimg\.com/vi/[A-Za-z0-9_-]{11}/)[a-z0-9_]+\.jpg$"#
+    if s.range(of: youtube, options: .regularExpression) != nil {
+        return URL(string: size <= 200 ? s.replacingOccurrences(of: youtube, with: "$1mqdefault.jpg", options: .regularExpression) : s)
+    }
     return URL(string: s.replacingOccurrences(of: #"/\d+x\d+bb\.jpg$"#, with: "/\(size)x\(size)bb.jpg", options: .regularExpression))
 }
 
@@ -90,23 +120,118 @@ struct Mosaic: View {
 
 // MARK: - 작은 부품
 
-/// 재생 중 표시 (막대 세 개)
+/// 재생 중 표시 (막대 세 개).
+/// 막대 춤은 Core Animation이 그린다 (반복 애니메이션을 한 번 걸어 두면 화면 서버가 돌린다): 앱은 매 프레임 아무것도 안 한다.
+/// 예전엔 TimelineView가 초당 30번 뷰를 다시 만들고 창을 다시 배치해, 노치에 늘 떠 있는 것만으로 재생 중 CPU 8%를 먹었다 (2026-12)
 struct Eq: View {
     var paused: Bool
     var color: Color = Theme.accent
     /// 움직임 줄이기: 막대 춤을 멈추고 서 있는 모양만 (웹 prefers-reduced-motion과 같음)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        let paused = paused || reduceMotion
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: paused)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(0..<3, id: \.self) { i in
-                    let h = paused ? [0.45, 0.8, 0.6][i] : 0.3 + 0.7 * abs(sin(t * [5.1, 3.7, 4.4][i] + Double(i)))
-                    Capsule().fill(color).frame(width: 3, height: 14 * h)
-                }
+        EqBars(paused: paused || reduceMotion, color: NSColor(color))
+            .frame(width: 13, height: 14)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct EqBars: NSViewRepresentable {
+    let paused: Bool
+    let color: NSColor
+    func makeNSView(context: Context) -> EqView { EqView() }
+    func updateNSView(_ view: EqView, context: Context) { view.update(paused: paused, color: color) }
+}
+
+/// 막대 셋 = 레이어 셋. 높이는 0.3 + 0.7·|sin(속도·t + i)| (예전 TimelineView와 같은 춤), 멈추면 서 있는 모양
+final class EqView: NSView {
+    private static let rest: [CGFloat] = [0.45, 0.8, 0.6]
+    private static let speeds: [Double] = [5.1, 3.7, 4.4]
+    private static let barWidth: CGFloat = 3
+    private static let gap: CGFloat = 2
+    private let bars = (0..<3).map { _ in CALayer() }
+    private var paused = true
+    private var color: NSColor = .white
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        for bar in bars {
+            bar.anchorPoint = CGPoint(x: 0.5, y: 0) // 아래 끝을 붙이고 위로 자란다
+            bar.cornerRadius = Self.barWidth / 2
+            layer?.addSublayer(bar)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private var laidOutHeight: CGFloat = -1
+
+    override func layout() {
+        super.layout()
+        place()
+        // 높이가 바뀔 때만 다시 건다 (다시 걸면 춤이 처음부터라 튄다)
+        if bounds.height != laidOutHeight {
+            laidOutHeight = bounds.height
+            restart()
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        restart() // 창에서 빠졌다 돌아오면(목록 재사용·노치 패널 다시 열기) 다시 건다
+    }
+
+    func update(paused: Bool, color: NSColor) {
+        let changed = paused != self.paused
+        self.paused = paused
+        if color != self.color {
+            self.color = color
+            quietly { for bar in bars { bar.backgroundColor = color.cgColor } }
+        }
+        if changed { restart() }
+    }
+
+    private func quietly(_ body: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        body()
+        CATransaction.commit()
+    }
+
+    private func place() {
+        let total = Self.barWidth * 3 + Self.gap * 2
+        let x0 = (bounds.width - total) / 2
+        quietly {
+            for (i, bar) in bars.enumerated() {
+                bar.backgroundColor = color.cgColor
+                bar.position = CGPoint(x: x0 + CGFloat(i) * (Self.barWidth + Self.gap) + Self.barWidth / 2, y: 0)
             }
-            .frame(height: 14, alignment: .bottom)
+        }
+    }
+
+    private func restart() {
+        let full = bounds.height
+        guard full > 0 else { return }
+        quietly {
+            for (i, bar) in bars.enumerated() {
+                bar.removeAnimation(forKey: "eq")
+                bar.bounds = CGRect(x: 0, y: 0, width: Self.barWidth, height: full * Self.rest[i])
+            }
+        }
+        guard !paused, window != nil else { return }
+        for (i, bar) in bars.enumerated() {
+            // |sin| 한 주기(π/속도)를 점 몇 개로 그리고 부드럽게 잇는다. 막대마다 위상(+i)을 시간으로 옮겨 어긋나게
+            let w = Self.speeds[i]
+            let steps = 16
+            let a = CAKeyframeAnimation(keyPath: "bounds.size.height")
+            a.values = (0...steps).map { k in full * (0.3 + 0.7 * abs(sin(Double.pi * Double(k) / Double(steps)))) }
+            a.calculationMode = .cubic
+            a.duration = Double.pi / w
+            a.timeOffset = (Double(i) / w).truncatingRemainder(dividingBy: a.duration)
+            a.repeatCount = .infinity
+            a.isRemovedOnCompletion = false
+            bar.add(a, forKey: "eq")
         }
     }
 }
@@ -298,6 +423,11 @@ struct Shelf<Content: View, Action: View>: View {
     @State private var geo = Geo()
     /// 넘기는 중인 목표 (움직이는 사이에 또 누르면 여기서부터 한 장 더)
     @State private var aim: (x: CGFloat, at: Date)?
+    /// 넘겨 둔 자리를 기록 칸마다 기억 (뒤로 돌아오면 그대로. PageScroll과 같은 규칙)
+    @Environment(AppStore.self) private var store
+    @Environment(\.pageMemory) private var memory
+    @State private var restored = Flag()
+    private final class Flag { var on = false }
 
     /// 가로 스크롤 상태: 지금 위치 · 보이는 폭 · 전체 폭.
     /// 본문이 사이드바 밑까지 깔려서 왼쪽에 사이드바 폭만큼 여백(contentInsets)이 붙는다 → 그만큼 더해 0부터 세고, scrollTo(x:)도 같은 기준이다
@@ -335,7 +465,21 @@ struct Shelf<Content: View, Action: View>: View {
             .scrollPosition($position)
             .onScrollGeometryChange(for: Geo.self) { g in
                 Geo(x: g.contentOffset.x + g.contentInsets.leading, view: g.containerSize.width, content: g.contentSize.width)
-            } action: { _, now in geo = now }
+            } action: { _, now in
+                geo = now
+                if E2E.enabled && memory.visit == store.visitId { E2E.liveShelves[title] = now.x }
+                if restored.on && memory.visit == store.visitId { memory.shelves[title] = now.x }
+            }
+            .task {
+                if let x = memory.shelves[title], x > 1 {
+                    let until = Date().addingTimeInterval(1)
+                    while geo.content - geo.view < x - 1 && Date() < until { try? await Task.sleep(for: .milliseconds(16)) }
+                    position.scrollTo(x: min(x, max(0, geo.content - geo.view)))
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
+                restored.on = true
+                if E2E.enabled { E2E.scrollShelf[title] = { x in position.scrollTo(x: x) } }
+            }
 
         }
     }
@@ -415,7 +559,10 @@ struct TrackCard: View {
                     }
                 }
             Text(track.title).font(.pd(14, .medium)).foregroundStyle(active ? Theme.accent : Theme.fg).lineLimit(1).padding(.top, 8)
-            Text(track.artist).font(.pd(13)).foregroundStyle(Theme.dim).lineLimit(1)
+            HStack(spacing: 6) {
+                if track.isYoutube { YoutubeBadge() }
+                Text(track.artist).font(.pd(13)).foregroundStyle(Theme.dim).lineLimit(1)
+            }
         }
         .frame(width: 164, alignment: .leading)
         .contentShape(Rectangle())

@@ -114,7 +114,8 @@ export function MenuHost() {
               <div
                 class={
                   narrow()
-                    ? 'rounded-t-2xl border-t border-line bg-panel px-2 pt-2 pb-[max(env(safe-area-inset-bottom),12px)]'
+                    ? // 아래로 배경을 늘려 둔다: 올라오며 살짝 넘칠 때·위로 끌 때 시트 밑에 틈이 보이지 않게
+                      'relative rounded-t-2xl border-t border-line bg-panel px-2 pt-2 pb-[max(env(safe-area-inset-bottom),12px)] after:absolute after:inset-x-0 after:top-full after:h-40 after:bg-panel'
                     : 'rounded-xl border border-line bg-raise/95 p-1.5 shadow-2xl shadow-black/60 backdrop-blur-xl'
                 }
                 onClick={(e) => e.stopPropagation()}

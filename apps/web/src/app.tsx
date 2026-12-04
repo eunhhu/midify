@@ -1,5 +1,5 @@
 /** 로그인한 뒤의 앱 전체 (main.tsx가 로그인을 확인하고 나서 불러온다) */
-import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useRouterState } from '@tanstack/solid-router'
+import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useNavigate, useRouterState } from '@tanstack/solid-router'
 import ListMusic from 'lucide-solid/icons/list-music'
 import MicVocal from 'lucide-solid/icons/mic-vocal'
 import X from 'lucide-solid/icons/x'
@@ -11,6 +11,7 @@ import { Sidebar, TabBar } from './components/Nav.tsx'
 import { DialogHost, Toaster } from './components/Overlays.tsx'
 import { MiniPlayer, PlayerBar } from './components/PlayerBar.tsx'
 import { QueueView } from './components/QueueView.tsx'
+import { ScrollTop } from './components/ScrollTop.tsx'
 import { ShortcutHelp } from './components/Shortcuts.tsx'
 import { me } from './lib/library.ts'
 import './lib/queue.ts' // 큐 동기화 + 엔진 훅 시작
@@ -18,6 +19,7 @@ import { installEdgeBack, installTabSwipe, isIOSStandalone } from './lib/gesture
 import { installShortcuts } from './lib/keys.ts'
 import { DUR, fx, pageIn, play, Reveal, skipNextPage } from './lib/motion.ts'
 import { canGoUp, goUp, installNav } from './lib/nav.ts'
+import { installNowSheet, openNow } from './lib/nowSheet.ts'
 import { buildPeek, goTab, installTabs, isTab, neighborTab } from './lib/tabs.ts'
 import { announce, announcement, panel, setPanel } from './lib/ui.ts'
 import { installVolume } from './lib/volume.ts'
@@ -26,7 +28,7 @@ import { AdminPage } from './routes/Admin.tsx'
 import { AlbumPage, ArtistPage } from './routes/Catalog.tsx'
 import { HomePage } from './routes/Home.tsx'
 import { LibraryPage, LikedPage, PlaylistPage } from './routes/Library.tsx'
-import { NowPage } from './routes/Now.tsx'
+import { NowLayer } from './routes/Now.tsx'
 import { SearchPage } from './routes/Search.tsx'
 import { QueuePage, SettingsPage } from './routes/Settings.tsx'
 import { TrendingPage } from './routes/Trending.tsx'
@@ -126,6 +128,9 @@ function Root() {
   const path = useRouterState({ select: (s) => s.location.pathname })
   // 크게 보기는 화면 전체를 덮는다: 가려진 사이드바·하단 막대·탭으로 Tab·화면 읽기가 새지 않게
   const covered = () => path() === '/now'
+  // 크게 보기는 경로가 아니라 덮개 층(NowLayer)이 그린다: 주소가 /now로 바뀌면 열고, 벗어나면 닫는다
+  const navigate = useNavigate()
+  installNowSheet({ path, open: () => void navigate({ to: '/now' }), back: goUp })
   // 본문이 위로 밀려 올라가면 상태 표시줄(시계·노치) 자리를 흐리게 덮는다 (홈 화면 앱)
   const [scrolled, setScrolled] = createSignal(false)
   let first = true
@@ -170,13 +175,13 @@ function Root() {
       {/* #main 밖에 둔다: 탭을 밀 때 #main이 옆으로 움직인다 */}
       <div
         aria-hidden="true"
-        class={`pointer-events-none fixed inset-x-0 top-0 z-30 h-[var(--safe-top)] bg-bg/90 backdrop-blur-xl transition-opacity duration-200 md:hidden ${scrolled() ? 'opacity-100' : 'opacity-0'}`}
+        class={`calm-when-sheet pointer-events-none fixed inset-x-0 top-0 z-30 h-[var(--safe-top)] bg-bg/90 backdrop-blur-xl transition-opacity duration-200 md:hidden ${scrolled() ? 'opacity-100' : 'opacity-0'}`}
       />
-      <Show when={path() !== '/now'}>
-        <MiniPlayer />
-      </Show>
+      <ScrollTop path={path()} />
+      <MiniPlayer covered={covered()} />
       <PlayerBar inert={covered()} />
       <TabBar inert={covered()} />
+      <NowLayer />
       <MenuHost />
       <Toaster />
       <DialogHost />
@@ -208,7 +213,8 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/artist/$id', component: ArtistPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/album/$id', component: AlbumPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/queue', component: QueuePage }),
-  createRoute({ getParentRoute: () => rootRoute, path: '/now', component: NowPage }),
+  // 크게 보기: 본문엔 아무것도 그리지 않는다 (Root의 NowLayer가 덮는다)
+  createRoute({ getParentRoute: () => rootRoute, path: '/now', component: () => null }),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/admin', component: AdminPage }),
 ])
@@ -231,7 +237,8 @@ if (isIOSStandalone()) {
   installEdgeBack({
     canGoBack: () => canGoUp(router.state.location.pathname),
     back: goUp,
-    target: () => document.getElementById('main'),
+    // 크게 보기에선 본문이 비어 있다: 밀리는 화면 없이 닫기만 (시트가 미니 플레이어로 줄어든다)
+    target: () => (router.state.location.pathname === '/now' ? null : document.getElementById('main')),
   })
 }
 
@@ -251,7 +258,7 @@ installTabSwipe({
 
 // 데스크톱 키보드 단축키 (? 로 목록)
 installShortcuts({
-  go: (to) => void router.navigate({ to }),
+  go: (to) => (to === '/now' ? openNow() : void router.navigate({ to })),
   path: () => router.state.location.pathname,
   back: goUp,
 })

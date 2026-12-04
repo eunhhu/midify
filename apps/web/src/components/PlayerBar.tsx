@@ -1,4 +1,4 @@
-import { Link, useNavigate } from '@tanstack/solid-router'
+import { Link } from '@tanstack/solid-router'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ListMusic from 'lucide-solid/icons/list-music'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
@@ -21,12 +21,14 @@ import { fmtTime } from '../lib/format.ts'
 import { swipe } from '../lib/gestures.ts'
 import { me, setRepeat } from '../lib/library.ts'
 import { createGlide, fx } from '../lib/motion.ts'
-import { queue, setShuffle, shuffleOn } from '../lib/queue.ts'
+import { grabMini, openNow } from '../lib/nowSheet.ts'
+import { queue, setShuffle, shuffleOn, starting } from '../lib/queue.ts'
 import { panel, togglePanel } from '../lib/ui.ts'
 import { canSetVolume, muted, setVolume, toggleMute, volume } from '../lib/volume.ts'
 import { setScrubTarget, snapToLines, visibleLyricTimes } from '../player/scrub.ts'
 import { engine, player } from '../player/store.ts'
 import { Artwork } from './Artwork.tsx'
+import { fromYoutube, YoutubeBadge } from './SourceBadge.tsx'
 import { LikeButton } from './TrackRow.tsx'
 
 /**
@@ -180,7 +182,7 @@ export function Scrubber(p: { class?: string; big?: boolean }) {
 }
 
 export function PlayButton(p: { class?: string; icon?: string }) {
-  const loading = () => player.waiting || (player.buffering && !player.paused)
+  const loading = () => starting() !== null || player.waiting || (player.buffering && !player.paused)
   return (
     <button
       class={`grid place-items-center rounded-full bg-fg text-bg transition-transform hover:scale-105 active:scale-95 disabled:opacity-40 ${p.class ?? 'size-9'}`}
@@ -277,10 +279,11 @@ export function Transport(p: { big?: boolean }) {
   )
 }
 
-/** 곡 정보 아래 줄: 준비 중이면 그걸 알려준다. link면 아티스트 이름을 누르면 아티스트 화면으로 */
+/** 곡 정보 아래 줄: 준비 중이면 그걸 알려준다. link면 아티스트 이름을 누르면 아티스트 화면으로 (YouTube 곡은 아티스트 화면이 없어 뱃지만) */
 export function Subline(p: { class?: string; link?: boolean }) {
+  const youtube = () => !!player.item && fromYoutube(player.item)
   const artist = () =>
-    p.link && player.item ? (
+    p.link && player.item && !youtube() ? (
       <button
         type="button"
         class="max-w-full truncate text-left hover:text-fg hover:underline"
@@ -294,7 +297,17 @@ export function Subline(p: { class?: string; link?: boolean }) {
     )
   return (
     <div class={`truncate text-dim ${p.class ?? 'text-[13px]'}`}>
-      <Show when={player.waiting} fallback={artist()}>
+      <Show
+        when={player.waiting}
+        fallback={
+          <>
+            <Show when={youtube()}>
+              <YoutubeBadge class="mr-1.5 -mt-px" />
+            </Show>
+            {artist()}
+          </>
+        }
+      >
         <span class="inline-flex items-center gap-1 text-accent">
           <LoaderCircle class="size-3 animate-spin" /> 곡을 준비하는 중
         </span>
@@ -343,7 +356,6 @@ function VolumeControl() {
 
 /** 데스크톱: 하단 전체 플레이어 바 */
 export function PlayerBar(p: { inert?: boolean }) {
-  const navigate = useNavigate()
   const iconBtn = (on: boolean) =>
     `grid size-8 place-items-center rounded-full transition-colors hover:bg-white/10 ${on ? 'text-accent' : 'text-dim hover:text-fg'}`
   return (
@@ -355,11 +367,20 @@ export function PlayerBar(p: { inert?: boolean }) {
         >
           {(item) => (
             <>
-              <button class="shrink-0" onClick={() => navigate({ to: '/now' })} aria-label="재생 화면 열기">
+              <button class="shrink-0" onClick={openNow} aria-label="재생 화면 열기">
                 <Artwork url={item().artworkUrl} class="size-14" size={200} />
               </button>
               <div class="min-w-0">
-                <Link to="/now" class="block truncate text-sm font-medium hover:underline" data-testid="bar-title">
+                <Link
+                  to="/now"
+                  class="block truncate text-sm font-medium hover:underline"
+                  data-testid="bar-title"
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey) return
+                    e.preventDefault()
+                    openNow()
+                  }}
+                >
                   {item().title}
                 </Link>
                 <Subline link />
@@ -383,7 +404,7 @@ export function PlayerBar(p: { inert?: boolean }) {
         <button class={iconBtn(panel() === 'queue')} onClick={() => togglePanel('queue')} aria-label="재생 목록" aria-pressed={panel() === 'queue'} title="재생 목록 (Q)">
           <ListMusic class="size-[18px]" />
         </button>
-        <button class={iconBtn(false)} onClick={() => navigate({ to: '/now' })} aria-label="크게 보기" title="크게 보기 (F)">
+        <button class={iconBtn(false)} onClick={openNow} aria-label="크게 보기" title="크게 보기 (F)">
           <ChevronDown class="size-[18px] rotate-180" />
         </button>
       </div>
@@ -391,21 +412,28 @@ export function PlayerBar(p: { inert?: boolean }) {
   )
 }
 
-/** 모바일: 탭 바 위에 떠 있는 미니 플레이어. 누르거나 위로 밀면 크게 보기, 옆으로 밀면 다음/이전 곡 */
-export function MiniPlayer() {
-  const navigate = useNavigate()
+/**
+ * 모바일: 탭 바 위에 떠 있는 미니 플레이어. 누르면 크게 보기가 여기서 자라 오르고, 위로 밀면 손가락을 따라 자란다 (lib/nowSheet.ts).
+ * 옆으로 밀면 다음/이전 곡. 크게 보기가 열려 있어도 그 밑에 그대로 둔다 (닫힐 때 아트가 돌아올 자리, 본문 높이가 그대로)
+ */
+export function MiniPlayer(p: { covered?: boolean }) {
   const pct = () => (player.duration ? Math.min(100, (player.position / player.duration) * 100) : 0)
   return (
     <Show when={player.item}>
       {(item) => (
         // 떠오르는 움직임은 감싸는 요소가, 옆으로 밀어 곡 넘기기(transform)는 안쪽 카드가 쥔다
+        // 가려졌을 때의 inert는 안쪽 카드에 (Motion.div의 속성이 바뀌면 떠오르는 효과가 처음 모습으로 돌아가 버린다)
         <Motion.div {...fx.rise} class="px-2 pb-1.5 md:hidden">
           <div
-            class="relative flex items-center gap-3 overflow-hidden rounded-xl border border-white/5 bg-raise/95 p-2 shadow-lg shadow-black/40 backdrop-blur-xl"
-            onClick={() => navigate({ to: '/now' })}
-            ref={(el) =>
-              swipe(el, { up: () => navigate({ to: '/now' }), left: () => engine().next(), right: () => engine().prev() }, el)
-            }
+            inert={p.covered || undefined}
+            aria-hidden={p.covered || undefined}
+            class="relative flex items-center gap-3 overflow-hidden rounded-xl border border-white/5 bg-raise p-2 shadow-lg shadow-black/40"
+            onClick={openNow}
+            ref={(el) => {
+              swipe(el, { left: () => engine().next(), right: () => engine().prev() }, el)
+              grabMini(el)
+            }}
+            data-mini-card
             data-testid="mini-player"
           >
             <Artwork url={item().artworkUrl} class="size-10" size={120} />
@@ -426,7 +454,8 @@ export function MiniPlayer() {
               </button>
             </div>
             <div class="absolute inset-x-2 bottom-0 h-0.5 overflow-hidden rounded-full bg-white/10">
-              <div class="h-full bg-fg/80" style={{ width: `${pct()}%` }} />
+              {/* 폭 대신 transform: 0.25초마다 바뀌어도 다시 배치하지 않는다 */}
+              <div class="size-full origin-left bg-fg/80" style={{ transform: `scaleX(${pct() / 100})` }} />
             </div>
           </div>
         </Motion.div>

@@ -75,13 +75,21 @@ export { reduced, setReduced }
 /** Motion 요소에 펼치는 효과 한 벌 */
 export type Fx = Pick<Options, 'initial' | 'animate' | 'exit' | 'transition'>
 
-/** from에서 to로 들어오고, 나갈 땐 from으로 되돌아간다. 움직임 줄이기면 처음부터 to, 나갈 땐 바로 빠진다 */
-export function effect(from: MotionKeyframesDefinition, to: MotionKeyframesDefinition, o: { in?: number; out?: number } = {}): Fx {
+/**
+ * from에서 to로 들어오고, 나갈 땐 from으로 되돌아간다. 움직임 줄이기면 처음부터 to, 나갈 땐 바로 빠진다.
+ * spring을 주면 들어올 때 그 스프링 모양으로 (bounce가 있으면 살짝 넘쳤다 자리 잡는다. 길이는 스프링이 정한다)
+ */
+export function effect(
+  from: MotionKeyframesDefinition,
+  to: MotionKeyframesDefinition,
+  o: { in?: number; out?: number; spring?: SpringSpec } = {},
+): Fx {
   if (reduced()) return { initial: false, animate: to }
+  const sp = o.spring && springEase(o.spring)
   return {
     initial: from,
     animate: to,
-    transition: { duration: o.in ?? DUR.base, easing: EASE.enter },
+    transition: sp ? { duration: sp.duration, easing: sp.easing } : { duration: o.in ?? DUR.base, easing: EASE.enter },
     exit: { ...from, transition: { duration: o.out ?? DUR.fast, easing: EASE.exit } },
   }
 }
@@ -92,17 +100,21 @@ export const fx = {
   get fade() {
     return effect({ opacity: 0 }, { opacity: 1 }, { out: DUR.base })
   },
-  /** 살짝 커지며: 데스크톱 팝오버 메뉴 */
+  /** 커지며 툭 (살짝 넘쳤다 자리 잡는다): 데스크톱 팝오버 메뉴 */
   get pop() {
-    return effect({ opacity: 0, scale: 0.96 }, { opacity: 1, scale: 1 })
+    return effect({ opacity: 0, scale: 0.92 }, { opacity: 1, scale: 1 }, { spring: SPRING.pop })
+  },
+  /** 작은 것이 튀어나오며 (맨 위로 버튼): 더 작게 시작해 더 크게 튄다 */
+  get bounce() {
+    return effect({ opacity: 0, scale: 0.6, y: -8 }, { opacity: 1, scale: 1, y: 0 }, { spring: SPRING.pop })
   },
   /** 아래에서 살짝 떠오르며: 대화상자·단축키 도움말 */
   get rise() {
     return effect({ opacity: 0, y: 10 }, { opacity: 1, y: 0 })
   },
-  /** 아래 끝에서 올라오는 시트: 휴대폰 메뉴 */
+  /** 아래 끝에서 올라오는 시트: 휴대폰 메뉴. 살짝 넘쳐 올라왔다 내려앉는다 (시트 아래는 배경을 늘려 틈이 안 보이게) */
   get sheet() {
-    return effect({ y: '100%' }, { y: 0 }, { in: DUR.slow, out: DUR.base })
+    return effect({ y: '100%' }, { y: 0 }, { out: DUR.base, spring: SPRING.menu })
   },
   /** 크게 보기(재생 화면): 아래에서 올라오며 또렷해짐 */
   get lift() {
@@ -332,6 +344,128 @@ export function createGlide(source: () => number, glide: (from: number, to: numb
   )
   onCleanup(() => cancelAnimationFrame(raf))
   return value
+}
+
+// ---------------------------------------------------------------- 스프링 (손을 뗀 뒤 손가락 속도를 이어받는 움직임)
+
+/**
+ * 스프링 성격 (SwiftUI의 .spring(response:bounce:)와 같은 뜻).
+ * response: 한 번 출렁이는 데 걸리는 시간(초) — 짧을수록 빠릿. bounce: 0이면 넘치지 않고 멈춤, 0.2~0.3이면 살짝 튕겼다 멈춤
+ */
+export interface SpringSpec {
+  response: number
+  bounce: number
+}
+export const SPRING = {
+  /** 손가락을 떠난 시트·크게 보기가 마저 가거나 되돌아갈 때: 넘치지 않고 빠릿하게 (iOS 시트) */
+  sheet: { response: 0.36, bounce: 0 },
+  /** 툭 튀어나오는 것 (메뉴 시트 열림·맨 위로 버튼): 살짝 커졌다 자리 잡는다 */
+  pop: { response: 0.42, bounce: 0.26 },
+  /** 손가락을 따라가던 카드가 제자리로 (곡 넘기기 카드·놓친 끌기) */
+  snap: { response: 0.32, bounce: 0.14 },
+  /** 휴대폰 메뉴 시트가 올라올 때: 살짝 넘쳤다 내려앉는다 */
+  menu: { response: 0.44, bounce: 0.16 },
+} satisfies Record<string, SpringSpec>
+
+/** 스프링 한 스텝 (반-암시적 오일러, 질량 1). x: 지금 값, v: 속도(단위/초), dt: 초 */
+export function springStep(x: number, v: number, to: number, dt: number, s: SpringSpec): [number, number] {
+  const k = (2 * Math.PI / s.response) ** 2
+  const c = (4 * Math.PI * (1 - Math.min(0.95, Math.max(0, s.bounce)))) / s.response
+  const nv = v + (-k * (x - to) - c * v) * dt
+  return [x + nv * dt, nv]
+}
+
+/** 다 왔는지: 남은 거리·속도가 거리 단위 eps보다 작다 */
+const settled = (x: number, v: number, to: number, eps: number) => Math.abs(x - to) < eps && Math.abs(v) < eps * 10
+
+/**
+ * 시뮬레이션만 (시험·길이 어림용): 프레임 간격 dt로 끝날 때까지의 값들
+ */
+export function simulateSpring(from: number, to: number, s: SpringSpec, velocity = 0, dt = 1 / 120, eps = 1e-3): number[] {
+  const out: number[] = []
+  let x = from
+  let v = velocity
+  for (let i = 0; i < 2000; i++) {
+    ;[x, v] = springStep(x, v, to, dt, s)
+    out.push(x)
+    if (settled(x, v, to, eps)) break
+  }
+  return out
+}
+
+export interface SpringRun {
+  /** 끝났으면 true, 도중에 멈췄으면(다른 움직임·손가락) false */
+  done: Promise<boolean>
+  stop: () => void
+}
+
+/**
+ * 값 하나를 스프링으로 to까지 (프레임마다 onUpdate). velocity: 시작 속도(단위/초) — 손가락 속도를 넘긴다.
+ * 움직임 줄이기·가려진 화면이면 바로 끝 값. 프레임이 밀려도 튀지 않게 한 스텝은 짧게 잘라 여러 번 돈다.
+ * eps: 다 왔다고 볼 거리 (진행도 0~1이면 0.001, 픽셀이면 0.5쯤)
+ */
+export function springTo(from: number, to: number, o: SpringSpec & { velocity?: number; eps?: number; onUpdate: (x: number) => void }): SpringRun {
+  if (reduced() || document.hidden) {
+    o.onUpdate(to)
+    return { done: Promise.resolve(true), stop: () => {} }
+  }
+  let x = from
+  let v = o.velocity ?? 0
+  const eps = o.eps ?? 1e-3
+  let raf = 0
+  let last = performance.now()
+  let finish: (v: boolean) => void = () => {}
+  const done = new Promise<boolean>((r) => (finish = r))
+  const tick = (now: number) => {
+    let left = Math.min(0.064, (now - last) / 1000) // 탭이 잠깐 멈췄다 돌아와도 한 번에 크게 뛰지 않게
+    last = now
+    while (left > 0) {
+      const dt = Math.min(1 / 240, left)
+      ;[x, v] = springStep(x, v, to, dt, o)
+      left -= dt
+    }
+    if (settled(x, v, to, eps)) {
+      o.onUpdate(to)
+      raf = 0
+      return finish(true)
+    }
+    o.onUpdate(x)
+    raf = requestAnimationFrame(tick)
+  }
+  raf = requestAnimationFrame(tick)
+  return {
+    done,
+    stop: () => {
+      if (!raf) return
+      cancelAnimationFrame(raf)
+      raf = 0
+      finish(false)
+    },
+  }
+}
+
+/**
+ * 스프링을 Motion One에 넘길 곡선으로 (0→1 모양을 미리 계산해 둔 함수 + 다 서는 데 걸리는 시간).
+ * bounce가 있으면 1을 살짝 넘었다 돌아온다: 메뉴 시트·버튼이 툭 튀어나와 자리 잡는 움직임
+ */
+const springCurves = new Map<string, { easing: (t: number) => number; duration: number }>()
+export function springEase(s: SpringSpec): { easing: (t: number) => number; duration: number } {
+  const key = `${s.response}:${s.bounce}`
+  const hit = springCurves.get(key)
+  if (hit) return hit
+  const dt = 1 / 120
+  const xs = [0, ...simulateSpring(0, 1, s, 0, dt, 2e-3)]
+  const n = xs.length - 1
+  const easing = (t: number) => {
+    if (t <= 0) return 0
+    if (t >= 1) return 1
+    const f = t * n
+    const i = Math.floor(f)
+    return xs[i]! + (xs[i + 1]! - xs[i]!) * (f - i)
+  }
+  const out = { easing, duration: n * dt }
+  springCurves.set(key, out)
+  return out
 }
 
 const running = new WeakMap<Element, () => void>()

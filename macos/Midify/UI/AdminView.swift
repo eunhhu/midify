@@ -40,7 +40,7 @@ struct AdminView: View {
     @State private var issued: IssuedAccount?
 
     var body: some View {
-        ScrollView {
+        PageScroll {
             VStack(alignment: .leading, spacing: 0) {
                 PageTitle("계정 관리")
                 VStack(alignment: .leading, spacing: 20) {

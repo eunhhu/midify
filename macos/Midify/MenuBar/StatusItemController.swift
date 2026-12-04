@@ -95,11 +95,12 @@ struct MenuBarLabel: View {
                         ZStack(alignment: .leading) {
                             Capsule().fill(.primary.opacity(0.2))
                             Capsule().fill(e.waiting ? Theme.accent : Color.primary.opacity(0.85))
-                                .frame(width: 26 * (e.waiting ? (Double(PrepSteps.step(e.preparingStatus)) + 0.5) / 4 : e.progress))
+                                .frame(width: 26 * (e.waiting ? (Double(PrepSteps.step(e.preparingStatus)) + 0.5) / 4 : e.duration > 0 ? min(1, Double(e.wholeSecond) / e.duration) : 0))
                         }
                         .frame(width: 26, height: 2)
                         // 줄바꿈 없이 제 폭 그대로 ("-2:07"이 "-2:0 / 7"로 접히지 않게)
-                        Text(e.waiting ? STATUS_LABEL[e.preparingStatus ?? "pending"] ?? "준비 중" : "-" + fmtTime(max(0, e.duration - e.position)))
+                        // 늘 떠 있는 곳이라 초 단위 값만 읽는다 (e.position을 읽으면 0.25초마다 메뉴바 항목을 다시 그린다)
+                        Text(e.waiting ? STATUS_LABEL[e.preparingStatus ?? "pending"] ?? "준비 중" : "-" + fmtTime(max(0, e.duration - Double(e.wholeSecond))))
                             .font(.system(size: 9, weight: e.waiting ? .semibold : .regular).monospacedDigit())
                             .foregroundStyle(e.waiting ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.secondary))
                             .lineLimit(1)

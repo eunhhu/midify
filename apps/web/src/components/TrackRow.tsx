@@ -4,6 +4,7 @@ import Disc3 from 'lucide-solid/icons/disc-3'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
 import Heart from 'lucide-solid/icons/heart'
+import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import ListMusic from 'lucide-solid/icons/list-music'
 import ListPlus from 'lucide-solid/icons/list-plus'
 import ListStart from 'lucide-solid/icons/list-start'
@@ -17,18 +18,21 @@ import { longPress } from '../lib/gestures.ts'
 import { bump, flipList } from '../lib/motion.ts'
 import { reorderHandle } from '../lib/reorder.ts'
 import { addToPlaylist, createPlaylist, isLiked, playlists, toggleLike } from '../lib/library.ts'
-import { enqueue } from '../lib/queue.ts'
+import { enqueue, starting } from '../lib/queue.ts'
 import { player } from '../player/store.ts'
 import { Artwork } from './Artwork.tsx'
 import { type MenuItem, openMenu } from './Menu.tsx'
+import { fromYoutube, YoutubeBadge } from './SourceBadge.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 
 export type Track = Pick<TrackSummary, 'itunesId' | 'title' | 'artist' | 'album' | 'durationMs' | 'artworkUrl'> & {
   trackId?: number | null
   status?: TrackSummary['status']
+  /** youtube = YouTube에서 가져온 곡 (뱃지, 아티스트·앨범 화면 없음) */
+  source?: TrackSummary['source']
 }
 
-/** 곡 공통 메뉴: 다음에 재생 · 큐 끝에 · 플레이리스트에 · 좋아요 · 아티스트 · 앨범 (+ 화면별 추가 항목) */
+/** 곡 공통 메뉴: 다음에 재생 · 큐 끝에 · 플레이리스트에 · 좋아요 · 아티스트 · 앨범 (+ 화면별 추가 항목). YouTube 곡은 아티스트·앨범 화면이 없다 */
 export function trackMenu(t: Track, extra: MenuItem[] = []): MenuItem[] {
   return [
     { label: '다음에 재생', icon: ListStart, run: () => void enqueue([t.itunesId], 'next') },
@@ -42,8 +46,12 @@ export function trackMenu(t: Track, extra: MenuItem[] = []): MenuItem[] {
       ],
     },
     { label: isLiked(t.itunesId) ? '좋아요 취소' : '좋아요', icon: Heart, run: () => void toggleLike(t.itunesId) },
-    { label: '아티스트로 가기', icon: UserRound, run: () => void openArtist(t.itunesId) },
-    { label: '앨범 보기', icon: Disc3, run: () => void openAlbum(t.itunesId) },
+    ...(fromYoutube(t)
+      ? []
+      : [
+          { label: '아티스트로 가기', icon: UserRound, run: () => void openArtist(t.itunesId) },
+          { label: '앨범 보기', icon: Disc3, run: () => void openAlbum(t.itunesId) },
+        ]),
     ...extra,
   ]
 }
@@ -123,7 +131,9 @@ export function TrackRow(p: {
   /** 끌어서 순서 바꾸기 (목록 안 위치). 주면 오른쪽 끝에 손잡이가 생긴다 */
   onReorder?: (from: number, to: number) => Promise<unknown> | void
 }) {
-  const active = () => p.active ?? (player.item?.itunesId === p.track.itunesId && !!player.item)
+  // 방금 눌러 서버에 보내는 중인 곡은 응답 전에 바로 이 줄이 '준비 중' (lib/queue.ts starting)
+  const isStarting = () => starting() === p.track.itunesId
+  const active = () => isStarting() || (p.active ?? (starting() === null && player.item?.itunesId === p.track.itunesId && !!player.item))
   const quick = () => p.quick ?? true
   const menu = (el: HTMLElement) => openMenu(el, trackMenu(p.track, p.menu), p.track.title)
   // 열 표시는 화면 폭이 아니라 이 행이 놓인 자리의 폭으로 정한다 (오른쪽 큐 패널·두 단 차트에서도 제목이 안 눌리게)
@@ -142,7 +152,9 @@ export function TrackRow(p: {
       <Show when={p.rank !== undefined}>
         <div class="tabular w-6 shrink-0 text-center text-sm text-faint">
           <Show when={active()} fallback={p.rank}>
-            <Eq paused={player.paused} class="mx-auto text-accent" />
+            <Show when={!isStarting()} fallback={<LoaderCircle class="mx-auto size-4 animate-spin text-accent" />}>
+              <Eq paused={player.paused} class="mx-auto text-accent" />
+            </Show>
           </Show>
         </div>
       </Show>
@@ -153,7 +165,9 @@ export function TrackRow(p: {
         </div>
         <Show when={p.rank === undefined && active()}>
           <div class="absolute inset-0 grid place-items-center rounded-md bg-black/55 group-hover:hidden">
-            <Eq paused={player.paused} class="text-accent" />
+            <Show when={!isStarting()} fallback={<LoaderCircle class="size-5 animate-spin text-accent" />}>
+              <Eq paused={player.paused} class="text-accent" />
+            </Show>
           </div>
         </Show>
       </div>
@@ -170,6 +184,9 @@ export function TrackRow(p: {
         <div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[13px] text-dim">
           <Show when={p.showStatus && p.track.status && p.track.status !== 'ready'}>
             <StatusBadge status={p.track.status!} />
+          </Show>
+          <Show when={fromYoutube(p.track)}>
+            <YoutubeBadge />
           </Show>
           <span class="truncate">{p.track.artist}</span>
           <Show when={p.meta}>

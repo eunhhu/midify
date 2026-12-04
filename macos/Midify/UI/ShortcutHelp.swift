@@ -57,6 +57,10 @@ struct ShortcutHelp: View {
                     .font(.pd(13, .medium))
                     .foregroundStyle(Theme.dim)
                     .keyboardShortcut(.cancelAction)
+                    // 연 키(⌘/)로도 닫는다
+                    .background {
+                        Button("") { dismiss() }.keyboardShortcut("/", modifiers: .command).hidden()
+                    }
             }
             HStack(alignment: .top, spacing: 28) {
                 ForEach(groups, id: \.0) { g in

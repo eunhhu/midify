@@ -194,16 +194,43 @@ export const fakeVideoId = (itunesId: number) => `vid${String(itunesId).padStart
 export const youtubeMissing = new Set<number>()
 export const downloads: string[] = []
 
+/** YouTube 검색어 기록 (YouTube 곡은 받을 때 다시 찾지 않는지, 검색 캐시가 도는지 확인용) */
+export const youtubeSearches: string[] = []
+/** YouTube 검색이 막힌 상황 (true면 검색이 실패한다) */
+export const youtubeDown = { on: false }
+
+/**
+ * iTunes 카탈로그엔 없는 영상 (설정 '유튜브 소스 사용' 검색용). 검색어에 keyword가 들어 있으면 나온다.
+ * 곡 매칭 검색('아티스트 제목')엔 걸리지 않는 낱말만 쓴다
+ */
+export const YT_ONLY: { keyword: string; videoId: string; title: string; channel: string; durationSec: number | null; thumbnail?: string }[] = [
+  { keyword: 'paper boat', videoId: 'ytonlyA0001', title: '[MV] Moonlit Band - Paper Boat (Official Video)', channel: 'Indie Label Records', durationSec: 201, thumbnail: 'https://i.ytimg.com/vi/ytonlyA0001/hq720.jpg?sqp=-oaymw&rs=AOn4CL' },
+  { keyword: 'paper boat', videoId: 'ytonlyB0002', title: 'Paper Boat (Acoustic)', channel: 'Moonlit Band - Topic', durationSec: 189 },
+  // 곡이 아닌 것: 모음집(너무 김), 라이브 방송(길이 없음)
+  { keyword: 'paper boat', videoId: 'ytonlyC0003', title: 'Moonlit Band Full Album | 1 hour', channel: 'Playlist Zone', durationSec: 3600 },
+  { keyword: 'paper boat', videoId: 'ytonlyD0004', title: 'Moonlit Band LIVE now', channel: 'Moonlit Band', durationSec: null },
+  // iTunes에도 있는 곡(Ditto)의 공식 음원 → 같은 노래라 빠져야 한다. 나머지 둘은 커버라 남는다
+  { keyword: 'newjeans cover', videoId: 'ytcover0001', title: 'NewJeans - Hype Boy (Cover by Jay)', channel: 'Jay Covers', durationSec: 195 },
+  { keyword: 'newjeans cover', videoId: 'ytdupeD0001', title: 'Ditto', channel: 'NewJeans - Topic', durationSec: 185 },
+  { keyword: 'newjeans cover', videoId: 'ytcover0002', title: 'OMG | Piano cover', channel: 'Piano Room', durationSec: 240 },
+  // iTunes 곡(Blueming)의 음원으로 이미 쓰는 영상
+  { keyword: 'flower mv', videoId: 'vid00001003', title: 'IU Blueming flower MV', channel: 'IU Official', durationSec: 217 },
+]
+
 /** 실제 YouTube처럼: "아티스트 - 제목 (Official Audio)" + "아티스트 - Topic" 채널 */
 export function fakeSearchVideos(query: string) {
   const q = query.toLowerCase()
-  return SONGS.filter(
+  youtubeSearches.push(query)
+  if (youtubeDown.on) throw new Error('[fake] youtube blocked')
+  const only = YT_ONLY.filter((v) => q.includes(v.keyword)).map(({ keyword: _, ...v }) => ({ ...v, artists: [v.channel.replace(/ - Topic$/, '')] }))
+  const songs = SONGS.filter(
     (s) => !youtubeMissing.has(s.id) && [s.us, s.kr].some((n) => n && q.includes(n[0].toLowerCase()) && q.includes(n[1].toLowerCase())),
   ).map((s) => ({
     videoId: fakeVideoId(s.id),
     title: `${s.us[1]} - ${s.us[0]} (Official Audio)`,
     artists: [s.us[1]],
     channel: `${s.us[1]} - Topic`,
-    durationSec: Math.round(s.ms / 1000),
+    durationSec: Math.round(s.ms / 1000) as number | null,
   }))
+  return [...songs, ...only]
 }

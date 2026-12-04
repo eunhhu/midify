@@ -258,8 +258,9 @@ struct APIClient: Sendable {
             var autoplay: Bool?
             var chartCountry: String?
             var repeatMode: RepeatMode?
+            var youtube: Bool?
             private enum CodingKeys: String, CodingKey {
-                case autoplay, chartCountry
+                case autoplay, chartCountry, youtube
                 case repeatMode = "repeat"
             }
         }

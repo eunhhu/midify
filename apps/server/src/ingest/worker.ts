@@ -51,6 +51,27 @@ async function ensureSource(track: typeof tracks.$inferSelect): Promise<Source> 
   const [existing] = await db.select().from(sources).where(eq(sources.trackId, track.id))
   if (existing) return existing
 
+  // YouTube 곡: 그 영상이 곧 음원. 찾지 않는다. manual이라 매칭 다시 하기(match/refresh.ts)도 건드리지 않는다
+  if (track.source === 'youtube') {
+    if (!track.videoId) throw new PermanentError('YouTube 곡인데 영상 id가 없음')
+    await db
+      .insert(sources)
+      .values({
+        trackId: track.id,
+        videoId: track.videoId,
+        title: track.title,
+        artists: track.artist,
+        durationSec: track.durationMs ? Math.round(track.durationMs / 1000) : null,
+        score: 100,
+        manual: true,
+        matcherVersion: MATCHER_VERSION,
+      })
+      .onConflictDoNothing()
+    const [saved] = await db.select().from(sources).where(eq(sources.trackId, track.id))
+    if (!saved) throw new Error('failed to save source')
+    return saved
+  }
+
   await setAsset(track.id, 'matching')
   const best = await matchTrack(track)
   if (!best) throw new PermanentError('YouTube에서 맞는 곡을 못 찾음 (수동 지정 필요)')

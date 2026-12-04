@@ -6,7 +6,10 @@ import Foundation
 struct Track: Decodable, Hashable, Sendable {
     /// DB에 아직 없으면 nil (검색·차트 결과)
     let trackId: Int?
+    /// 곡 키: iTunes 곡은 iTunes id, YouTube 곡은 -trackId (음수). 큐·좋아요·플레이리스트에 이걸로 말한다 (서버 library/tracks.ts)
     let itunesId: Int
+    /// 메타데이터 출처: "itunes" | "youtube" (설정 '유튜브 소스 사용'으로 검색에 섞인 곡). 예전 서버는 없다 → nil = iTunes
+    var source: String? = nil
     let title: String
     let artist: String
     let album: String?
@@ -19,6 +22,9 @@ struct Track: Decodable, Hashable, Sendable {
     let listeners: Int?
     let reason: String?
     let genre: String?
+
+    /// YouTube에서 가져온 곡: 뱃지를 붙이고, 아티스트·앨범 화면이 없다
+    var isYoutube: Bool { source == "youtube" || itunesId < 0 }
 }
 
 /// 서버 `QueueState` (apps/server/src/queue/service.ts)
@@ -55,7 +61,9 @@ struct QueueState: Decodable, Equatable, Sendable {
 struct QueueItem: Decodable, Equatable, Identifiable, Sendable {
     let index: Int
     let trackId: Int
+    /// 곡 키 (Track.itunesId 참고: YouTube 곡은 음수)
     let itunesId: Int
+    var source: String? = nil
     let title: String
     let artist: String
     let album: String?
@@ -65,9 +73,10 @@ struct QueueItem: Decodable, Equatable, Identifiable, Sendable {
     let error: String?
 
     var id: Int { index }
+    var isYoutube: Bool { source == "youtube" || itunesId < 0 }
 
     var track: Track {
-        Track(trackId: trackId, itunesId: itunesId, title: title, artist: artist, album: album, durationMs: durationMs,
+        Track(trackId: trackId, itunesId: itunesId, source: source, title: title, artist: artist, album: album, durationMs: durationMs,
               artworkUrl: artworkUrl, status: status, rank: nil, plays: nil, listeners: nil, reason: nil, genre: nil)
     }
 }
@@ -99,18 +108,21 @@ struct UserSettings: Codable, Equatable, Sendable {
     var autoplay: Bool
     var chartCountry: String
     var repeatMode: RepeatMode
+    /// 유튜브 소스 사용: 검색에 YouTube 영상도 곡으로 섞는다 (서버가 이 설정을 보고 검색 결과를 만든다)
+    var youtube: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case autoplay, chartCountry
+        case autoplay, chartCountry, youtube
         case repeatMode = "repeat"
     }
 
-    // 예전 서버는 repeat가 없다 → 끔
+    // 예전 서버는 repeat·youtube가 없다 → 끔
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         autoplay = try c.decodeIfPresent(Bool.self, forKey: .autoplay) ?? true
         chartCountry = try c.decodeIfPresent(String.self, forKey: .chartCountry) ?? "kr"
         repeatMode = (try? c.decodeIfPresent(RepeatMode.self, forKey: .repeatMode)) ?? .off
+        youtube = (try? c.decodeIfPresent(Bool.self, forKey: .youtube)) ?? false
     }
 }
 
