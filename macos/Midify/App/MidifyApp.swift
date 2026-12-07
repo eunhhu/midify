@@ -42,8 +42,9 @@ struct AppCommands: Commands {
                 .keyboardShortcut(.space, modifiers: [])
             Button("다음 곡") { store.engine.next() }.keyboardShortcut(.rightArrow, modifiers: .command)
             Button("이전 곡") { store.engine.prev() }.keyboardShortcut(.leftArrow, modifiers: .command)
-            Button("5초 앞으로") { store.engine.seekTrack(store.engine.position + 5) }.keyboardShortcut(.rightArrow, modifiers: [.command, .option])
-            Button("5초 뒤로") { store.engine.seekTrack(store.engine.position - 5) }.keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+            // 그냥 ← → (웹과 같음). 입력칸에선 입력칸이 먼저 받는다 (AppDelegate 입력칸 예절)
+            Button("5초 앞으로") { store.engine.seekTrack(store.engine.position + 5) }.keyboardShortcut(.rightArrow, modifiers: [])
+            Button("5초 뒤로") { store.engine.seekTrack(store.engine.position - 5) }.keyboardShortcut(.leftArrow, modifiers: [])
             Divider()
             // 음악 앱과 같은 자리: ⌘↑ ⌘↓
             Button("음량 높이기") { store.engine.setVolume(store.engine.audibleVolume + 0.1) }.keyboardShortcut(.upArrow, modifiers: .command)

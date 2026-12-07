@@ -8,24 +8,14 @@
  *   (떠날 때 찍어 둔 화면 복사본) 따라 들어오고, 옆 탭 데이터는 미리 받아 둔다 → 넘어가면 바로 그려진다.
  */
 import { createSignal } from 'solid-js'
-import { parentOf } from './nav.ts'
+import { go, inTransit, isTab, TABS, type Tab, tabOf as treeTabOf } from './nav.ts'
 import { scrollGlide } from './motion.ts'
 
-export const TABS = ['/', '/search', '/trending', '/library'] as const
-export type Tab = (typeof TABS)[number]
-export const isTab = (p: string): p is Tab => (TABS as readonly string[]).includes(p)
+export { isTab, TABS, type Tab }
 
-/** 이 화면이 속한 탭 (플레이리스트 → 보관함, 설정 → 홈). 크게 보기는 열기 전 탭 그대로 */
-export function tabOf(path: string, fallback: Tab = '/'): Tab {
-  let p = path
-  for (let i = 0; i < 4; i++) {
-    if (isTab(p)) return p
-    const up = parentOf(p)
-    if (up === 'back') return fallback
-    if (!up) return '/'
-    p = up
-  }
-  return '/'
+/** 이 화면이 속한 탭 (주소의 첫 마디: /search/artist/1 → 검색). 크게 보기는 지금 탭 그대로 */
+export function tabOf(path: string, current: Tab = '/'): Tab {
+  return treeTabOf(path) ?? current
 }
 
 interface Router {
@@ -200,6 +190,8 @@ export function installTabs(r: unknown) {
     if (isTab(from)) capture(from)
   })
   router.subscribe('onResolved', (e) => {
+    // 다른 가지로 가는 중간 칸(되돌아간 자리)은 건너뛴다: 마지막 칸에서 스크롤·기다림을 푼다
+    if (inTransit()) return
     const path = e.toLocation.pathname
     setActive((t) => tabOf(path, t))
     if (!e.pathChanged) {
@@ -229,11 +221,10 @@ export function goTab(t: Tab): Promise<void> {
     return Promise.resolve()
   }
   restoreNext = true
-  const r = router
   return new Promise<void>((resolve) => {
     settled?.() // 앞선 이동을 기다리던 쪽은 놓아준다
     settled = resolve
-    void r.navigate({ to: t })
+    go(t) // 휴대폰: 기록을 트리 사슬과 맞춰 이동 (탭의 부모는 홈. lib/nav.ts)
     setTimeout(() => settled === resolve && ((settled = null), resolve()), 1500) // 혹시 화면이 안 바뀌어도 멈추지 않게
   })
 }

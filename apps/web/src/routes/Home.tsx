@@ -1,4 +1,6 @@
 import { Link } from '@tanstack/solid-router'
+import { RouteLink } from '../components/RouteLink.tsx'
+import { likedHref, playlistHref } from '../lib/nav.ts'
 import Heart from 'lucide-solid/icons/heart'
 import Play from 'lucide-solid/icons/play'
 import { For, Show } from 'solid-js'
@@ -48,17 +50,16 @@ export function HomePage() {
 
         {/* 빠른 바로가기: 좋아요 + 플레이리스트 */}
         <div class="mt-6 grid grid-cols-2 gap-2 lg:grid-cols-4">
-          <Link to="/liked" class="group flex items-center gap-3 overflow-hidden rounded-lg bg-white/[0.06] pr-3 transition-colors hover:bg-white/[0.1]">
+          <RouteLink href={likedHref} class="group flex items-center gap-3 overflow-hidden rounded-lg bg-white/[0.06] pr-3 transition-colors hover:bg-white/[0.1]">
             <div class="grid size-14 shrink-0 place-items-center bg-gradient-to-br from-violet-500 to-sky-400">
               <Heart class="size-5 text-white" fill="currentColor" />
             </div>
             <span class="truncate text-sm font-semibold">좋아요한 곡</span>
-          </Link>
+          </RouteLink>
           <For each={(d()?.playlists ?? []).slice(0, 7)}>
             {(pl) => (
-              <Link
-                to="/playlist/$id"
-                params={{ id: String(pl.id) }}
+              <RouteLink
+                href={playlistHref(pl.id)}
                 class="group relative flex items-center gap-3 overflow-hidden rounded-lg bg-white/[0.06] pr-3 transition-colors hover:bg-white/[0.1] active:bg-white/[0.1]"
                 {...withMenu(() => playlistMenu(pl), () => pl.name)}
               >
@@ -71,7 +72,7 @@ export function HomePage() {
                 >
                   <Play class="size-3.5 translate-x-px" fill="currentColor" />
                 </button>
-              </Link>
+              </RouteLink>
             )}
           </For>
         </div>

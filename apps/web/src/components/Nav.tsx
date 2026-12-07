@@ -9,6 +9,8 @@ import TrendingUp from 'lucide-solid/icons/trending-up'
 import { For, type JSX } from 'solid-js'
 import { createPlaylist, me, playlists } from '../lib/library.ts'
 import { activeTab, goTab } from '../lib/tabs.ts'
+import { likedHref, playlistHref } from '../lib/nav.ts'
+import { RouteLink } from './RouteLink.tsx'
 import { Mosaic } from './Artwork.tsx'
 import { Wordmark } from './Brand.tsx'
 
@@ -49,26 +51,21 @@ export function Sidebar(p: { inert?: boolean }) {
         </button>
       </div>
       <div class="thin-scrollbar -mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1">
-        <Link to="/liked" class="flex items-center gap-3 rounded-lg p-1.5 hover:bg-white/[0.05]" activeProps={{ class: 'bg-white/[0.06]' }}>
+        <RouteLink href={likedHref} class="flex items-center gap-3 rounded-lg p-1.5 hover:bg-white/[0.05]" activeClass="bg-white/[0.06]">
           <div class="grid size-9 place-items-center rounded-md bg-gradient-to-br from-violet-500 to-sky-400">
             <Heart class="size-4 text-white" fill="currentColor" />
           </div>
           <span class="truncate text-sm">좋아요한 곡</span>
-        </Link>
+        </RouteLink>
         <For each={playlists()}>
           {(pl) => (
-            <Link
-              to="/playlist/$id"
-              params={{ id: String(pl.id) }}
-              class="flex items-center gap-3 rounded-lg p-1.5 hover:bg-white/[0.05]"
-              activeProps={{ class: 'bg-white/[0.06]' }}
-            >
+            <RouteLink href={playlistHref(pl.id)} class="flex items-center gap-3 rounded-lg p-1.5 hover:bg-white/[0.05]" activeClass="bg-white/[0.06]">
               <Mosaic urls={pl.artwork} class="size-9" />
               <div class="min-w-0">
                 <div class="truncate text-sm">{pl.name}</div>
                 <div class="text-xs text-faint">{pl.count}곡</div>
               </div>
-            </Link>
+            </RouteLink>
           )}
         </For>
       </div>

@@ -1,5 +1,7 @@
 /** 아티스트 · 앨범 화면 (iTunes 카탈로그). 곡 메뉴의 '아티스트로 가기'·'앨범 보기', 재생 화면의 아티스트 이름에서 연다 */
-import { Link, useParams } from '@tanstack/solid-router'
+import { useRouterState } from '@tanstack/solid-router'
+import { RouteLink } from '../components/RouteLink.tsx'
+import { catalogHref } from '../lib/nav.ts'
 import { createEffect, createSignal, For, on, Show } from 'solid-js'
 import { Artwork } from '../components/Artwork.tsx'
 import { ErrorNote } from '../components/Shelf.tsx'
@@ -16,9 +18,10 @@ const year = (d: unknown) => (d instanceof Date ? String(d.getFullYear()) : type
 /** 카탈로그는 자주 안 바뀐다 */
 const STALE = 10 * 60_000
 
-export function ArtistPage() {
-  const params = useParams({ from: '/artist/$id' })
-  const id = () => Number(params().id)
+export function ArtistPage(p: { id: number }) {
+  const id = () => p.id
+  // 지금 주소: 아티스트·앨범 링크를 이 화면 아래에 붙인다 (뒤로 = 이 화면)
+  const here = useRouterState({ select: (s) => s.location.pathname })
   const q = createQ(() => ({ queryKey: ['artist', id()], queryFn: () => unwrap(api.artists({ artistId: id() }).get()), staleTime: STALE }))
   const a = () => q.data
   // 인기곡 펼침: 앨범에 들어갔다 뒤로 오면 그대로 (접혀 버리면 되살린 스크롤 자리가 없어진다. lib/tabs.ts)
@@ -60,13 +63,13 @@ export function ArtistPage() {
               <div class="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-x-4 gap-y-6">
                 <For each={a()!.albums}>
                   {(al) => (
-                    <Link to="/album/$id" params={{ id: String(al.collectionId) }} class="group block min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent">
+                    <RouteLink href={catalogHref('album', al.collectionId, here())} class="group block min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent">
                       <Artwork url={al.artworkUrl} size={400} class="aspect-square w-full shadow-lg shadow-black/30 transition-transform group-hover:scale-[1.02]" rounded="rounded-xl" />
                       <div class="mt-2 truncate text-sm font-medium">{al.title}</div>
                       <div class="truncate text-[13px] text-dim">
                         {[year(al.releaseDate), al.trackCount ? `${al.trackCount}곡` : ''].filter(Boolean).join(' · ')}
                       </div>
-                    </Link>
+                    </RouteLink>
                   )}
                 </For>
               </div>
@@ -78,9 +81,10 @@ export function ArtistPage() {
   )
 }
 
-export function AlbumPage() {
-  const params = useParams({ from: '/album/$id' })
-  const id = () => Number(params().id)
+export function AlbumPage(p: { id: number }) {
+  const id = () => p.id
+  // 지금 주소: 아티스트·앨범 링크를 이 화면 아래에 붙인다 (뒤로 = 이 화면)
+  const here = useRouterState({ select: (s) => s.location.pathname })
   const q = createQ(() => ({ queryKey: ['album', id()], queryFn: () => unwrap(api.albums({ collectionId: id() }).get()), staleTime: STALE }))
   const al = () => q.data
   const ids = () => (al()?.tracks ?? []).map((t) => t.itunesId)
@@ -97,9 +101,9 @@ export function AlbumPage() {
             sub={
               <>
                 <Show when={al()!.artistId} fallback={al()!.artist}>
-                  <Link to="/artist/$id" params={{ id: String(al()!.artistId) }} class="font-medium text-fg hover:underline">
+                  <RouteLink href={catalogHref('artist', al()!.artistId!, here())} class="font-medium text-fg hover:underline">
                     {al()!.artist}
-                  </Link>
+                  </RouteLink>
                 </Show>
                 {[year(al()!.releaseDate), `${al()!.tracks.length}곡`, al()!.tracks.length ? fmtTotal(total()) : ''].filter(Boolean).map((x) => ` · ${x}`).join('')}
               </>

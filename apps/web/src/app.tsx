@@ -1,5 +1,5 @@
 /** 로그인한 뒤의 앱 전체 (main.tsx가 로그인을 확인하고 나서 불러온다) */
-import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useNavigate, useRouterState } from '@tanstack/solid-router'
+import { createRootRoute, createRoute, createRouter, Outlet, redirect, RouterProvider, useNavigate, useRouterState } from '@tanstack/solid-router'
 import ListMusic from 'lucide-solid/icons/list-music'
 import MicVocal from 'lucide-solid/icons/mic-vocal'
 import X from 'lucide-solid/icons/x'
@@ -18,7 +18,7 @@ import './lib/queue.ts' // 큐 동기화 + 엔진 훅 시작
 import { installEdgeBack, installTabSwipe, isIOSStandalone } from './lib/gestures.ts'
 import { installShortcuts } from './lib/keys.ts'
 import { DUR, fx, pageIn, play, Reveal, skipNextPage } from './lib/motion.ts'
-import { canGoUp, goUp, installNav } from './lib/nav.ts'
+import { canGoUp, go, goUp, inTransit, installNav, legacyPath, nodesOf, titleOf, topOf } from './lib/nav.ts'
 import { installNowSheet, openNow } from './lib/nowSheet.ts'
 import { buildPeek, goTab, installTabs, isTab, neighborTab } from './lib/tabs.ts'
 import { announce, announcement, panel, setPanel } from './lib/ui.ts'
@@ -108,23 +108,6 @@ function SidePanel(p: { inert?: boolean }) {
   )
 }
 
-/** 화면 이름: 탭 제목과 화면 읽기 프로그램 안내 ('검색 화면') */
-const TITLES: [RegExp, string][] = [
-  [/^\/$/, '홈'],
-  [/^\/search/, '검색'],
-  [/^\/trending/, '트렌딩'],
-  [/^\/library/, '보관함'],
-  [/^\/liked/, '좋아요한 곡'],
-  [/^\/history/, '재생 기록'],
-  [/^\/playlist\//, '플레이리스트'],
-  [/^\/artist\//, '아티스트'],
-  [/^\/album\//, '앨범'],
-  [/^\/queue/, '재생 목록'],
-  [/^\/now/, '지금 재생 중'],
-  [/^\/settings/, '설정'],
-  [/^\/admin/, '관리'],
-]
-const titleOf = (path: string) => TITLES.find(([re]) => re.test(path))?.[1] ?? 'midify'
 
 function Root() {
   const path = useRouterState({ select: (s) => s.location.pathname })
@@ -137,6 +120,7 @@ function Root() {
   const [scrolled, setScrolled] = createSignal(false)
   let first = true
   createEffect(() => {
+    if (inTransit()) return // 다른 가지로 가는 중간 칸은 안내하지 않는다
     const t = titleOf(path())
     document.title = t === '홈' ? 'midify' : `${t} · midify`
     // 첫 화면은 읽어 주지 않는다 (페이지 제목이 이미 읽힘)
@@ -144,7 +128,7 @@ function Root() {
     else announce(`${t} 화면`)
   })
   // 화면이 바뀌면 본문이 살짝 또렷해지게. 크게 보기는 스스로 올라오므로 빼고, 거기서 돌아올 땐 한다
-  createEffect(on(path, (to) => to !== '/now' && pageIn(document.getElementById('main')), { defer: true }))
+  createEffect(on(path, (to) => to !== '/now' && !inTransit() && pageIn(document.getElementById('main')), { defer: true }))
   return (
     <div class="flex h-app flex-col">
       <a
@@ -194,6 +178,35 @@ function Root() {
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
 
+/** 트리 안 화면 하나 (lib/nav.ts의 마디 종류로 고른다). 같은 종류에서 id가 바뀌면 새로 그린다 */
+function StackPage() {
+  const path = useRouterState({ select: (s) => s.location.pathname })
+  const top = () => topOf(path())
+  const idOf = (kind: string) => (top()?.kind === kind ? top()!.id : undefined)
+  return (
+    <Switch>
+      <Match when={top()?.kind === 'liked'}>
+        <LikedPage />
+      </Match>
+      <Match when={top()?.kind === 'history'}>
+        <HistoryPage />
+      </Match>
+      <Match when={top()?.kind === 'admin'}>
+        <AdminPage />
+      </Match>
+      <Match when={idOf('playlist')} keyed>
+        {(id) => <PlaylistPage id={id} />}
+      </Match>
+      <Match when={idOf('artist')} keyed>
+        {(id) => <ArtistPage id={id} />}
+      </Match>
+      <Match when={idOf('album')} keyed>
+        {(id) => <AlbumPage id={id} />}
+      </Match>
+    </Switch>
+  )
+}
+
 const rootRoute = createRootRoute({ component: Root })
 const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/', component: HomePage }),
@@ -210,16 +223,21 @@ const routeTree = rootRoute.addChildren([
     validateSearch: (s: Record<string, unknown>): { country?: string } => ({ country: str(s.country) }),
   }),
   createRoute({ getParentRoute: () => rootRoute, path: '/library', component: LibraryPage }),
-  createRoute({ getParentRoute: () => rootRoute, path: '/liked', component: LikedPage }),
-  createRoute({ getParentRoute: () => rootRoute, path: '/history', component: HistoryPage }),
-  createRoute({ getParentRoute: () => rootRoute, path: '/playlist/$id', component: PlaylistPage }),
-  createRoute({ getParentRoute: () => rootRoute, path: '/artist/$id', component: ArtistPage }),
-  createRoute({ getParentRoute: () => rootRoute, path: '/album/$id', component: AlbumPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/queue', component: QueuePage }),
   // 크게 보기: 본문엔 아무것도 그리지 않는다 (Root의 NowLayer가 덮는다)
   createRoute({ getParentRoute: () => rootRoute, path: '/now', component: () => null }),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: SettingsPage }),
-  createRoute({ getParentRoute: () => rootRoute, path: '/admin', component: AdminPage }),
+  // 그 밖의 트리 안 화면 (탭 아래 화면·아티스트·앨범): 주소의 마지막 마디로 그린다. 트리 밖 주소는 홈으로, 예전 주소는 새 주소로
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '$',
+    component: StackPage,
+    beforeLoad: ({ location }) => {
+      const old = legacyPath(location.pathname)
+      if (old) throw redirect({ href: old, replace: true })
+      if (!nodesOf(location.pathname)) throw redirect({ to: '/', replace: true })
+    },
+  }),
 ])
 const router = createRouter({ routeTree, defaultPreload: 'intent', scrollRestoration: true })
 
@@ -261,7 +279,7 @@ installTabSwipe({
 
 // 데스크톱 키보드 단축키 (? 로 목록)
 installShortcuts({
-  go: (to) => (to === '/now' ? openNow() : void router.navigate({ to })),
+  go: (to) => (to === '/now' ? openNow() : go(to)),
   path: () => router.state.location.pathname,
   back: goUp,
 })

@@ -1,4 +1,5 @@
-import { Link, useNavigate, useParams } from '@tanstack/solid-router'
+import { RouteLink } from '../components/RouteLink.tsx'
+import { goUp, likedHref, playlistHref } from '../lib/nav.ts'
 import Heart from 'lucide-solid/icons/heart'
 import Pencil from 'lucide-solid/icons/pencil'
 import Play from 'lucide-solid/icons/play'
@@ -56,15 +57,15 @@ export function LibraryPage() {
         보관함
       </PageTitle>
       <div class="grid grid-cols-2 gap-x-4 gap-y-6 px-4 sm:grid-cols-3 md:px-8 lg:grid-cols-4 xl:grid-cols-5">
-        <Link to="/liked" class="group">
+        <RouteLink href={likedHref} class="group">
           <div class="grid aspect-square place-items-center rounded-xl bg-gradient-to-br from-violet-500 via-indigo-500 to-sky-400 shadow-lg shadow-black/30">
             <Heart class="size-12 text-white drop-shadow" fill="currentColor" />
           </div>
           <div class="mt-2 text-sm font-semibold">좋아요한 곡</div>
-        </Link>
+        </RouteLink>
         <For each={playlists()}>
           {(pl) => (
-            <Link to="/playlist/$id" params={{ id: String(pl.id) }} class="group" {...withMenu(() => playlistMenu(pl), () => pl.name)}>
+            <RouteLink href={playlistHref(pl.id)} class="group" {...withMenu(() => playlistMenu(pl), () => pl.name)}>
               <div class="relative">
                 <Mosaic urls={pl.artwork} class="aspect-square w-full shadow-lg shadow-black/30" rounded="rounded-xl" />
                 {/* 마우스를 올렸을 때만 보이고 눌린다 (휴대폰에선 안 보이는 버튼이 눌려 재생되지 않게. 길게 누르면 메뉴에 재생이 있다) */}
@@ -78,7 +79,7 @@ export function LibraryPage() {
               </div>
               <div class="mt-2 truncate text-sm font-semibold">{pl.name}</div>
               <div class="text-[13px] text-dim">{pl.count}곡</div>
-            </Link>
+            </RouteLink>
           )}
         </For>
       </div>
@@ -134,10 +135,8 @@ export function CollectionHeader(p: { cover: JSX.Element; kind: string; title: s
   )
 }
 
-export function PlaylistPage() {
-  const params = useParams({ from: '/playlist/$id' })
-  const navigate = useNavigate()
-  const id = () => Number(params().id)
+export function PlaylistPage(p: { id: number }) {
+  const id = () => p.id
   const q = createQ(() => ({ queryKey: ['playlist', id()], queryFn: () => unwrap(api.playlists({ id: id() }).get()) }))
   const pl = () => q.data
   const total = () => (pl()?.tracks ?? []).reduce((s, t) => s + (t.durationMs ?? 0) / 1000, 0)
@@ -162,7 +161,7 @@ export function PlaylistPage() {
                 <button
                   class="grid size-11 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-danger"
                   onClick={async () => {
-                    if (await deletePlaylist(pl()!)) void navigate({ to: '/library' })
+                    if (await deletePlaylist(pl()!)) goUp()
                   }}
                   aria-label="삭제"
                 >

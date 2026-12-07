@@ -83,6 +83,14 @@ const typing = (t: EventTarget | null) => {
 
 /** 스페이스·엔터를 스스로 쓰는 컨트롤 (버튼을 누르는 중엔 재생/정지로 가로채지 않는다) */
 const activates = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest?.('button, a, [role="button"], [role="menuitem"], input, summary')
+/**
+ * 방향키를 스스로 쓰는 곳 (슬라이더·메뉴·목록·탭 묶음·선택 칸). 버튼·링크는 방향키를 안 쓰니 여기 없다:
+ * 재생 버튼을 누른 뒤처럼 버튼에 포커스가 남아 있어도 ← → 는 5초 이동 (맥·Windows 앱에서 늘 되게)
+ */
+const usesArrows = (t: EventTarget | null) =>
+  !!(t as HTMLElement | null)?.closest?.(
+    'input, textarea, select, [contenteditable="true"], [role="slider"], [role="menu"], [role="menuitem"], [role="listbox"], [role="tablist"], [role="radiogroup"]',
+  )
 
 /** 열린 메뉴·대화상자가 있으면 그쪽이 키를 처리한다 */
 const overlayOpen = () => !!document.querySelector('[role="menu"], [role="dialog"][aria-modal="true"]')
@@ -122,7 +130,7 @@ export function installShortcuts(o: { go: Go; path: () => string; back: () => vo
 
     // ⌥/Alt + 숫자·글자: 이동 (맥에서 ⌥는 글자를 바꾸므로 e.code로 본다)
     if (e.altKey && !e.metaKey && !e.ctrlKey) {
-      const to = ({ Digit1: '/', Digit2: '/trending', Digit3: '/library', Digit4: '/liked', Comma: '/settings' } as const)[code as 'Digit1']
+      const to = ({ Digit1: '/', Digit2: '/trending', Digit3: '/library', Digit4: '/library/liked', Comma: '/settings' } as const)[code as 'Digit1']
       if (to) return (e.preventDefault(), o.go(to))
       if (code === 'KeyN') return (e.preventDefault(), void createPlaylist())
       return
@@ -154,8 +162,8 @@ export function installShortcuts(o: { go: Go; path: () => string; back: () => vo
         return engine().toggle()
       case 'ArrowLeft':
       case 'ArrowRight': {
-        // 슬라이더·목록 안에서 방향키를 쓰는 중이면 놔둔다
-        if (activates(e.target) || !player.item) return
+        // 슬라이더·메뉴·목록 안에서 방향키를 쓰는 중이면 놔둔다
+        if (usesArrows(e.target) || !player.item) return
         e.preventDefault()
         return engine().seekTrack(player.position + (k === 'ArrowLeft' ? -5 : 5))
       }

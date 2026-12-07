@@ -1,4 +1,5 @@
-import { Link } from '@tanstack/solid-router'
+import { RouteLink } from '../components/RouteLink.tsx'
+import { adminHref } from '../lib/nav.ts'
 import { createResource, createSignal, For, Show } from 'solid-js'
 import { PageTitle } from '../components/Shelf.tsx'
 import { api, ApiError, unwrap } from '../lib/api.ts'
@@ -126,9 +127,9 @@ export function SettingsPage() {
               <div class="font-medium">계정 관리</div>
               <div class="text-sm text-faint">친구에게 아이디·비밀번호 발급, 재발급, 삭제</div>
             </div>
-            <Link to="/admin" class="rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]">
+            <RouteLink href={adminHref} class="rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]">
               열기
-            </Link>
+            </RouteLink>
           </div>
         </Show>
 
