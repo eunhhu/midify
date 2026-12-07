@@ -1,7 +1,7 @@
 import { desc, eq } from 'drizzle-orm'
 import { db } from '../db/client.ts'
 import { likes, plays } from '../db/schema.ts'
-import { recommend, type Recommendation } from '../discover/recommend.ts'
+import { recentlyAutoAdded, recommend, rememberAutoAdded, type Recommendation } from '../discover/recommend.ts'
 import { RateLimitedError } from '../sources/http.ts'
 import type { User } from '../users.ts'
 import { addToQueue, queueFor, stateFor, type QueueState } from './service.ts'
@@ -25,7 +25,14 @@ export async function autofill(user: User) {
     why(0)
     return { added: 0, state: await stateFor(user) }
   }
-  const recs = await recommend(user, { seeds: q.trackIds.slice(-3).reverse(), exclude: q.trackIds, limit: 6 })
+  // 큐 끝 곡들의 아티스트와 최근에 자동 재생이 붙였던 곡은 덜 (한 아티스트로만 흘러가거나 날마다 같은 곡만 붙지 않게)
+  const recs = await recommend(user, {
+    seeds: q.trackIds.slice(-3).reverse(),
+    exclude: q.trackIds,
+    recent: q.trackIds.slice(-10),
+    avoid: recentlyAutoAdded(user.id),
+    limit: 6,
+  })
   // 받기에 실패한 곡은 저절로 다시 받지 않는다: 붙이면 재생이 그 곡에서 멈춘다
   const usable = recs.filter((r) => r.status !== 'failed')
   const pick = usable.slice(0, LOW_WATER)
@@ -34,6 +41,7 @@ export async function autofill(user: User) {
     return { added: 0, state: await stateFor(user) }
   }
   let state: QueueState
+  let added = pick
   try {
     state = await addToQueue(user, pick.map((r) => r.itunesId), 'append')
   } catch (e) {
@@ -45,11 +53,13 @@ export async function autofill(user: User) {
       throw e // 429: 클라이언트가 조금 뒤 다시 묻는다
     }
     state = await addToQueue(user, known.map((r) => r.itunesId), 'append')
+    added = known
   }
+  rememberAutoAdded(user.id, added.map((r) => r.itunesId))
   // 못 찾은 곡은 addToQueue가 조용히 빼므로 실제로 늘어난 수를 센다
-  const added = Math.max(0, state.items.length - q.trackIds.length)
-  why(added)
-  return { added, state }
+  const n = Math.max(0, state.items.length - q.trackIds.length)
+  why(n)
+  return { added: n, state }
 }
 
 /** 홈 추천: 최근 들은 곡 + 좋아요를 시드로 */
