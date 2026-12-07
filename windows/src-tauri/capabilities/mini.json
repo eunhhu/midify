@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mini",
+  "description": "트레이 미니 플레이어 (앱에 든 ui/mini.html): 상태 받기 + 버튼. 서버 페이지 권한은 main.rs가 런타임에 따로 준다",
+  "windows": ["mini"],
+  "permissions": ["core:event:default", "allow-mini-ready", "allow-mini-command"]
+}

@@ -41,6 +41,15 @@ export const SONGS: Song[] = [
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ id: 7100 + n, artistId: 9, us: [`Step ${n}`, 'Jump Crew'] as [string, string], album: 'Jump', genre: 'Dance', ms: 200_000 })),
   // 매칭 다시 하기 테스트 전용
   ...[1, 2, 3, 4, 5].map((n) => ({ id: 7200 + n, artistId: 11, us: [`Redo ${n}`, 'Rematch Band'] as [string, string], album: 'Again', genre: 'Indie', ms: 180_000 })),
+  // 추천: 비슷한 아티스트가 비어 오는 곡 테스트 전용 (영상 관련 항목이 빈 곡 · 거꾸로 찾기 · 같은 장르 내 기록)
+  { id: 7301, artistId: 12, us: ['Fresh Start', 'Fresh Girls'], album: 'Fresh', genre: 'K-Pop', ms: 190_000 },
+  { id: 7302, artistId: 12, us: ['Fresh Air', 'Fresh Girls'], album: 'Fresh', genre: 'K-Pop', ms: 190_000 },
+  { id: 7311, artistId: 13, us: ['Echo One', 'Echo Crew'], album: 'Echo', genre: 'K-Pop', ms: 190_000 },
+  { id: 7312, artistId: 13, us: ['Echo Two', 'Echo Crew'], album: 'Echo', genre: 'K-Pop', ms: 190_000 },
+  { id: 7321, artistId: 14, us: ['Alone Again', 'Lone Star'], album: 'Alone', genre: 'K-Pop', ms: 190_000 },
+  { id: 7331, artistId: 15, us: ['Night Bloom', 'Quiet Bloom'], album: 'Bloom', genre: 'Jazz', ms: 190_000 },
+  { id: 7341, artistId: 16, us: ['Blue Cat', 'Jazz Cat'], album: 'Cats', genre: 'Jazz', ms: 190_000 },
+  { id: 7351, artistId: 17, us: ['Loud Noise', 'Rock Dog'], album: 'Dogs', genre: 'Rock', ms: 190_000 },
   // 캐시 정리 테스트 전용 (다른 테스트의 큐·차트·추천에 안 걸리게)
   ...[1, 2, 3, 4, 5].map((n) => ({ id: 7000 + n, artistId: 7, us: [`Track ${n}`, 'Evict Band'] as [string, string], album: 'LRU', genre: 'Indie', ms: 180_000 })),
 ]
@@ -48,7 +57,12 @@ export const SONGS: Song[] = [
 export const CHARTS: Record<string, number[]> = {
   kr: [2001, 5001, 1001, 4001, 3001, 1004, 2002],
   us: [3001, 4001, 4002, 3002],
+  au: [3001, 4001],
+  ca: [4002],
 }
+
+/** 실제 RSS처럼 가끔 504(fail만큼, 그다음부터 정상)·느림(delayMs) */
+export const rssFlaky = { fail: 0, delayMs: 0 }
 
 /** 호출 기록 (캐시가 정말 외부 요청을 줄이는지 확인용) */
 export const netLog: string[] = []
@@ -130,10 +144,15 @@ function itunes(url: URL): Response {
   return json({ errorMessage: 'not found' }, 404)
 }
 
-function rss(url: URL): Response {
+async function rss(url: URL): Promise<Response> {
+  if (rssFlaky.delayMs) await Bun.sleep(rssFlaky.delayMs)
   const m = url.pathname.match(/^\/api\/v2\/([a-z]{2})\/music\/most-played\/\d+\/songs\.json$/)
   const ids = m ? CHARTS[m[1]!] : undefined
   if (!ids) return new Response('bad gateway', { status: 502 })
+  if (rssFlaky.fail > 0) {
+    rssFlaky.fail--
+    return new Response('gateway timeout', { status: 504 })
+  }
   return json({
     feed: {
       results: ids.map((id) => {
@@ -193,6 +212,27 @@ export const fakeVideoId = (itunesId: number) => `vid${String(itunesId).padStart
 /** 검색 결과에서 빼버릴 곡 (매칭 실패 경로 테스트) */
 export const youtubeMissing = new Set<number>()
 export const downloads: string[] = []
+
+/**
+ * YouTube Music '관련 항목'의 비슷한 아티스트 (영상 id → 이름, YouTube Music 표기 그대로).
+ * 추천 테스트가 쓴다: 시드 본인('아이유')·장르가 다른 아티스트('The Weeknd')가 섞여 있다
+ */
+export const RELATED: Record<string, string[]> = {
+  [fakeVideoId(1001)]: ['NewJeans (뉴진스)', 'The Weeknd', '아이유'],
+  [fakeVideoId(7302)]: ['Echo Crew'],
+  [fakeVideoId(7311)]: ['Lone Star (론스타)', 'Fresh Girls'],
+}
+
+/** youtubei.js music.getRelated 응답 모양 (선반 하나에 아티스트 항목, 다른 종류 항목도 섞어서) */
+export function fakeRelated(videoId: string) {
+  const names = RELATED[videoId] ?? []
+  return {
+    contents: [
+      { contents: [{ item_type: 'playlist', title: '추천 재생목록' }] },
+      { contents: names.map((title) => ({ item_type: 'artist', title })) },
+    ],
+  }
+}
 
 /** YouTube 검색어 기록 (YouTube 곡은 받을 때 다시 찾지 않는지, 검색 캐시가 도는지 확인용) */
 export const youtubeSearches: string[] = []

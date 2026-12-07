@@ -30,6 +30,9 @@ struct LibraryView: View {
                     }
                 }
                 .padding(.horizontal, 32)
+                // 최근 들은 곡 10개, 더 길게는 '모두 보기' → 재생 기록. 곡을 누르면 홈의 '최근 들은 곡'처럼 이 목록을 그 곡부터
+                RecentPlays { items, i in Task { await store.playTracks(items.map(\.itunesId), startAt: i) } }
+                    .padding(.horizontal, 24).padding(.top, 40)
             }
             .padding(.bottom, 40)
         }

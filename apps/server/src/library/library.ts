@@ -168,6 +168,41 @@ export async function recordPlay(
   return true
 }
 
+export interface HistoryItem extends TrackSummary {
+  /** 마지막으로 들은 때 (ISO) */
+  playedAt: string
+  /** 들은 횟수 */
+  plays: number
+}
+
+/** 재생 기록 다음 쪽 커서 모양: Postgres timestamptz 글자 그대로 ('2026-12-07 03:12:45.123456+00') */
+export const HISTORY_CURSOR = '^\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?([+-]\\d{2}(:?\\d{2})?|Z)?$'
+
+/**
+ * 재생 기록 (보관함 › 재생 기록, 검색 탭의 '최근 재생'): 곡마다 한 줄, 마지막으로 들은 순.
+ * before(앞 쪽의 next)보다 먼저 들은 곡부터 limit개. next는 커서를 µs까지 그대로 돌려준다
+ * (JS Date로 바꾸면 ms에서 잘려 쪽 경계의 곡이 두 번 나올 수 있다)
+ */
+export async function playHistory(user: User, opts: { before?: string; limit?: number } = {}): Promise<{ items: HistoryItem[]; next: string | null }> {
+  const limit = Math.min(Math.max(Math.floor(opts.limit ?? 50), 1), 100)
+  const rows = [
+    ...(await db.execute<{ track_id: number; last: string; n: number }>(sql`
+      select track_id, max(played_at)::text as last, count(*)::int as n from plays
+      where user_id = ${user.id}
+      group by track_id
+      ${opts.before ? sql`having max(played_at) < ${opts.before}::timestamptz` : sql``}
+      order by max(played_at) desc, track_id desc
+      limit ${limit + 1}`)),
+  ]
+  const page = rows.slice(0, limit)
+  const byId = new Map((await summariesByTrackIds(page.map((r) => r.track_id))).map((s) => [s.trackId!, s]))
+  const items = page.flatMap((r) => {
+    const s = byId.get(r.track_id)
+    return s ? [{ ...s, playedAt: new Date(r.last).toISOString(), plays: r.n }] : []
+  })
+  return { items, next: rows.length > limit ? page[page.length - 1]!.last : null }
+}
+
 export async function recentTracks(user: User, limit = 20): Promise<TrackSummary[]> {
   const rows = await db
     .select({ trackId: plays.trackId, last: sql<string>`max(${plays.playedAt})` })

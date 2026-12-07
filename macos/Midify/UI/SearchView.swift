@@ -29,7 +29,12 @@ struct SearchView: View {
             PageScroll {
                 VStack(alignment: .leading, spacing: 0) {
                     if term.isEmpty {
-                        recentSearches
+                        VStack(alignment: .leading, spacing: 28) {
+                            recentSearches
+                            // 검색어만이 아니라 들었던 곡도: 검색 결과처럼 그 곡만 큐에 넣고, 이어지는 곡은 자동 재생(추천)이 채운다
+                            RecentPlays(small: true) { items, i in Task { await store.playTracks([items[i].itunesId]) } }
+                        }
+                        .padding(.top, 8)
                     } else {
                         resultList
                     }
@@ -111,7 +116,7 @@ struct SearchView: View {
                     }
                 }
             }
-            .padding(.horizontal, 8).padding(.top, 8)
+            .padding(.horizontal, 8)
         }
     }
 

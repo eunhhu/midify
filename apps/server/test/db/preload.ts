@@ -8,7 +8,7 @@ import { copyFile, mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { startLocalPostgres } from '../../src/db/embedded.ts'
-import { downloads, fakeSearchVideos, installFakeNet } from './fake-net.ts'
+import { downloads, fakeRelated, fakeSearchVideos, installFakeNet } from './fake-net.ts'
 
 const root = await mkdtemp(join(tmpdir(), 'midify-dbtest-'))
 const probe = Bun.serve({ port: 0, fetch: () => new Response() })
@@ -29,9 +29,8 @@ const youtube = resolve(import.meta.dir, '../../src/sources/youtube.ts')
 mock.module(youtube, () => ({
   VIDEO_ID: /^[A-Za-z0-9_-]{11}$/,
   AUDIO_ITAG: 140,
-  yt: () => {
-    throw new Error('youtube disabled in tests')
-  },
+  // 추천의 비슷한 아티스트(sources/ytmusic.ts)만 이걸 쓴다. 검색·다운로드는 아래 함수째 가짜
+  yt: async () => ({ music: { getRelated: async (videoId: string) => fakeRelated(videoId) } }),
   searchVideos: async (q: string) => fakeSearchVideos(q),
   downloadAudio: async (videoId: string, outFile: string) => {
     downloads.push(videoId)
@@ -42,6 +41,9 @@ mock.module(youtube, () => ({
 
 const { runMigrations, pg } = await import('../../src/db/client.ts')
 await runMigrations()
+// 차트 RSS 재시도 간격: 가짜망이라 기다릴 필요 없음
+const { chartFetch } = await import('../../src/discover/charts.ts')
+chartFetch.delaysMs = chartFetch.delaysMs.map(() => 0)
 
 afterAll(async () => {
   await pg.end({ timeout: 5 })

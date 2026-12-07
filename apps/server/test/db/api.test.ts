@@ -117,6 +117,39 @@ describe('계정', () => {
     }
   })
 
+  test('Windows 앱도: 설치 파일 하나로 처음 설치와 자동 업데이트', async () => {
+    env.dev = false
+    const dir = env.downloadsDir
+    try {
+      await rm(dir, { recursive: true, force: true })
+      expect((await alice.get('/api/app/windows')).status).toBe(404)
+      expect((await alice.get('/api/download/windows')).status).toBe(404)
+
+      await mkdir(dir, { recursive: true })
+      await Bun.write(join(dir, 'midify-windows-setup.exe'), new Uint8Array([0x4d, 0x5a, 1, 2, 3]))
+      await Bun.write(join(dir, 'midify-windows.json'), JSON.stringify({ version: '0.1.0', build: 202612050900 }))
+      expect((await alice.get('/api/app/windows')).data).toMatchObject({ url: '/api/download/windows', size: 5, version: '0.1.0', build: 202612050900, update: null })
+      const file = await alice.get('/api/download/windows')
+      expect(file.status).toBe(200)
+      expect(file.headers.get('content-disposition')).toContain('midify-windows-setup.exe')
+      // 따로 받는 업데이트 묶음은 없다
+      expect((await alice.get('/api/download/windows-update')).status).toBe(401)
+
+      await Bun.write(
+        join(dir, 'midify-windows.json'),
+        JSON.stringify({ version: '0.1.0', build: 202612050900, sha256: 'cd'.repeat(32), signature: 'c2lnbmF0dXJl' }),
+      )
+      expect((await alice.get('/api/app/windows')).data).toMatchObject({
+        update: { url: '/api/download/windows', size: 5, sha256: 'cd'.repeat(32), signature: 'c2lnbmF0dXJl' },
+      })
+      // 맥 쪽은 그대로 (파일이 없으니 404)
+      expect((await alice.get('/api/app/mac')).status).toBe(404)
+    } finally {
+      env.dev = true
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   test('이상한 쿠키 값은 기본 사용자로', async () => {
     const weird = await as('x y<script>').get('/api/me')
     expect(weird.data.identity).toBe('local')

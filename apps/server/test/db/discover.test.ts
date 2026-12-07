@@ -4,14 +4,14 @@ import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { env } from '../../src/env.ts'
 import { db } from '../../src/db/client.ts'
-import { plays, users, type UserSettings } from '../../src/db/schema.ts'
-import { chart } from '../../src/discover/charts.ts'
+import { plays, sources, users, type UserSettings } from '../../src/db/schema.ts'
+import { chart, chartFetch } from '../../src/discover/charts.ts'
 import { recommend } from '../../src/discover/recommend.ts'
 import { ensureTracks } from '../../src/library/tracks.ts'
 import { autofill, homeRecommendations } from '../../src/queue/autofill.ts'
 import { addToQueue, setCursor } from '../../src/queue/service.ts'
 import { invalidateUser, updateUser, userById } from '../../src/users.ts'
-import { fakeAlbumId, netCalls } from './fake-net.ts'
+import { fakeAlbumId, fakeVideoId, netCalls, rssFlaky } from './fake-net.ts'
 import { freshUser, truncate } from './helpers.ts'
 
 beforeEach(() => truncate('plays', 'jobs'))
@@ -45,12 +45,39 @@ describe('차트 (Apple RSS)', () => {
     const gb = await chart('gb')
     expect(gb.updatedAt).toBe(new Date(at).toISOString())
     expect(gb.entries.map((e) => e.itunesId)).toEqual([4001])
-    expect(netCalls('rss.marketingtools.apple.com') - before).toBe(1) // 새로 받아보긴 했다
+    expect(netCalls('rss.marketingtools.apple.com') - before).toBe(3) // 5xx라 몇 번 더 받아봤다
 
-    // background 모드는 옛것을 바로 준다 (갱신은 뒤에서)
+    // 방금 다 실패했으니 한동안은 다시 안 두드리고 옛것을 바로 준다
     const t0 = performance.now()
     expect((await chart('gb', 10, { background: true })).entries).toHaveLength(1)
+    expect((await chart('gb')).entries).toHaveLength(1)
     expect(performance.now() - t0).toBeLessThan(200)
+    expect(netCalls('rss.marketingtools.apple.com') - before).toBe(3)
+  })
+
+  test('RSS가 504를 주면 다시 받아본다', async () => {
+    rssFlaky.fail = 2
+    const before = netCalls('rss.marketingtools.apple.com')
+    const au = await chart('au')
+    expect(au.entries.map((e) => e.itunesId)).toEqual([3001, 4001])
+    expect(netCalls('rss.marketingtools.apple.com') - before).toBe(3)
+    expect(rssFlaky.fail).toBe(0)
+  })
+
+  test('받아 둔 게 없는 나라를 처음 열 때 RSS가 느리면 오래 안 기다리고 빈 차트, 받는 건 뒤에서 마저', async () => {
+    const wait = chartFetch.firstWaitMs
+    chartFetch.firstWaitMs = 100
+    rssFlaky.delayMs = 400
+    try {
+      const t0 = performance.now()
+      expect((await chart('ca')).entries).toEqual([])
+      expect(performance.now() - t0).toBeLessThan(300)
+      await Bun.sleep(400)
+      expect((await chart('ca')).entries.map((e) => e.itunesId)).toEqual([4002])
+    } finally {
+      chartFetch.firstWaitMs = wait
+      rssFlaky.delayMs = 0
+    }
   })
 })
 
@@ -93,6 +120,57 @@ describe('추천', () => {
     const [spring] = await ensureTracks([5001])
     const ex = await recommend(me, { seeds: [], exclude: [spring!], limit: 5 })
     expect(ex.some((r) => r.itunesId === 5001)).toBe(false)
+  })
+
+  test('비슷한 아티스트(YouTube Music) 곡이 similar로 섞이고, 시드와 장르가 같은 쪽이 앞선다', async () => {
+    const [lilac] = await ensureTracks([1001])
+    await db
+      .insert(sources)
+      .values({ trackId: lilac!, videoId: fakeVideoId(1001), title: 'Lilac', artists: 'IU', score: 90 })
+      .onConflictDoUpdate({ target: sources.trackId, set: { videoId: fakeVideoId(1001) } })
+    const me = await freshUser('similar')
+    const recs = await recommend(me, { seeds: [lilac!], limit: 10 })
+    const similar = recs.filter((r) => r.reason === 'similar')
+    // 'NewJeans (뉴진스)' → iTunes 아티스트 NewJeans
+    expect(similar.some((r) => r.artist === 'NewJeans')).toBe(true)
+    // 시드 본인(아이유)은 비슷한 아티스트로 치지 않는다 (같은 아티스트 이유로만)
+    expect(similar.some((r) => r.artist === '아이유')).toBe(false)
+    // K-Pop(시드와 같음)인 NewJeans가 R&B/Soul인 The Weeknd보다 앞
+    const nj = recs.findIndex((r) => r.artist === 'NewJeans')
+    const wk = recs.findIndex((r) => r.artist === 'The Weeknd')
+    if (wk >= 0) expect(nj).toBeLessThan(wk)
+  })
+
+  test('곡 영상의 관련 항목이 비어 오면 같은 아티스트의 다른 곡 영상, 그다음 거꾸로(나를 비슷하다고 한 아티스트)', async () => {
+    const [freshStart, freshAir, echoOne, alone] = await ensureTracks([7301, 7302, 7311, 7321])
+    const source = (trackId: number, itunesId: number) =>
+      db
+        .insert(sources)
+        .values({ trackId, videoId: fakeVideoId(itunesId), title: 't', artists: 'a', score: 90 })
+        .onConflictDoUpdate({ target: sources.trackId, set: { videoId: fakeVideoId(itunesId) } })
+    // Fresh Start 영상은 관련 항목이 비어 온다(가짜망에 없음). 같은 아티스트의 Fresh Air 영상엔 Echo Crew
+    await source(freshStart!, 7301)
+    await source(freshAir!, 7302)
+    const me = await freshUser('sim-fallback')
+    const a = await recommend(me, { seeds: [freshStart!], limit: 10 })
+    expect(a.some((r) => r.artist === 'Echo Crew' && r.reason === 'similar')).toBe(true)
+
+    // Lone Star는 곡 하나뿐이고 영상도 비어 온다. Echo Crew 목록이 'Lone Star (론스타)'를 비슷하다고 했으니 거꾸로 Echo Crew
+    await source(echoOne!, 7311)
+    await source(alone!, 7321)
+    await recommend(me, { seeds: [echoOne!], limit: 5 }) // Echo Crew 목록을 받아 둔다
+    const b = await recommend(me, { seeds: [alone!], limit: 10 })
+    expect(b.some((r) => r.artist === 'Echo Crew' && r.reason === 'similar')).toBe(true)
+  })
+
+  test('비슷한 아티스트를 어디서도 모르면 내가 들은 같은 장르 곡을 similar로 (다른 장르는 아님)', async () => {
+    const [bloom, cat, dog] = await ensureTracks([7331, 7341, 7351])
+    const me = await freshUser('sim-genre')
+    await play(me.id, cat!, { at: ago(1) })
+    await play(me.id, dog!, { at: ago(1) })
+    const recs = await recommend(me, { seeds: [bloom!], limit: 10 })
+    expect(recs.find((r) => r.itunesId === 7341)?.reason).toBe('similar')
+    expect(recs.find((r) => r.itunesId === 7351)?.reason).not.toBe('similar')
   })
 
   test('홈 추천은 최근 들은 곡·좋아요를 시드로 쓴다', async () => {

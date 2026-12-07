@@ -86,7 +86,10 @@ setEngineHooks({
     if (prev && recordable(prev)) {
       const prevTrackId = lastRecorded !== prev.trackId ? lastRecorded : null
       lastRecorded = prev.trackId
-      void api.plays.post({ ...prev, prevTrackId }).then(() => queryClient.invalidateQueries({ queryKey: ['home'] }))
+      void api.plays.post({ ...prev, prevTrackId }).then(() => {
+        void queryClient.invalidateQueries({ queryKey: ['home'] })
+        void queryClient.invalidateQueries({ queryKey: ['history'] }) // 검색·보관함의 최근 재생, 재생 기록 화면
+      })
     }
     if (next) {
       // 커서 먼저 (서버가 다음 곡들을 받기 시작), 그다음 자동 재생 판단

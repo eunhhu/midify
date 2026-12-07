@@ -27,6 +27,7 @@ import { engine } from './player/store.ts'
 import { AdminPage } from './routes/Admin.tsx'
 import { AlbumPage, ArtistPage } from './routes/Catalog.tsx'
 import { HomePage } from './routes/Home.tsx'
+import { HistoryPage } from './routes/History.tsx'
 import { LibraryPage, LikedPage, PlaylistPage } from './routes/Library.tsx'
 import { NowLayer } from './routes/Now.tsx'
 import { SearchPage } from './routes/Search.tsx'
@@ -114,6 +115,7 @@ const TITLES: [RegExp, string][] = [
   [/^\/trending/, '트렌딩'],
   [/^\/library/, '보관함'],
   [/^\/liked/, '좋아요한 곡'],
+  [/^\/history/, '재생 기록'],
   [/^\/playlist\//, '플레이리스트'],
   [/^\/artist\//, '아티스트'],
   [/^\/album\//, '앨범'],
@@ -175,7 +177,7 @@ function Root() {
       {/* #main 밖에 둔다: 탭을 밀 때 #main이 옆으로 움직인다 */}
       <div
         aria-hidden="true"
-        class={`calm-when-sheet pointer-events-none fixed inset-x-0 top-0 z-30 h-[var(--safe-top)] bg-bg/90 backdrop-blur-xl transition-opacity duration-200 md:hidden ${scrolled() ? 'opacity-100' : 'opacity-0'}`}
+        class={`calm-when-sheet pointer-events-none fixed inset-x-0 top-0 z-30 h-[var(--safe-top)] bg-bg/90 backdrop-blur-xl transition-opacity android:bg-bg/97 duration-200 md:hidden ${scrolled() ? 'opacity-100' : 'opacity-0'}`}
       />
       <ScrollTop path={path()} />
       <MiniPlayer covered={covered()} />
@@ -209,6 +211,7 @@ const routeTree = rootRoute.addChildren([
   }),
   createRoute({ getParentRoute: () => rootRoute, path: '/library', component: LibraryPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/liked', component: LikedPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/history', component: HistoryPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/playlist/$id', component: PlaylistPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/artist/$id', component: ArtistPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/album/$id', component: AlbumPage }),

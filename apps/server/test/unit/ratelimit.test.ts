@@ -51,4 +51,19 @@ describe('RateLimiter', () => {
     const err = await l.take({ maxWaitMs: 10 }).catch((e) => e)
     expect(err).toBeInstanceOf(RateLimitedError)
   })
+
+  test('보조 작업은 사람 몫(reserve)을 남기고, 모자라면 기다리지 않고 바로 실패', async () => {
+    const l = new RateLimiter(5, 10_000)
+    await l.take({ reserve: 2 })
+    await l.take({ reserve: 2 })
+    await l.take({ reserve: 2 })
+    // 넷째는 남은 두 자리가 사람 몫이라 바로 실패 (기다리지 않는다)
+    const t0 = performance.now()
+    expect(await l.take({ reserve: 2, maxWaitMs: 60_000 }).catch((e) => e)).toBeInstanceOf(RateLimitedError)
+    expect(performance.now() - t0).toBeLessThan(20)
+    // 사람 요청은 남겨 둔 자리로 바로 통과
+    await l.take()
+    await l.take()
+    expect(await l.take({ maxWaitMs: 10 }).catch((e) => e)).toBeInstanceOf(RateLimitedError)
+  })
 })

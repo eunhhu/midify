@@ -13,7 +13,9 @@ import { longPress } from '../lib/gestures.ts'
 import { ErrorNote, PageTitle } from '../components/Shelf.tsx'
 import { TrackList, TrackListSkeleton } from '../components/TrackRow.tsx'
 import { api, unwrap } from '../lib/api.ts'
+import { RecentPlays } from '../components/RecentPlays.tsx'
 import { fmtTotal } from '../lib/format.ts'
+import { recentPlaysQuery } from '../lib/history.ts'
 import { createPlaylist, deletePlaylist, moveInPlaylist, playlists, playlistsQuery, removeFromPlaylist, renamePlaylist } from '../lib/library.ts'
 import { createQ } from '../lib/query.ts'
 import { playPlaylist, playTracks } from '../lib/queue.ts'
@@ -38,6 +40,7 @@ export function withMenu(items: () => MenuItem[], title: () => string) {
 }
 
 export function LibraryPage() {
+  const recentPlays = createQ(recentPlaysQuery)
   return (
     <div class="pb-10" data-tab="/library">
       <PageTitle
@@ -82,6 +85,17 @@ export function LibraryPage() {
       <Show when={playlistsQuery.isPending}>
         <p class="px-8 pt-6 text-sm text-faint">불러오는 중…</p>
       </Show>
+      {/* 최근 들은 곡 10개, 더 길게는 '모두 보기' → 재생 기록. 곡을 누르면 홈의 '최근 들은 곡'처럼 이 목록을 그 곡부터 */}
+      <RecentPlays
+        items={recentPlays.data?.items ?? []}
+        class="mt-10 px-2 md:px-6"
+        onPlay={(list, i) =>
+          void playTracks(
+            list.map((t) => t.itunesId),
+            i,
+          )
+        }
+      />
     </div>
   )
 }

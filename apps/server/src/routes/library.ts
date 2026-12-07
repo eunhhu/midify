@@ -8,7 +8,9 @@ import {
   likedItunesIds,
   likedTracks,
   listPlaylists,
+  HISTORY_CURSOR,
   moveInPlaylist,
+  playHistory,
   recentTracks,
   recordPlay,
   removeFromPlaylist,
@@ -105,3 +107,10 @@ export const libraryRoutes = new Elysia({ prefix: '/api' }).use(identity).onBefo
     }),
   })
   .get('/recent', ({ user }) => recentTracks(user!))
+  /** 재생 기록 (곡마다 한 줄, 마지막으로 들은 순). 다음 쪽은 앞 응답의 next를 before로 */
+  .get('/history', ({ user, query }) => playHistory(user!, { before: query.before, limit: query.limit ? Number(query.limit) : undefined }), {
+    query: t.Object({
+      before: t.Optional(t.String({ pattern: HISTORY_CURSOR, maxLength: 40 })),
+      limit: t.Optional(t.String({ pattern: '^[0-9]{1,3}$' })),
+    }),
+  })

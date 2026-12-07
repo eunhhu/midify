@@ -149,6 +149,7 @@ struct RootView: View {
         case .trending: TrendingView()
         case .library: LibraryView()
         case .liked: LikedView()
+        case .history: HistoryView()
         case .playlist(let id): PlaylistView(id: id)
         case .artist(let id): ArtistView(id: id, memory: store.pageMemory)
         case .album(let id): AlbumView(id: id)

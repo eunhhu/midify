@@ -7,7 +7,7 @@ DIR=work/midify
 cd "$(dirname "$0")/.."
 rsync -az \
   --exclude node_modules --exclude /data --exclude .env --exclude .env.local --exclude dist \
-  --exclude /macos --exclude /.claude --exclude /.git --exclude .DS_Store --exclude '*.log' \
+  --exclude /macos --exclude /windows --exclude /.claude --exclude /.git --exclude .DS_Store --exclude '*.log' \
   ./ "$HOST:$DIR/"
 ssh "$HOST" "set -e
   cd $DIR

@@ -14,7 +14,7 @@ import { playPlaylist, playTracks } from '../lib/queue.ts'
 import { onPrefetch } from '../lib/tabs.ts'
 import { playlistMenu, withMenu } from './Library.tsx'
 
-const REASON = { flow: '자주 이어 들음', artist: '같은 아티스트', chart: '인기' } as const
+const REASON = { flow: '자주 이어 들음', similar: '비슷한 분위기', artist: '같은 아티스트', chart: '인기' } as const
 
 const homeQuery = () => ({ queryKey: ['home'], queryFn: () => unwrap(api.home.get()), staleTime: 60_000 })
 

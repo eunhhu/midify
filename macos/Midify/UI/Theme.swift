@@ -118,6 +118,53 @@ func fmtTotal(_ sec: Double) -> String {
     return m >= 60 ? "\(m / 60)시간 \(m % 60)분" : "\(m)분"
 }
 
+// 재생 기록의 날짜 글자 (웹 lib/format.ts의 fmtAgo · dayLabel · fmtClock과 같은 규칙). 시간대는 이 기기 기준.
+// 시스템 언어·24시간제 설정과 상관없이 같은 글자가 나오게 손으로 만든다
+
+private let WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"]
+
+/// 그 날 0시까지 며칠 (오늘 0, 어제 1)
+private func daysAgo(_ d: Date, _ now: Date) -> Int {
+    let cal = Calendar.current
+    return cal.dateComponents([.day], from: cal.startOfDay(for: d), to: cal.startOfDay(for: now)).day ?? 0
+}
+
+private func monthDay(_ d: Date, _ now: Date) -> (sameYear: Bool, text: String) {
+    let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
+    let md = "\(c.month ?? 0)월 \(c.day ?? 0)일"
+    return Calendar.current.component(.year, from: now) == c.year ? (true, md) : (false, "\(c.year ?? 0)년 \(md)")
+}
+
+/// 들은 때 짧게: '방금' · '12분 전' · '3시간 전' · '어제' · '4일 전' · '11월 3일' · '2025년 11월 3일'
+func fmtAgo(_ d: Date, now: Date = Date()) -> String {
+    let min = Int((now.timeIntervalSince(d) / 60).rounded(.down))
+    if min < 1 { return "방금" }
+    if min < 60 { return "\(min)분 전" }
+    let days = daysAgo(d, now)
+    if days == 0 { return "\(min / 60)시간 전" }
+    if days == 1 { return "어제" }
+    if days < 7 { return "\(days)일 전" }
+    return monthDay(d, now).text
+}
+
+/// 재생 기록의 날짜 묶음 제목: '오늘' · '어제' · '수요일'(이번 주) · '11월 3일 (월)' · '2025년 11월 3일'
+func dayLabel(_ d: Date, now: Date = Date()) -> String {
+    let days = daysAgo(d, now)
+    if days == 0 { return "오늘" }
+    if days == 1 { return "어제" }
+    let weekday = WEEKDAY[(Calendar.current.component(.weekday, from: d) - 1) % 7]
+    if days < 7 { return "\(weekday)요일" }
+    let md = monthDay(d, now)
+    return md.sameYear ? "\(md.text) (\(weekday))" : md.text
+}
+
+/// '오후 3:07'
+func fmtClock(_ d: Date) -> String {
+    let c = Calendar.current.dateComponents([.hour, .minute], from: d)
+    let h = c.hour ?? 0
+    return "\(h < 12 ? "오전" : "오후") \(h % 12 == 0 ? 12 : h % 12):\(String(format: "%02d", c.minute ?? 0))"
+}
+
 func greeting(_ d: Date = Date()) -> String {
     let h = Calendar.current.component(.hour, from: d)
     if h < 5 { return "늦은 밤이에요" }
@@ -142,7 +189,7 @@ let STATUS_LABEL: [String: String] = [
     "pending": "대기 중", "matching": "음원 찾는 중", "downloading": "받는 중", "processing": "변환 중", "failed": "못 가져옴",
 ]
 
-let REASON: [String: String] = ["flow": "자주 이어 들음", "artist": "같은 아티스트", "chart": "인기"]
+let REASON: [String: String] = ["flow": "자주 이어 들음", "similar": "비슷한 분위기", "artist": "같은 아티스트", "chart": "인기"]
 
 /// 움직임 곡선 (웹 lib/motion.ts의 EASE와 같은 값): 나타날 때 · 자리를 옮길 때 · 사라질 때
 enum Motion {

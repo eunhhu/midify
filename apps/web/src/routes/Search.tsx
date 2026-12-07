@@ -12,10 +12,12 @@ import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import SearchIcon from 'lucide-solid/icons/search'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { RecentPlays } from '../components/RecentPlays.tsx'
 import { ErrorNote } from '../components/Shelf.tsx'
 import { TrackList, TrackListSkeleton } from '../components/TrackRow.tsx'
 import { api, ApiError, unwrap } from '../lib/api.ts'
 import { warmArt } from '../components/Artwork.tsx'
+import { recentPlaysQuery } from '../lib/history.ts'
 import { me } from '../lib/library.ts'
 import { createQ, queryClient } from '../lib/query.ts'
 import { playTracks } from '../lib/queue.ts'
@@ -87,6 +89,9 @@ export function SearchPage() {
   )
 
   const results = createQ(() => ({ ...searchQuery(term()), enabled: term().length > 0, placeholderData: keepPreviousData }))
+  // 검색어가 없을 때: 최근 검색어 아래에 최근 들은 곡
+  const recentPlays = createQ(recentPlaysQuery)
+  const plays = () => recentPlays.data?.items ?? []
 
   const remember = (q: string) => {
     const next = [q, ...recent().filter((r) => r !== q)].slice(0, 8)
@@ -121,7 +126,7 @@ export function SearchPage() {
     <div class="pb-8" data-tab="/search">
       {/* 떠 있는 반투명 검색창: 결과가 뒤로 흐리게 지나간다. 위쪽은 살짝 어둡게 번져 글자가 겹쳐 보이지 않게 */}
       <div class="pointer-events-none sticky top-0 z-10 bg-gradient-to-b from-bg/90 via-bg/60 to-transparent px-3 pt-3 pb-5 md:px-8 md:pt-6">
-        <label class="calm-when-sheet pointer-events-auto flex items-center gap-3 rounded-full border border-white/[0.08] bg-raise/70 px-4 shadow-lg shadow-black/40 ring-accent/60 backdrop-blur-xl backdrop-saturate-150 transition focus-within:bg-raise/85 focus-within:ring-2">
+        <label class="calm-when-sheet pointer-events-auto flex items-center gap-3 rounded-full border border-white/[0.08] bg-raise/70 px-4 shadow-lg shadow-black/40 ring-accent/60 backdrop-blur-xl backdrop-saturate-150 transition focus-within:bg-raise/85 focus-within:ring-2 android:bg-raise/95 android:focus-within:bg-raise/95">
           <Show when={busy()} fallback={<SearchIcon class="size-5 shrink-0 text-dim" />}>
             <LoaderCircle class="size-5 shrink-0 animate-spin text-accent" />
           </Show>
@@ -167,31 +172,39 @@ export function SearchPage() {
           when={term()}
           fallback={
             <Show
-              when={recent().length}
+              when={recent().length || plays().length}
               fallback={
-                <div class="flex flex-col items-center px-6 pt-16 text-center">
-                  <SearchIcon class="size-10 text-faint" stroke-width={1.5} />
-                  <p class="mt-4 font-medium">듣고 싶은 곡을 찾아보세요</p>
-                  <p class="mt-1 text-sm text-dim">노래 제목, 아티스트, 앨범 이름으로 찾을 수 있어요</p>
-                </div>
+                <Show when={!recentPlays.isPending}>
+                  <div class="flex flex-col items-center px-6 pt-16 text-center">
+                    <SearchIcon class="size-10 text-faint" stroke-width={1.5} />
+                    <p class="mt-4 font-medium">듣고 싶은 곡을 찾아보세요</p>
+                    <p class="mt-1 text-sm text-dim">노래 제목, 아티스트, 앨범 이름으로 찾을 수 있어요</p>
+                  </div>
+                </Show>
               }
             >
-              <div class="px-2 pt-2">
-                <div class="mb-3 flex items-center justify-between">
-                  <h2 class="text-sm font-semibold text-dim">최근 검색</h2>
-                  <button class="text-xs text-faint hover:text-fg" onClick={() => (setRecent([]), localStorage.removeItem(RECENT_KEY))}>
-                    모두 지우기
-                  </button>
-                </div>
-                <div class="flex flex-wrap gap-2">
-                  <For each={recent()}>
-                    {(r) => (
-                      <button class="rounded-full bg-white/[0.07] px-3.5 py-1.5 text-sm hover:bg-white/[0.12]" onClick={() => setQuery(r)}>
-                        {r}
+              <div class="flex flex-col gap-7 pt-2">
+                <Show when={recent().length}>
+                  <div class="px-2">
+                    <div class="mb-3 flex items-center justify-between">
+                      <h2 class="text-sm font-semibold text-dim">최근 검색</h2>
+                      <button class="text-xs text-faint hover:text-fg" onClick={() => (setRecent([]), localStorage.removeItem(RECENT_KEY))}>
+                        모두 지우기
                       </button>
-                    )}
-                  </For>
-                </div>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                      <For each={recent()}>
+                        {(r) => (
+                          <button class="rounded-full bg-white/[0.07] px-3.5 py-1.5 text-sm hover:bg-white/[0.12]" onClick={() => setQuery(r)}>
+                            {r}
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                </Show>
+                {/* 검색어만이 아니라 들었던 곡도: 검색 결과처럼 그 곡만 큐에 넣고, 이어지는 곡은 자동 재생(추천)이 채운다 */}
+                <RecentPlays items={plays()} small onPlay={(list, i) => void playTracks([list[i]!.itunesId])} />
               </div>
             </Show>
           }

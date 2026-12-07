@@ -22,9 +22,23 @@ struct Track: Decodable, Hashable, Sendable {
     let listeners: Int?
     let reason: String?
     let genre: String?
+    /// 재생 기록: 마지막으로 들은 때 (ISO, '…T08:38:50.700Z'). plays는 그동안 들은 횟수
+    var playedAt: String? = nil
 
     /// YouTube에서 가져온 곡: 뱃지를 붙이고, 아티스트·앨범 화면이 없다
     var isYoutube: Bool { source == "youtube" || itunesId < 0 }
+    var playedDate: Date? { playedAt.flatMap(parseISODate) }
+}
+
+/// GET /api/history: items는 곡 요약 + playedAt + plays. next가 있으면 그대로 before로 넘겨 다음 쪽
+struct HistoryPage: Decodable, Equatable, Sendable {
+    let items: [Track]
+    let next: String?
+}
+
+/// 서버 toISOString() ('2026-12-07T08:38:50.700Z'). 소수 초가 없는 것도 받는다
+func parseISODate(_ s: String) -> Date? {
+    (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(s)) ?? (try? Date.ISO8601FormatStyle().parse(s))
 }
 
 /// 서버 `QueueState` (apps/server/src/queue/service.ts)

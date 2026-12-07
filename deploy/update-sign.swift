@@ -5,6 +5,7 @@
 //
 //   xcrun swift deploy/update-sign.swift pubkey <keyfile>              공개 키(base64). 키 파일이 없으면 새로 만든다
 //   xcrun swift deploy/update-sign.swift sign <keyfile> <build> <sha256>  서명(base64)
+//   xcrun swift deploy/update-sign.swift sign-windows <keyfile> <build> <sha256>  Windows 설치 파일 서명(base64)
 import CryptoKit
 import Foundation
 
@@ -38,19 +39,22 @@ func create() -> Curve25519.Signing.PrivateKey {
     return key
 }
 
-/// 서명하는 내용: 빌드 번호와 묶음 해시를 같이 (예전 빌드를 새 번호로 속여 올리지 못하게). 앱의 Updater.message와 같아야 한다
-func message(build: String, sha256: String) -> Data { Data("midify-update\n\(build)\n\(sha256)".utf8) }
+/// 서명하는 내용: 빌드 번호와 묶음 해시를 같이 (예전 빌드를 새 번호로 속여 올리지 못하게). 앱의 Updater.message와 같아야 한다.
+/// Windows 앱은 앞머리가 다르다 (windows/src-tauri/src/updater.rs의 message): 맥 묶음 서명을 Windows 설치 파일 서명으로 돌려쓰지 못하게
+func message(build: String, sha256: String, windows: Bool = false) -> Data {
+    Data("\(windows ? "midify-update-windows" : "midify-update")\n\(build)\n\(sha256)".utf8)
+}
 
 switch args[1] {
 case "pubkey":
     let key = load() ?? create()
     print(key.publicKey.rawRepresentation.base64EncodedString())
-case "sign":
-    guard args.count == 5 else { fail("usage: update-sign.swift sign <keyfile> <build> <sha256>") }
+case "sign", "sign-windows":
+    guard args.count == 5 else { fail("usage: update-sign.swift \(args[1]) <keyfile> <build> <sha256>") }
     guard let key = load() else { fail("서명 키가 없어요: \(keyURL.path)") }
     guard Int(args[3]) != nil, args[4].count == 64 else { fail("빌드 번호나 sha256 모양이 이상해요") }
     do {
-        print(try key.signature(for: message(build: args[3], sha256: args[4])).base64EncodedString())
+        print(try key.signature(for: message(build: args[3], sha256: args[4], windows: args[1] == "sign-windows")).base64EncodedString())
     } catch { fail("서명하지 못했어요: \(error.localizedDescription)") }
 default:
     fail("알 수 없는 명령: \(args[1])")

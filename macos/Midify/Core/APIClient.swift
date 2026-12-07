@@ -167,7 +167,12 @@ struct APIClient: Sendable {
 
     private func request(_ path: String, method: String = "GET", query: [String: String] = [:], json: (any Encodable)? = nil) throws -> URLRequest {
         var comps = URLComponents(url: url(path), resolvingAgainstBaseURL: true)!
-        if !query.isEmpty { comps.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) } }
+        if !query.isEmpty {
+            comps.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            // URLComponents는 '+'를 그대로 두는데 서버(URLSearchParams)는 공백으로 읽는다 → '%2B'로
+            // (재생 기록 커서 '…50.123456+09', 검색어 'C++')
+            comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         var r = URLRequest(url: comps.url!)
         r.httpMethod = method
         r.timeoutInterval = 30
@@ -248,6 +253,13 @@ struct APIClient: Sendable {
         try await call("POST", "/api/admin/users/\(userId)/password", as: NewPassword.self)
     }
     func deleteUser(_ userId: Int) async throws { _ = try await call("DELETE", "/api/admin/users/\(userId)", as: Ok.self) }
+    /// 아이디 변경 (발급과 같은 규칙, 서버가 소문자로 바꾼다). 규칙 위반(422)·중복(409)은 이유가 메시지로 온다.
+    /// 그 사람의 로그인된 기기와 안 쓴 로그인 링크는 그대로 이어진다
+    private struct NewUsername: Encodable { let username: String }
+    private struct Renamed: Decodable { let user: Me }
+    func renameUser(_ userId: Int, username: String) async throws -> Me {
+        try await call("POST", "/api/admin/users/\(userId)/username", NewUsername(username: username), as: Renamed.self).user
+    }
 
     // MARK: - 나
 
@@ -275,6 +287,13 @@ struct APIClient: Sendable {
 
     func search(_ q: String) async throws -> [Track] { try await get("/api/search", ["q": q]) }
     func home() async throws -> Home { try await get("/api/home") }
+    /// 재생 기록: 곡마다 한 줄, 마지막으로 들은 순 (서버 library.ts playHistory).
+    /// before: 앞 쪽 응답의 next를 그대로 (µs까지 든 Postgres 시각 글자라 손대지 않는다)
+    func history(limit: Int, before: String? = nil) async throws -> HistoryPage {
+        var q = ["limit": String(limit)]
+        if let before { q["before"] = before }
+        return try await get("/api/history", q)
+    }
     func chart(_ country: String) async throws -> Chart { try await get("/api/charts/\(country)") }
 
     // MARK: - 아티스트 · 앨범 (iTunes 카탈로그)

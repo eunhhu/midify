@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<!-- 개발용: 화면 위 오버레이(ui/island.html)를 가짜 상태로 모양마다 보기 (앱에는 들어가지 않는다. 앱이 싣는 건 ui/ 뿐).
+     vite 개발 서버의 /@fs/<저장소>/windows/dev/island-preview.html 로 연다 -->
+<style>
+  body { margin: 0; padding: 24px; background: linear-gradient(135deg, #3b4a6b, #8a6d8f 60%, #d9a37a); font: 13px system-ui; color: #fff; }
+  .case { margin: 0 0 28px; }
+  .case p { margin: 0 0 8px; opacity: .85 }
+  iframe { display: block; border: 0; background: transparent; }
+</style>
+</head>
+<body>
+<script>
+var ART = 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/47/9c/af/479caf36-9941-3b8e-51f5-98e761463502/888272190403_Cover.jpg/600x600bb.jpg';
+function state(o) {
+  return Object.assign({ hidden: false, item: { key: 6820428730, trackId: 2, title: 'NEON — 아주 긴 제목이 들어오면 말줄임표로 잘려야 한다', artist: 'A2O & A2O LITE', album: 'NEON', artworkUrl: ART, youtube: false },
+    paused: false, buffering: false, waiting: false, error: null, position: 67, duration: 208, liked: true, shuffle: false, repeat: 'off', volume: 1, muted: false,
+    queue: { current: 1, items: [{ index: 0, trackId: 1, title: 'A', artist: 'a', status: 'ready' }, { index: 1, trackId: 2, title: 'NEON', artist: 'A2O', status: o.status || 'ready' }] } }, o);
+}
+var CASES = [
+  ['handle', 88, 6, state({}), false, '손잡이 — 쓰는 창(최대화)이 자리를 덮고 있을 때'],
+  ['handle', 88, 6, state({}), true, '손잡이 — 덮여 있는데 곡이 바뀜 (깜빡임)'],
+  ['pill', 128, 30, state({}), false, '작게 — 재생 중'],
+  ['pill', 128, 30, state({ paused: true }), false, '작게 — 멈춤'],
+  ['pill', 128, 30, state({ waiting: true, status: 'downloading' }), false, '작게 — 준비 중'],
+  ['open', 440, 176, state({}), false, '크게 — 마우스를 올렸을 때'],
+  ['open', 440, 176, state({ liked: false }), true, '크게 — 곡이 바뀐 직후 4초 (지금 재생)'],
+  ['open', 440, 176, state({ waiting: true, status: 'downloading' }), false, '크게 — 준비 중 (받는 중)'],
+  ['open', 440, 176, state({ waiting: true, status: 'failed' }), false, '크게 — 준비 실패'],
+];
+fetch('../ui/island.html').then(function (r) { return r.text() }).then(function (html) {
+  var base = new URL('../ui/', location.href).href;
+  CASES.forEach(function (c, n) {
+    var mock = '<base href="' + base + '"><script>' +
+      'window.__calls=[];var L={};window.__TAURI__={core:{invoke:function(c,a){__calls.push([c,a]);return Promise.resolve(c==="mini_ready"?{now:' + JSON.stringify(c[3]) + ',island:{mode:"' + c[0] + '",alert:' + c[4] + '}}:null)}},' +
+      'event:{listen:function(n,f){L[n]=f;return Promise.resolve(function(){})}}};window.__emit=function(n,p){L[n]&&L[n]({payload:p})};<\/script>';
+    var div = document.createElement('div');
+    div.className = 'case';
+    var p = document.createElement('p');
+    p.textContent = c[5];
+    var f = document.createElement('iframe');
+    f.id = 'case' + n;
+    f.width = c[1]; f.height = c[2];
+    f.srcdoc = html.replace('<head>', '<head>' + mock);
+    div.appendChild(p); div.appendChild(f);
+    document.body.appendChild(div);
+  });
+});
+</script>
+</body>
+</html>

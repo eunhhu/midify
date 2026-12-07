@@ -16,6 +16,9 @@ import MediaPlayer
 ///           artist:ID · album:ID(그 화면으로) · back · scroll:Y(본문 세로) · shelf:제목;X(선반 가로) · expand(아티스트 '모두 보기')
 ///           closewin · openwin(메인 창 닫기·다시 열기)
 ///           user:아이디 · login:아이디(비밀번호는 MIDIFY_E2E_PASSWORD — 로그에 안 남게) · logout · quit
+///           rename:아이디;새아이디(계정 관리 화면에서 그 줄의 아이디 변경을 열고 저장)
+///           recent:N(보이는 '최근 재생' N번째 곡 누르기) · hist:N(재생 기록 화면 N번째 곡 누르기) · nav:history
+///           click:X;Y(메인 창 왼쪽 위에서 pt 자리를 이 앱 안에서만 클릭)
 @MainActor
 enum E2E {
     private static var env: [String: String] { ProcessInfo.processInfo.environment }
@@ -55,6 +58,11 @@ enum E2E {
     static var scrollPage: ((CGFloat) -> Void)?
     static var scrollShelf: [String: (CGFloat) -> Void] = [:]
     static var expand: (() -> Void)?
+    /// 계정 관리 화면이 맡겨 두는 아이디 변경 (rename:아이디;새아이디)
+    static var renameUser: ((String, String) async -> Void)?
+    /// 최근 재생(검색·보관함) · 재생 기록 화면이 맡겨 두는 'N번째 곡 누르기'
+    static var tapRecent: ((Int) -> Void)?
+    static var tapHistory: ((Int) -> Void)?
     /// 실제로 보이는 위치 (기억한 값이 아니라): 되살리기가 정말 옮겼는지 본다
     static var liveY: CGFloat = 0
     static var liveShelves: [String: CGFloat] = [:]
@@ -90,7 +98,7 @@ enum E2E {
         case "autoplay": await s.setAutoplay(arg == "on")
         case "youtube": await s.setYoutubeSource(arg == "on")
         case "nav":
-            let routes: [String: Route] = ["home": .home, "search": .search, "trending": .trending, "library": .library, "liked": .liked, "queue": .queue, "admin": .admin]
+            let routes: [String: Route] = ["home": .home, "search": .search, "trending": .trending, "library": .library, "liked": .liked, "queue": .queue, "admin": .admin, "history": .history]
             if arg == "now" { s.showNow = true } else if arg == "settings" { s.openSettingsWindow?() } else if arg.hasPrefix("playlist:"), let id = Int(arg.dropFirst(9)) { s.go(.playlist(id)) } else if let r = routes[arg] { s.go(r) }
         case "panel": s.panel = Panel(rawValue: arg)
         case "qmove":
@@ -178,6 +186,27 @@ enum E2E {
             let err = await s.login(server: Settings.serverURL.absoluteString, username: arg, password: env["MIDIFY_E2E_PASSWORD"] ?? "")
             emit(["login": err ?? "ok"])
         case "logout": await s.logout()
+        case "rename":
+            let p = arg.split(separator: ";", maxSplits: 1).map(String.init)
+            if p.count == 2 { await renameUser?(p[0], p[1]) }
+        case "click":
+            // 이 앱 안에서만 왼쪽 클릭 한 번 (x;y = 메인 창 왼쪽 위에서 pt). 다른 앱으로는 가지 않는다 (사이드바처럼 화면만 바뀌는 곳 점검)
+            let p = arg.split(separator: ";").compactMap { Double($0) }
+            guard p.count == 2, let w = NSApp.windows.first(where: AppDelegate.isMainWindow) else { emit(["click": "noWindow"]); break }
+            NSApp.activate(ignoringOtherApps: true)
+            w.makeKeyAndOrderFront(nil)
+            try? await Task.sleep(for: .milliseconds(150))
+            let at = NSPoint(x: p[0], y: w.frame.height - p[1])
+            for (type, pressure) in [(NSEvent.EventType.leftMouseDown, Float(1)), (.leftMouseUp, Float(0))] {
+                if let ev = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: pressure) {
+                    NSApp.postEvent(ev, atStart: false)
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(400))
+            emit(["click": arg, "route": "\(s.route)"])
+        case "recent": if let f = tapRecent { f(Int(num)) } else { emit(["recent": "none"]) }
+        case "hist": if let f = tapHistory { f(Int(num)) } else { emit(["hist": "none"]) }
         case "quit":
             log(s)
             exit(0)

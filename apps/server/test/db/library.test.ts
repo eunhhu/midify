@@ -11,6 +11,7 @@ import {
   likedTracks,
   listPlaylists,
   moveInPlaylist,
+  playHistory,
   recentTracks,
   recordPlay,
   removeFromPlaylist,
@@ -109,6 +110,27 @@ describe('재생 기록', () => {
     await recordPlay(u, { trackId: a!, prevTrackId: c, listenedSec: 200, completed: true })
     // 같은 곡 여러 번 → 최근 들은 순으로 한 번씩
     expect((await recentTracks(u)).map((t) => t.itunesId)).toEqual([1001, 1003, 1002])
+  })
+
+  test('기록 화면: 곡마다 한 줄(들은 횟수·마지막 시각), 쪽을 나눠도 빠지거나 겹치지 않는다', async () => {
+    const u = await freshUser('history')
+    const other = await freshUser('history-other')
+    const [a, b, c] = await ensureTracks([2001, 2002, 2003])
+    for (const id of [a!, b!, a!, c!]) {
+      await recordPlay(u, { trackId: id, listenedSec: 200, completed: true })
+      await Bun.sleep(3)
+    }
+    await recordPlay(other, { trackId: b!, listenedSec: 200, completed: true }) // 남의 기록은 안 섞인다
+
+    const p1 = await playHistory(u, { limit: 2 })
+    expect(p1.items.map((t) => t.itunesId)).toEqual([2003, 2001])
+    expect(p1.items.map((t) => t.plays)).toEqual([1, 2])
+    expect(Date.parse(p1.items[0]!.playedAt)).toBeGreaterThan(Date.parse(p1.items[1]!.playedAt))
+    expect(p1.next).not.toBeNull()
+    const p2 = await playHistory(u, { before: p1.next!, limit: 2 })
+    expect(p2.items.map((t) => t.itunesId)).toEqual([2002])
+    expect(p2.next).toBeNull()
+    expect((await playHistory(other)).items.map((t) => t.itunesId)).toEqual([2002])
   })
 })
 

@@ -1,0 +1,13 @@
+{
+  "name": "@midify/windows",
+  "private": true,
+  "description": "midify Windows 앱 (Tauri). 빌드·배포는 deploy/windows.sh",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "check": "cd src-tauri && cargo xwin check --target x86_64-pc-windows-msvc"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

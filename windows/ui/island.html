@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <title>midify</title>
+    <link rel="stylesheet" href="base.css" />
+    <link rel="stylesheet" href="island.css" />
+  </head>
+  <!-- 화면 위 오버레이 (맥 노치 섬 Island.swift의 짝). 모양(손잡이·작게·크게·숨김)은 앱(island.rs)이 정해 'island' 이벤트로 알려 준다 -->
+  <body class="m-hidden paused">
+    <div id="island" class="island">
+      <!-- 쓰는 창이 이 자리를 덮고 있을 때: 얇은 손잡이 (진행 정도만) -->
+      <div class="layer handle"><div id="h-fill" class="h-fill"></div></div>
+
+      <!-- 작게: 아트 · 재생 막대 (준비 중이면 도는 점) -->
+      <div class="layer pill">
+        <div class="p-art"><img id="p-art" alt="" hidden /></div>
+        <div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div class="spin" aria-hidden="true"></div>
+      </div>
+
+      <!-- 크게: 곡 정보 · 진행 · 조작 (준비 중이면 단계) -->
+      <div class="layer open">
+        <div class="row">
+          <button id="art-btn" class="art" aria-label="midify 열기" title="midify 열기">
+            <svg class="art-empty" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
+            <img id="art" alt="" hidden />
+          </button>
+          <div class="meta">
+            <div id="label" class="label">midify</div>
+            <div id="title" class="title"></div>
+            <div id="artist" class="artist"></div>
+          </div>
+          <div class="eq big" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        </div>
+
+        <ol id="steps" class="steps" aria-label="곡을 준비하는 단계"></ol>
+
+        <div id="playing" class="playing">
+          <div id="scrub" class="scrub" role="slider" aria-label="재생 위치" tabindex="-1">
+            <div class="track"><div id="fill" class="fill"></div><div id="knob" class="knob"></div></div>
+          </div>
+          <div class="times"><span id="pos">0:00</span><span id="rem">-0:00</span></div>
+          <div class="controls">
+            <button id="like" class="ib like" aria-label="좋아요" aria-pressed="false">
+              <svg viewBox="0 0 24 24">
+                <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+              </svg>
+            </button>
+            <span class="sp"></span>
+            <button id="prev" class="ib" aria-label="이전 곡" title="이전 곡">
+              <svg viewBox="0 0 24 24" class="filled"><path d="M19 20 9 12l10-8z" /><path d="M5 19V5" /></svg>
+            </button>
+            <button id="play" class="ib play" aria-label="재생">
+              <svg id="ic-play" viewBox="0 0 24 24" class="filled"><path d="M7 4v16l13-8z" /></svg>
+              <svg id="ic-pause" viewBox="0 0 24 24" class="filled" hidden><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
+            </button>
+            <button id="next" class="ib" aria-label="다음 곡" title="다음 곡">
+              <svg viewBox="0 0 24 24" class="filled"><path d="m5 4 10 8-10 8z" /><path d="M19 5v14" /></svg>
+            </button>
+            <span class="sp"></span>
+            <button id="open" class="ib" aria-label="midify 열기" title="midify 열기">
+              <svg viewBox="0 0 24 24"><path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script src="island.js"></script>
+  </body>
+</html>

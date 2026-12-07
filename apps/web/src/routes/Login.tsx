@@ -9,7 +9,7 @@ import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { Wordmark } from '../components/Brand.tsx'
 import { api } from '../lib/api.ts'
-import { fetchMacApp, fmtMB, isMacDesktop, type MacApp } from '../lib/platform.ts'
+import { fetchDesktopApp, fmtMB, WINDOWS_HOWTO, type DesktopApp } from '../lib/platform.ts'
 import './landing.css'
 
 const INTRO_KEY = 'midify.introSeen'
@@ -39,7 +39,7 @@ function LoginPage(props: { notice?: string }) {
   const [shake, setShake] = createSignal(false)
   const [leaving, setLeaving] = createSignal(false)
   const [clock, setClock] = createSignal(seoulTime())
-  const [mac, setMac] = createSignal<MacApp | null>(null)
+  const [desktop, setDesktop] = createSignal<(DesktopApp & { os: 'mac' | 'windows' }) | null>(null)
   const play = firstVisit()
   let root!: HTMLDivElement
   let dot: HTMLElement | null = null
@@ -66,7 +66,7 @@ function LoginPage(props: { notice?: string }) {
       root.querySelector<HTMLInputElement>('input[name=username]')?.focus({ preventScroll: true })
     }
 
-    if (isMacDesktop()) void fetchMacApp().then(setMac)
+    void fetchDesktopApp().then(setDesktop)
   })
 
   /** 타자 칠 때마다 레코드가 잠깐 빨리 돈다 */
@@ -246,22 +246,28 @@ function LoginPage(props: { notice?: string }) {
               </p>
             </form>
 
-            <Show when={mac()}>
+            <Show when={desktop()}>
               {(m) => (
                 <div class="r-rise mt-4 flex flex-col gap-2 px-1" style={{ '--d': '1.45s' }}>
-                  <a href={m().url} download="midify-mac.dmg" class="pill flex h-12 items-center gap-3 rounded-full px-5 text-[14px] font-semibold">
+                  <a
+                    href={m().url}
+                    download={m().os === 'mac' ? 'midify-mac.dmg' : 'midify-windows-setup.exe'}
+                    class="pill flex h-12 items-center gap-3 rounded-full px-5 text-[14px] font-semibold"
+                  >
                     <svg viewBox="0 0 24 24" class="size-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
                       <rect x="4" y="5" width="16" height="11" rx="1.5" />
                       <path d="M2 19h20" />
                     </svg>
-                    Mac 앱 받기
+                    {m().os === 'mac' ? 'Mac 앱 받기' : 'Windows 앱 받기'}
                     <span class="mono ml-auto !tracking-[0.08em] !normal-case opacity-60">
                       {m().version ? `v${m().version} · ` : ''}
                       {fmtMB(m().size)}
                     </span>
                   </a>
                   <p class="px-1 text-[11.5px] leading-relaxed text-cream/40">
-                    macOS 15 이상 · 받은 dmg를 열고 midify를 응용 프로그램 폴더로 끌어다 놓으세요. 처음 열 때 막히면 시스템 설정 › 개인정보 보호 및 보안에서 ‘그래도 열기’. 서버 주소는 들어가 있어요.
+                    {m().os === 'mac'
+                      ? 'macOS 15 이상 · 받은 dmg를 열고 midify를 응용 프로그램 폴더로 끌어다 놓으세요. 처음 열 때 막히면 시스템 설정 › 개인정보 보호 및 보안에서 ‘그래도 열기’. 서버 주소는 들어가 있어요.'
+                      : WINDOWS_HOWTO}
                   </p>
                 </div>
               )}

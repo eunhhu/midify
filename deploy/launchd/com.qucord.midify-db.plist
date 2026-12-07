@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- midify 내장 Postgres (127.0.0.1:15432, 데이터: ~/work/midify/data/pg). 포트·비밀번호는 apps/server/.env.
+     deploy/mini.sh가 __HOME__을 바꿔 ~/Library/LaunchAgents에 넣는다. 로그인한 동안만 돈다 (사용자 에이전트) -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.qucord.midify-db</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/bun</string>
+    <string>scripts/db.ts</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__HOME__/work/midify/apps/server</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- 죽으면 다시 (5초 간격) -->
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <!-- bun이 SIGTERM을 받아 Postgres를 정상 종료시킨다. 그 시간을 준다 -->
+  <key>ExitTimeOut</key>
+  <integer>30</integer>
+  <!-- 0077 -->
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>StandardOutPath</key>
+  <string>__HOME__/work/midify/data/logs/midify-db.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/work/midify/data/logs/midify-db.log</string>
+</dict>
+</plist>

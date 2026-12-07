@@ -4,6 +4,9 @@
 @import '@fontsource/instrument-serif/400.css';
 @import '@fontsource/instrument-serif/400-italic.css';
 
+/* 안드로이드에서만 (main.tsx가 <html data-os="android">를 단다) */
+@custom-variant android (&:where(html[data-os='android'] *));
+
 @theme {
   --font-sans: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, system-ui, 'Apple SD Gothic Neo', sans-serif;
   --font-display: 'Instrument Serif', 'Pretendard Variable', ui-serif, Georgia, serif;
@@ -235,9 +238,12 @@ textarea,
 /*
  * 크게 보기 시트가 움직이는 동안 (lib/nowSheet.ts가 <html data-sheet-moving>): 뒤에 깔린 반투명 막대의 배경 흐림을 끈다.
  * 배경 흐림은 뒤가 움직이면 매 프레임 다시 계산해서 폰에서 시트가 끊겼다. 막대는 거의 불투명이라 잠깐 꺼도 티가 안 난다.
- * 시트 뒤에 까는 보던 화면의 복사본(.now-stage)은 줄어들며 움직이니 늘 끈다
+ * 시트 뒤에 까는 보던 화면의 복사본(.now-stage)은 줄어들며 움직이니 늘 끈다.
+ * 안드로이드(main.tsx가 <html data-os="android">)는 늘 끈다: 본문을 스크롤할 때마다 막대 뒤 흐림을 다시 계산하는 게
+ * 중저가 기기에서 스크롤 끊김·배터리의 흔한 원인이다. 대신 각 막대가 android: 변형으로 배경을 더 진하게 칠해 겉보기는 같다
  */
 html[data-sheet-moving] .calm-when-sheet,
+html[data-os='android'] .calm-when-sheet,
 .now-stage * {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

@@ -42,7 +42,7 @@ export function parentOf(path: string): string | 'back' | null {
   if (path === '/' || path === '') return null
   // 크게 보기·아티스트·앨범은 어디서든 열린다 → 연 화면으로
   if (path === '/now' || path.startsWith('/artist/') || path.startsWith('/album/')) return 'back'
-  if (path === '/liked' || path.startsWith('/playlist/')) return '/library'
+  if (path === '/liked' || path === '/history' || path.startsWith('/playlist/')) return '/library'
   if (path === '/admin') return '/settings'
   return '/'
 }

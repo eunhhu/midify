@@ -144,15 +144,17 @@ private struct QuickTile<Icon: View>: View {
 /// '더 보기' 같은 글자 버튼
 struct LinkButton: View {
     let label: String
+    var size: CGFloat = 14
     let action: () -> Void
     @State private var hovering = false
-    init(_ label: String, action: @escaping () -> Void) {
+    init(_ label: String, size: CGFloat = 14, action: @escaping () -> Void) {
         self.label = label
+        self.size = size
         self.action = action
     }
     var body: some View {
         Button(action: action) {
-            Text(label).font(.pd(14, .medium)).foregroundStyle(hovering ? Theme.fg : Theme.dim)
+            Text(label).font(.pd(size, .medium)).foregroundStyle(hovering ? Theme.fg : Theme.dim)
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }

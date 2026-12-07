@@ -46,14 +46,39 @@ export function isMacDesktop() {
   return /mac/i.test(platform) && navigator.maxTouchPoints <= 1
 }
 
-/** 올려 둔 맥 앱 (deploy/mac.sh → GET /api/app/mac). 없으면 null */
-export type MacApp = { url: string; size: number; version: string | null }
-export const fetchMacApp = (): Promise<MacApp | null> =>
-  fetch('/api/app/mac')
-    .then((r) => (r.ok ? (r.json() as Promise<MacApp>) : null))
+/** Windows 앱(windows/, Tauri) 안에서 열렸는지: 앱이 페이지마다 먼저 넣어 둔다 (windows/src-tauri/src/shell.rs) */
+export const inDesktopApp = () => '__MIDIFY_DESKTOP__' in window
+
+/** Windows 데스크톱 브라우저 (앱 안은 제외: 이미 앱이다) */
+export function isWindowsDesktop() {
+  if (inDesktopApp()) return false
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } }
+  const platform = nav.userAgentData?.platform ?? navigator.platform ?? navigator.userAgent
+  return /win/i.test(platform) && !/Windows Phone/i.test(navigator.userAgent)
+}
+
+/** 올려 둔 데스크톱 앱 (deploy/mac.sh → GET /api/app/mac, deploy/windows.sh → GET /api/app/windows). 없으면 null */
+export type DesktopApp = { url: string; size: number; version: string | null }
+export type MacApp = DesktopApp
+const fetchApp = (os: 'mac' | 'windows'): Promise<DesktopApp | null> =>
+  fetch(`/api/app/${os}`)
+    .then((r) => (r.ok ? (r.json() as Promise<DesktopApp>) : null))
     .catch(() => null)
+export const fetchMacApp = () => fetchApp('mac')
+export const fetchWindowsApp = () => fetchApp('windows')
+
+/** 이 컴퓨터에 맞는 데스크톱 앱 (맥·Windows 브라우저일 때만) */
+export function fetchDesktopApp(): Promise<(DesktopApp & { os: 'mac' | 'windows' }) | null> {
+  const os = isMacDesktop() ? 'mac' : isWindowsDesktop() ? 'windows' : null
+  if (!os) return Promise.resolve(null)
+  return fetchApp(os).then((a) => (a ? { ...a, os } : null))
+}
 
 export const fmtMB = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`
+
+/** Windows 앱 설치 안내 (서명 인증서가 없어 처음 한 번 SmartScreen이 막는다) */
+export const WINDOWS_HOWTO =
+  'Windows 10·11 · 받은 설치 파일을 실행하세요. ‘Windows의 PC 보호’가 뜨면 ‘추가 정보’ › ‘실행’. 관리자 권한 없이 깔리고, 서버 주소는 들어가 있어서 아이디·비밀번호만 넣으면 돼요.'
 
 export function detectBrowser(): Browser {
   const ua = navigator.userAgent

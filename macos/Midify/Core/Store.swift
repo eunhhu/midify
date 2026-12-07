@@ -5,6 +5,8 @@ import SwiftUI
 
 enum Route: Hashable {
     case home, search, trending, library, liked, queue, admin
+    /// 재생 기록 (보관함 › 최근 재생 › 모두 보기). 사이드바에선 보관함 아래 화면으로 친다
+    case history
     case playlist(Int)
     /// iTunes 카탈로그: 아티스트(artistId) · 앨범(collectionId). 곡 메뉴와 아티스트 이름에서 연다
     case artist(Int), album(Int)
@@ -13,7 +15,7 @@ enum Route: Hashable {
     var inSidebar: Bool {
         switch self {
         case .home, .search, .trending, .library, .liked, .playlist: true
-        case .queue, .admin, .artist, .album: false
+        case .queue, .admin, .artist, .album, .history: false
         }
     }
 }
@@ -148,6 +150,8 @@ final class AppStore {
     @ObservationIgnored private var linkCache: [Int: TrackLinks] = [:]
     /// 서버 데이터가 바뀌었음 (보고 있는 화면이 다시 불러온다)
     private(set) var revision = 0
+    /// 곡을 30초 넘게 들어 기록이 남았음: 최근 재생(검색·보관함)과 재생 기록 화면이 다시 받는다 (웹은 ['history'] 무효화)
+    private(set) var playsRevision = 0
 
     // 화면 상태 (웹에선 URL 검색 파라미터) — 다른 화면에 갔다 와도 그대로
     var searchText = ""
@@ -194,7 +198,10 @@ final class AppStore {
     init(engine: PlayerEngine) {
         self.engine = engine
         panel = Panel(rawValue: UserDefaults.standard.string(forKey: "midify.panel") ?? "")
-        engine.onPlayRecorded = { [weak self] in self?.touch() }
+        engine.onPlayRecorded = { [weak self] in
+            self?.playsRevision += 1
+            self?.touch()
+        }
         updater.onReady = { [weak self] v in self?.toast("새 버전 v\(v)을 받아 뒀어요 · 앱을 끌 때 설치돼요") }
         // 어떤 요청이든 401이면 (재발급·삭제로 로그인이 풀림) 로그인 화면으로
         NotificationCenter.default.addObserver(forName: .midifyUnauthorized, object: nil, queue: .main) { [weak self] _ in

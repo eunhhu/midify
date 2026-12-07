@@ -4,7 +4,8 @@ import { PageTitle } from '../components/Shelf.tsx'
 import { api, ApiError, unwrap } from '../lib/api.ts'
 import { COUNTRIES } from '../lib/format.ts'
 import { me, setYoutubeSource, updateMe } from '../lib/library.ts'
-import { fetchMacApp, fmtMB, isMacDesktop } from '../lib/platform.ts'
+import { desktopApp, desktopInfo, desktopUpdate } from '../lib/desktop.ts'
+import { fetchDesktopApp, fmtMB, WINDOWS_HOWTO } from '../lib/platform.ts'
 import { createQ } from '../lib/query.ts'
 import { setHelpOpen, setSingleKeys, singleKeys } from '../lib/keys.ts'
 import { askConfirm, toast } from '../lib/ui.ts'
@@ -84,8 +85,8 @@ export function SettingsPage() {
     enabled: !!me()?.dev,
   }))
   const row = 'flex items-center justify-between gap-4 border-b border-line py-4'
-  // 맥에서 열었으면 맥 앱 받기 (로그인 전 첫 화면에도 있다)
-  const [macApp] = createResource(() => (isMacDesktop() ? fetchMacApp() : Promise.resolve(null)))
+  // 맥·Windows 브라우저에서 열었으면 데스크톱 앱 받기 (로그인 전 첫 화면에도 있다). Windows 앱 안에선 앱 버전·업데이트
+  const [macApp] = createResource(() => fetchDesktopApp())
   const [macHint, setMacHint] = createSignal(false)
 
   return (
@@ -220,19 +221,37 @@ export function SettingsPage() {
           </button>
         </div>
 
+        <Show when={desktopInfo()}>
+          <DesktopAppRow row={row} />
+        </Show>
+        <Show when={desktopUpdate()?.island !== undefined}>
+          <label class={row}>
+            <div>
+              <div class="font-medium">화면 위 오버레이</div>
+              <div class="text-sm text-faint">지금 곡을 화면 위 가운데에 작게 띄워요. 마우스를 올리면 커지고, 전체 화면 앱 위에선 숨어요</div>
+            </div>
+            <input
+              type="checkbox"
+              class="size-5 shrink-0 accent-[var(--color-accent-strong)]"
+              checked={desktopUpdate()?.island ?? true}
+              onChange={(e) => desktopApp(e.currentTarget.checked ? 'island:on' : 'island:off')}
+            />
+          </label>
+        </Show>
         <Show when={macApp()}>
           {(m) => (
             <div class={macHint() ? row.replace('border-b border-line', '') : row}>
               <div class="min-w-0">
-                <div class="font-medium">Mac 앱</div>
+                <div class="font-medium">{m().os === 'mac' ? 'Mac 앱' : 'Windows 앱'}</div>
                 <div class="text-sm text-faint">
-                  메뉴바·노치에서 바로 보는 맥 전용 앱 · {m().version ? `v${m().version} · ` : ''}
+                  {m().os === 'mac' ? '메뉴바·노치에서 바로 보는 맥 전용 앱' : '창을 닫아도 트레이에서 계속 듣는 Windows 앱'} ·{' '}
+                  {m().version ? `v${m().version} · ` : ''}
                   {fmtMB(m().size)}
                 </div>
               </div>
               <a
                 href={m().url}
-                download="midify-mac.dmg"
+                download={m().os === 'mac' ? 'midify-mac.dmg' : 'midify-windows-setup.exe'}
                 class="shrink-0 rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]"
                 onClick={() => setMacHint(true)}
               >
@@ -243,7 +262,9 @@ export function SettingsPage() {
         </Show>
         <Show when={macHint()}>
           <p class="border-b border-line pb-4 text-sm leading-relaxed text-dim" role="status">
-            받은 dmg를 열고 midify를 응용 프로그램 폴더로 끌어다 놓으세요. 처음 열 때 막히면 시스템 설정 › 개인정보 보호 및 보안에서 ‘그래도 열기’. 서버 주소는 들어가 있어서 아이디·비밀번호만 넣으면 돼요.
+            {macApp()?.os === 'windows'
+              ? WINDOWS_HOWTO
+              : '받은 dmg를 열고 midify를 응용 프로그램 폴더로 끌어다 놓으세요. 처음 열 때 막히면 시스템 설정 › 개인정보 보호 및 보안에서 ‘그래도 열기’. 서버 주소는 들어가 있어서 아이디·비밀번호만 넣으면 돼요.'}
           </p>
         </Show>
 
@@ -287,6 +308,53 @@ export function QueuePage() {
       <div class="px-2 md:px-6">
         <QueueView />
       </div>
+    </div>
+  )
+}
+
+/** Windows 앱 안: 앱 버전 · 업데이트 (앱이 6시간마다 스스로 확인하고, 받아 두면 끌 때 설치한다) */
+function DesktopAppRow(p: { row: string }) {
+  const u = desktopUpdate
+  const line = () => {
+    const s = u()
+    const info = desktopInfo()
+    // 빌드 번호도: 버전 글자가 같아도 업데이트됐는지 보이게
+    const cur = `v${info?.version ?? '?'}${info?.build ? ` (빌드 ${info.build})` : ''}`
+    switch (s?.phase) {
+      case 'checking':
+        return `${cur} · 확인하는 중…`
+      case 'downloading':
+        return `${cur} · 새 버전 받는 중 ${Math.round((s.progress ?? 0) * 100)}%`
+      case 'ready':
+        return `${cur} · 새 버전 v${s.version} 준비됨 — 다시 시작하면 바뀌어요`
+      case 'manual':
+        return `${cur} · 새 버전 v${s.version}: ${s.message ?? '설치 파일을 받아 주세요'}`
+      case 'installing':
+        return `${cur} · 설치하는 중…`
+      case 'upToDate':
+        return `${cur} · 최신 버전이에요`
+      case 'failed':
+        return `${cur} · ${s.message ?? '업데이트하지 못했어요'}`
+      case 'disabled':
+        return `${cur} · 개발 빌드 (자동 업데이트 꺼짐)`
+      default:
+        return `${cur} · 새 버전이 나오면 스스로 받아서 끌 때 바꿔요`
+    }
+  }
+  const busy = () => ['checking', 'downloading', 'installing', 'disabled'].includes(u()?.phase ?? '')
+  return (
+    <div class={p.row}>
+      <div class="min-w-0">
+        <div class="font-medium">Windows 앱</div>
+        <div class="text-sm text-faint">{line()}</div>
+      </div>
+      <button
+        class="shrink-0 rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12] disabled:opacity-40"
+        disabled={busy()}
+        onClick={() => desktopApp(u()?.phase === 'ready' ? 'install' : 'check')}
+      >
+        {u()?.phase === 'ready' ? '다시 시작' : '업데이트 확인'}
+      </button>
     </div>
   )
 }

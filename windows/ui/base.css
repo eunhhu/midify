@@ -1,0 +1,60 @@
+/* 앱에 든 화면(연결 중 · 미니 플레이어) 공통. 색은 웹 styles.css의 @theme와 같다 */
+@font-face {
+  font-family: 'Pretendard Variable';
+  font-weight: 45 920;
+  font-display: block;
+  src: url('fonts/PretendardVariable.woff2') format('woff2-variations');
+}
+@font-face {
+  font-family: 'Instrument Serif';
+  font-style: italic;
+  font-display: block;
+  src: url('fonts/InstrumentSerif-Italic.ttf') format('truetype');
+}
+:root {
+  --bg: #0a0a0c;
+  --panel: #121216;
+  --raise: #1a1a20;
+  --line: #25252d;
+  --fg: #f4f4f6;
+  --dim: #a1a1ac;
+  --faint: #8a8a96;
+  --accent: #a78bfa;
+  --danger: #f87171;
+  --lime: #d7ff3a;
+  --cream: #f3efe6;
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.4 'Pretendard Variable', 'Segoe UI Variable Text', 'Segoe UI', 'Malgun Gothic', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

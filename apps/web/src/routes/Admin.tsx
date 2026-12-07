@@ -1,5 +1,5 @@
 /**
- * 계정 관리 (관리자만): 친구에게 아이디·비밀번호 발급, 비밀번호 재발급, 삭제. 비밀번호는 발급할 때 한 번만 보인다.
+ * 계정 관리 (관리자만): 친구에게 아이디·비밀번호 발급, 아이디 변경, 비밀번호 재발급, 삭제. 비밀번호는 발급할 때 한 번만 보인다.
  * 발급·재발급하면 누르기만 하면 로그인되는 1회용 링크(lib/loginLink.ts)도 같이 받아 복사할 때 넣는다
  */
 import KeyRound from 'lucide-solid/icons/key-round'
@@ -51,6 +51,21 @@ export function AdminPage() {
   const [issued, setIssued] = createSignal<Issued | null>(null)
   const reload = () => queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
 
+  /** 아이디를 고치는 중인 계정 (한 번에 하나). 그 줄 아래에 입력칸이 열리고 안 되는 이유도 거기 보인다 */
+  const [editing, setEditing] = createSignal<number | null>(null)
+  const [draft, setDraft] = createSignal('')
+  const [editError, setEditError] = createSignal<string | null>(null)
+  const [saving, setSaving] = createSignal(false)
+  const startEdit = (u: { id: number; identity: string }) => {
+    setEditing(u.id)
+    setDraft(u.identity)
+    setEditError(null)
+  }
+  const cancelEdit = () => {
+    setEditing(null)
+    setEditError(null)
+  }
+
   const create = async (e: Event) => {
     e.preventDefault()
     const id = username().trim().toLowerCase()
@@ -67,6 +82,30 @@ export function AdminPage() {
       setFormError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
+    }
+  }
+
+  /** 아이디 변경: 규칙·중복은 서버가 이유와 함께 거절한다. 로그인돼 있던 기기와 안 쓴 로그인 링크는 그대로 */
+  const saveIdentity = async (e: Event, u: { id: number; name: string; identity: string }) => {
+    e.preventDefault()
+    if (saving()) return
+    if (draft().trim().toLowerCase() === u.identity) return cancelEdit()
+    setSaving(true)
+    setEditError(null)
+    try {
+      const r = await unwrap(api.admin.users({ id: String(u.id) }).username.post({ username: draft() }))
+      const next = r.user.identity
+      setEditing(null)
+      toast(`${u.name}의 아이디를 바꿨어요: ${next}`)
+      // 방금 발급한 카드가 이 사람이면 새 아이디로 (복사해서 보낼 때 예전 아이디가 가지 않게)
+      const i = issued()
+      if (i?.username === u.identity) setIssued({ ...i, username: next })
+      if (u.id === me()?.id) void queryClient.invalidateQueries({ queryKey: ['me'] })
+      void reload()
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -202,7 +241,8 @@ export function AdminPage() {
                   <div class={`grid size-9 place-items-center rounded-full text-sm font-semibold ${u.admin ? 'bg-accent-strong/35' : 'bg-raise'}`}>
                     {u.name.slice(0, 1).toUpperCase()}
                   </div>
-                  <div class="min-w-0 flex-1">
+                  {/* 폰처럼 좁으면 이름이 찌그러지지 않고 버튼 묶음이 다음 줄로 내려간다 */}
+                  <div class="min-w-40 flex-1">
                     <div class="flex flex-wrap items-center gap-1.5">
                       <span class="truncate font-medium">{u.name}</span>
                       <Show when={u.admin}>
@@ -219,7 +259,14 @@ export function AdminPage() {
                       {u.identity} · {seen(u.lastSeenAt, u.devices)}
                     </div>
                   </div>
-                  <div class="flex gap-2">
+                  <div class="ml-auto flex flex-wrap gap-2">
+                    <button
+                      class="rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]"
+                      aria-expanded={editing() === u.id}
+                      onClick={() => (editing() === u.id ? cancelEdit() : startEdit(u))}
+                    >
+                      아이디 변경
+                    </button>
                     <button class="rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]" onClick={() => void reset(u)}>
                       {u.hasPassword ? '비밀번호 재발급' : '비밀번호 발급'}
                     </button>
@@ -229,6 +276,49 @@ export function AdminPage() {
                       </button>
                     </Show>
                   </div>
+                  <Show when={editing() === u.id}>
+                    <form class="flex w-full flex-wrap items-center gap-2 pl-12" onSubmit={(e) => void saveIdentity(e, u)}>
+                      <input
+                        ref={(el) => queueMicrotask(() => (el.focus(), el.select()))}
+                        class={`${input} max-w-56 min-w-0 flex-1 font-mono aria-invalid:border-red-300/60`}
+                        aria-label={`${u.name}의 새 아이디`}
+                        aria-invalid={!!editError()}
+                        aria-describedby={`identity-hint-${u.id}`}
+                        placeholder="새 아이디 (영문 소문자·숫자)"
+                        autocapitalize="none"
+                        spellcheck={false}
+                        value={draft()}
+                        onInput={(e) => {
+                          setDraft(e.currentTarget.value)
+                          setEditError(null)
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Escape') return
+                          e.stopPropagation()
+                          cancelEdit()
+                        }}
+                      />
+                      <button class="h-9 rounded-lg bg-fg px-4 text-sm font-semibold text-bg disabled:opacity-40" disabled={saving() || !draft().trim()}>
+                        {saving() ? '바꾸는 중…' : '저장'}
+                      </button>
+                      <button type="button" class="h-9 rounded-lg px-3 text-sm text-dim hover:text-fg" onClick={cancelEdit}>
+                        취소
+                      </button>
+                      <Show when={editError()}>
+                        <p
+                          // 맨 아래 줄(새로 만든 계정)이면 이유가 화면 밖일 수 있다 → 안내 줄까지 보이게
+                          ref={(el) => queueMicrotask(() => el.closest('form')?.scrollIntoView({ block: 'nearest' }))}
+                          class="w-full text-sm text-red-300"
+                          role="alert"
+                        >
+                          {editError()}
+                        </p>
+                      </Show>
+                      <p id={`identity-hint-${u.id}`} class="w-full text-xs text-faint">
+                        로그인돼 있는 기기는 그대로 쓸 수 있어요. 다음에 로그인할 때는 새 아이디로 해야 해요.
+                      </p>
+                    </form>
+                  </Show>
                 </div>
               )}
             </For>

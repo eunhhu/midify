@@ -75,7 +75,8 @@ const isSong = (r: RawResult): r is Raw =>
  */
 export const URGENT: TakeOptions = { priority: 0, maxWaitMs: 5_000 }
 const SOFT: TakeOptions = { priority: 0, maxWaitMs: 1_500 }
-const BACKGROUND: TakeOptions = { priority: 10, maxWaitMs: 2_000 }
+/** 추천 재료: 창의 40%는 사람(검색·큐에 넣기) 몫으로 남기고, 모자라면 기다리지 않고 그 재료만 뺀다 */
+const BACKGROUND: TakeOptions = { priority: 10, maxWaitMs: 2_000, reserve: Math.ceil(env.itunesPerMinute * 0.4) }
 
 async function callAll(path: 'search' | 'lookup', params: Record<string, string>, want: TakeOptions): Promise<RawResult[]> {
   const url = new URL(`https://itunes.apple.com/${path}`)
@@ -188,6 +189,47 @@ export function artistSongs(artistId: number, limit = 20): Promise<ItunesTrack[]
     const { tracks, localized } = await localize(raws)
     artistCache.set(key, tracks, localized ? undefined : 60_000)
     return tracks
+  })
+}
+
+export interface ArtistSongs {
+  artistId: number
+  songs: ItunesTrack[]
+}
+/** 이름 → 그 아티스트의 곡. 못 찾은 이름(null)도 기억한다 */
+const byNameCache = new TtlCache<ArtistSongs | null>(24 * 60 * 60_000, 3000)
+
+/** 이미 알아본 이름이면 그 결과 (null = 못 찾음), 아니면 undefined. 추천이 새로 물을 이름 수를 세는 데 쓴다 */
+export const cachedArtistSongs = (name: string) => byNameCache.get(name.trim().toLowerCase())
+
+/**
+ * 아티스트 이름 → 그 아티스트의 인기곡 (추천의 '비슷한 아티스트'용). 이름으로 곡을 찾아(1회) 결과 대부분이 한 아티스트면
+ * 그 아티스트로 본다 — 표기가 달라도('볼빨간사춘기' ↔ 'BOL4') 맞고, 흔한 이름이라 여러 아티스트가 섞이면 버린다(null).
+ * 그 곡들의 한글 표기를 한 번 더 묻는다(1회). 사람 몫을 남기고 뒤로 서며, 붐비면 실패한다 (기억하지 않아 다음에 다시)
+ */
+export function artistSongsByName(name: string): Promise<ArtistSongs | null> {
+  const term = name.trim()
+  const key = term.toLowerCase()
+  if (!key) return Promise.resolve(null)
+  const hit = byNameCache.get(key)
+  if (hit !== undefined) return Promise.resolve(hit)
+  return once(`artistByName:${key}`, async () => {
+    const raws = await call('search', { term, media: 'music', entity: 'song', attribute: 'artistTerm', country: env.itunesCountry, limit: '15' }, BACKGROUND)
+    const counts = new Map<number, number>()
+    for (const r of raws) if (r.artistId) counts.set(r.artistId, (counts.get(r.artistId) ?? 0) + 1)
+    const best = [...counts].sort((a, b) => b[1] - a[1])[0]
+    if (!best || best[1] < Math.max(2, raws.length * 0.6)) {
+      byNameCache.set(key, null)
+      return null
+    }
+    // 한글 표기는 있으면 좋은 것: 붐비면 카탈로그 표기로 두고 조금만 기억한다
+    const { tracks, localized } = await localize(
+      raws.filter((r) => r.artistId === best[0]),
+      BACKGROUND,
+    )
+    const found = { artistId: best[0], songs: tracks }
+    byNameCache.set(key, found, localized ? undefined : 6 * 60 * 60_000)
+    return found
   })
 }
 

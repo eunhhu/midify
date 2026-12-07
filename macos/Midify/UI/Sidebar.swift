@@ -13,10 +13,11 @@ struct Sidebar: View {
         (.library, "보관함", "books.vertical"),
     ]
 
-    /// 목록 선택 = 지금 화면. 사이드바에 없는 화면(재생 목록·관리)이면 아무것도 고르지 않은 상태
+    /// 목록 선택 = 지금 화면. 사이드바에 없는 화면(재생 목록·관리)이면 아무것도 고르지 않은 상태.
+    /// 재생 기록은 보관함 아래 화면이라 보관함을 골라 둔다
     private var selection: Binding<Route?> {
         Binding(
-            get: { store.route.inSidebar ? store.route : nil },
+            get: { store.route == .history ? .library : store.route.inSidebar ? store.route : nil },
             set: { if let r = $0 { store.go(r) } }
         )
     }
@@ -26,6 +27,10 @@ struct Sidebar: View {
             Section {
                 ForEach(nav, id: \.1) { route, label, icon in
                     Label(label, systemImage: icon)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        // 재생 기록에선 보관함이 이미 골라져 있어 목록 선택이 바뀌지 않는다 → 눌러도 보관함으로 가게
+                        .simultaneousGesture(TapGesture().onEnded { if route == .library && store.route == .history { store.go(.library) } })
                         .tag(route)
                         .accessibilityIdentifier("nav-\(label)")
                 }

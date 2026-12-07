@@ -15,6 +15,11 @@ export interface TakeOptions {
   maxWaitMs?: number
   /** 요청이 취소되면(검색어가 바뀜, 연결 끊김) 줄에서 빠진다 → 자리를 차지하지 않음 */
   signal?: AbortSignal
+  /**
+   * 보조 작업(추천 재료): 창 안에 이만큼은 사람 몫으로 남겨 두고, 남는 자리가 바로 있을 때만 쓴다.
+   * 줄 서지 않고 바로 RateLimitedError (추천은 그 재료만 빼고 계산한다)
+   */
+  reserve?: number
 }
 
 interface Waiter {
@@ -56,6 +61,16 @@ export class RateLimiter {
     const now = Date.now()
     this.#prune(now)
     if (opts.signal?.aborted) return Promise.reject(opts.signal.reason)
+    if (opts.reserve) {
+      const cap = this.max - opts.reserve
+      if (this.#queue.length === 0 && this.#hits.length < cap) {
+        this.#hits.push(now)
+        return Promise.resolve()
+      }
+      // 사람 몫을 건드려야 하거나 누가 줄 서 있다: 기다리지 않는다
+      const oldest = this.#hits[Math.max(0, this.#hits.length - cap)]
+      return Promise.reject(new RateLimitedError(Math.max(1, Math.ceil(((oldest ?? now) + this.windowMs - now) / 1000))))
+    }
     const wait = this.#estimate(priority, now)
     if (wait === 0 && this.#queue.length === 0) {
       this.#hits.push(now)

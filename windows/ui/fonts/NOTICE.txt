@@ -1,0 +1,2 @@
+PretendardVariable.woff2 — Pretendard, SIL Open Font License 1.1 (https://github.com/orioncactus/pretendard)
+InstrumentSerif-Italic.ttf — Instrument Serif, SIL Open Font License 1.1 (InstrumentSerif-OFL.txt)

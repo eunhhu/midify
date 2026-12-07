@@ -30,3 +30,6 @@ if (import.meta.hot) {
 
 // 개발·E2E 점검용 핸들 (프로덕션 빌드에선 빠짐)
 if (import.meta.env.DEV) Object.assign(window, { __midify: { engine, player } })
+
+// Windows 앱 안이면 트레이 미니 플레이어·미디어 키와 잇는다 (lib/desktop.ts). 브라우저에선 불러오지도 않는다
+if ('__MIDIFY_DESKTOP__' in window) void import('../lib/desktop.ts').then((m) => m.installDesktopBridge())

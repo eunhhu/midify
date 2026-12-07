@@ -14,5 +14,9 @@ macos/build/
 macos/DerivedData/
 macos/Midify/Info.plist
 
+# Windows 앱 (Tauri 빌드 결과물·생성 스키마)
+windows/src-tauri/target/
+windows/src-tauri/gen/
+
 # Claude Code 개인 설정
 .claude/settings.local.json

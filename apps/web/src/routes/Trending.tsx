@@ -18,7 +18,8 @@ let lastCountry: string | undefined
 const chartQuery = (country: string) => ({
   queryKey: ['chart', country],
   queryFn: () => unwrap(api.charts({ country }).get()),
-  staleTime: 10 * 60_000,
+  // 빈 차트(서버가 아직 받는 중)는 다시 열면 바로 새로 받아본다
+  staleTime: (q: { state: { data?: { entries: unknown[] } } }) => (q.state.data?.entries.length ? 10 * 60_000 : 0),
 })
 
 // 옆 탭(검색·보관함)에서 밀어 넘어오기 전에 미리

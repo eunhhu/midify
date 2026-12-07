@@ -195,6 +195,100 @@ describe('관리자', () => {
   })
 })
 
+describe('아이디 바꾸기', () => {
+  const rename = (c: ReturnType<typeof client>, id: number, username: string) => c.post(`/api/admin/users/${id}/username`, { username })
+
+  test('바꾸면 새 아이디로 로그인되고, 이미 로그인된 기기·안 쓴 로그인 링크는 그대로', async () => {
+    const made = await admin.post('/api/admin/users', { username: `before-${suffix}`, name: '바뀔 친구' })
+    const id = made.data.user.id as number
+    const phone = client()
+    await phone.login(`before-${suffix}`, made.data.password)
+    expect((await phone.get('/api/me')).data.identity).toBe(`before-${suffix}`) // 캐시에 예전 아이디로 남은 상태
+    const mac = await client().login(`before-${suffix}`, made.data.password)
+    const bearer = { authorization: `Bearer ${mac.data.token}` }
+
+    const r = await rename(admin, id, `  After-${suffix} `) // 발급처럼 공백을 빼고 소문자로
+    expect(r.status).toBe(200)
+    expect(r.data.user).toMatchObject({ id, identity: `after-${suffix}`, name: '바뀔 친구' })
+
+    // 로그인된 기기(쿠키·맥 앱 토큰)는 끊기지 않고 바로 새 아이디로 보인다
+    expect((await phone.get('/api/me')).data).toMatchObject({ id, identity: `after-${suffix}` })
+    expect((await client().get('/api/me', bearer)).data).toMatchObject({ id, identity: `after-${suffix}` })
+    // 예전 아이디로는 못 들어오고, 새 아이디 + 같은 비밀번호로 들어온다
+    expect((await client().login(`before-${suffix}`, made.data.password)).status).toBe(401)
+    expect((await client().login(`AFTER-${suffix}`, made.data.password)).status).toBe(200)
+    // 발급 때 받은 1회용 링크도 아직 쓸 수 있다
+    const link = await client().post('/api/auth/link', { token: made.data.loginToken })
+    expect(link.status).toBe(200)
+    expect(link.data.user.identity).toBe(`after-${suffix}`)
+
+    const list = await admin.get('/api/admin/users')
+    expect(list.data.find((u: any) => u.id === id)).toMatchObject({ identity: `after-${suffix}`, devices: 4 })
+    // 예전 아이디는 비었으니 새 계정에 쓸 수 있다
+    expect((await admin.post('/api/admin/users', { username: `before-${suffix}` })).status).toBe(200)
+  })
+
+  test('같은 아이디(대소문자만 다름)면 그대로 200', async () => {
+    const made = await admin.post('/api/admin/users', { username: `same-${suffix}` })
+    const r = await rename(admin, made.data.user.id, `SAME-${suffix}`)
+    expect(r.status).toBe(200)
+    expect(r.data.user.identity).toBe(`same-${suffix}`)
+  })
+
+  test('중복이면 409 (대소문자 무시), 아이디는 그대로', async () => {
+    const made = await admin.post('/api/admin/users', { username: `dup-${suffix}` })
+    const id = made.data.user.id as number
+    const r = await rename(admin, id, `boss-${suffix}`)
+    expect(r.status).toBe(409)
+    expect(r.data).toMatchObject({ error: 'exists', message: '이미 있는 아이디예요' })
+    expect((await rename(admin, id, `BOSS-${suffix}`)).status).toBe(409)
+    expect((await admin.get('/api/admin/users')).data.find((u: any) => u.id === id).identity).toBe(`dup-${suffix}`)
+    expect((await client().login(`dup-${suffix}`, made.data.password)).status).toBe(200)
+  })
+
+  test('두 사람을 동시에 같은 아이디로 바꿔도 한 명만', async () => {
+    const a = await admin.post('/api/admin/users', { username: `racea-${suffix}` })
+    const b = await admin.post('/api/admin/users', { username: `raceb-${suffix}` })
+    const c = await admin.post('/api/admin/users', { username: `racec-${suffix}` })
+    const results = await Promise.all([a, b, c].map((m) => rename(admin, m.data.user.id, `winner-${suffix}`)))
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409])
+  })
+
+  test('규칙에 안 맞으면 422와 이유', async () => {
+    const made = await admin.post('/api/admin/users', { username: `rule-${suffix}` })
+    const id = made.data.user.id as number
+    for (const bad of ['a', '한글아이디', '-dash', 'has space', 'x'.repeat(33), 'x'.repeat(100), '   ', '']) {
+      const r = await rename(admin, id, bad)
+      expect(r.status).toBe(422)
+      expect(r.data).toMatchObject({ error: 'bad_username', message: '아이디는 영문 소문자·숫자·. _ - 로 2~32자' })
+    }
+    expect((await admin.get('/api/admin/users')).data.find((u: any) => u.id === id).identity).toBe(`rule-${suffix}`)
+  })
+
+  test('없는 계정은 404', async () => {
+    expect((await rename(admin, 999999999, `ghost-${suffix}`)).status).toBe(404)
+  })
+
+  test('관리자가 아니면 403 (자기 아이디도 못 바꾼다)', async () => {
+    const made = await admin.post('/api/admin/users', { username: `plain-${suffix}` })
+    const friend = client()
+    await friend.login(`plain-${suffix}`, made.data.password)
+    expect((await rename(friend, made.data.user.id, `sneaky-${suffix}`)).status).toBe(403)
+    expect((await rename(friend, adminUser.id, `sneaky-${suffix}`)).status).toBe(403)
+    expect((await friend.get('/api/me')).data.identity).toBe(`plain-${suffix}`)
+    expect((await rename(client(), made.data.user.id, `sneaky-${suffix}`)).status).toBe(401)
+  })
+
+  test('관리자가 자기 아이디를 바꿔도 로그인은 이어진다', async () => {
+    const { user, password } = await makeAdmin(`selfadmin-${suffix}`)
+    const me = client()
+    await me.login(`selfadmin-${suffix}`, password)
+    expect((await rename(me, user.id, `renamedadmin-${suffix}`)).status).toBe(200)
+    expect((await me.get('/api/me')).data).toMatchObject({ identity: `renamedadmin-${suffix}`, admin: true })
+    expect((await me.get('/api/admin/users')).status).toBe(200)
+  })
+})
+
 describe('내 비밀번호 바꾸기', () => {
   test('지금 비밀번호가 맞아야 바뀌고, 다른 기기는 끊기고 이 기기는 이어진다', async () => {
     const made = await admin.post('/api/admin/users', { username: `self-${suffix}` })
@@ -287,8 +381,18 @@ describe('로그인 링크', () => {
 })
 
 describe('모든 경로', () => {
-  test('로그인 안 하면 health·login·logout·맥 앱 받기·업데이트 말고는 전부 401 (새로 추가한 경로가 열린 채로 나가지 않게)', async () => {
-    const open = new Set(['GET /api/health', 'POST /api/auth/login', 'POST /api/auth/link', 'POST /api/auth/logout', 'GET /api/app/mac', 'GET /api/download/mac', 'GET /api/download/mac-update'])
+  test('로그인 안 하면 health·login·logout·데스크톱 앱 받기·업데이트 말고는 전부 401 (새로 추가한 경로가 열린 채로 나가지 않게)', async () => {
+    const open = new Set([
+      'GET /api/health',
+      'POST /api/auth/login',
+      'POST /api/auth/link',
+      'POST /api/auth/logout',
+      'GET /api/app/mac',
+      'GET /api/download/mac',
+      'GET /api/download/mac-update',
+      'GET /api/app/windows',
+      'GET /api/download/windows',
+    ])
     const holes: string[] = []
     let checked = 0
     for (const r of app.routes) {

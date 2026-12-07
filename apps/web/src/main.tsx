@@ -3,11 +3,14 @@
  * — 그 모듈들은 import되는 순간 서버에 붙기 때문 (lib/queue.ts, lib/library.ts).
  */
 import { dropLinkToken, linkToken, signInWithLink } from './lib/loginLink.ts'
-import { captureInstallPrompt, devBrowserBypass, isMobile, isStandalone, sharesLoginWithInstalledApp } from './lib/platform.ts'
+import { captureInstallPrompt, detectOS, devBrowserBypass, isMobile, isStandalone, sharesLoginWithInstalledApp } from './lib/platform.ts'
 import './styles.css'
 
 // 크롬의 '앱 설치' 창은 일찍 올 수 있어서 바로 잡아 둔다 (설치 안내 화면이 쓴다)
 captureInstallPrompt()
+
+// 안드로이드 표시: 늘 떠 있는 띠의 배경 흐림을 끄는 데 쓴다 (styles.css의 android: 변형)
+if (detectOS() === 'android') document.documentElement.dataset.os = 'android'
 
 // 시작 스크립트가 떴다 → index.html의 '한 번만 새로 고침' 표시를 지운다
 try {

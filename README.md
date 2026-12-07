@@ -6,10 +6,10 @@
 - **음원**: YouTube → 서버가 받아서 HLS로 저장 (youtubei.js, 키·CLI 없음)
 - **YouTube 곡** (설정 'YouTube 소스 사용', 기본 꺼짐): 켜면 검색에 YouTube 영상도 곡으로 섞인다 (iTunes 두 곡마다 하나, iTunes에 있는 노래는 빼고). 영상 제목을 다듬어 이름으로, 썸네일을 아트로 쓰고 매칭 없이 그 영상을 받는다. 목록엔 `YouTube` 뱃지, 아티스트·앨범 화면은 없다. 큐·좋아요·플레이리스트엔 iTunes 곡과 똑같이 섞인다: 곡 키(API의 `itunesId` 칸)가 iTunes 곡은 iTunes id, YouTube 곡은 `-trackId`(음수) — 이미 깔린 맥 앱도 그대로 재생·좋아요가 된다 (`apps/server/src/library/search.ts`, `library/tracks.ts`, `sources/youtube-song.ts`)
 - **가사**: LRCLIB (키 없음)
-- **클라이언트**: 데스크톱 웹 + 폰·태블릿은 홈 화면 앱(PWA)으로만 + macOS 네이티브 앱 (웹과 같은 화면 전부 + 메뉴바·노치에 지금 곡을 실시간으로). 폰 브라우저 탭에서 열면 앱 대신 기기·브라우저(Safari·Chrome·삼성 인터넷·카카오톡 안 브라우저 …)에 맞춘 설치 안내가 뜬다 (`routes/Install.tsx`, 개발 서버에선 `?inbrowser`로 건너뜀)
+- **클라이언트**: 데스크톱 웹 + 폰·태블릿은 홈 화면 앱(PWA)으로만 + macOS 네이티브 앱 (웹과 같은 화면 전부 + 메뉴바·노치에 지금 곡을 실시간으로) + Windows 앱 (배포된 웹을 그대로 띄우고 트레이 미니 플레이어·미디어 키·자동 업데이트). 폰 브라우저 탭에서 열면 앱 대신 기기·브라우저(Safari·Chrome·삼성 인터넷·카카오톡 안 브라우저 …)에 맞춘 설치 안내가 뜬다 (`routes/Install.tsx`, 개발 서버에선 `?inbrowser`로 건너뜀)
 - **사용자별**: 큐·이어 듣기 위치·좋아요·플레이리스트·재생 기록·설정이 사람마다 따로. 계정은 관리자가 아이디·비밀번호를 발급 (가입 없음)
 - **둘러보기**: 국가별 Apple Music 차트, 내 기록으로 고른 다음 곡 추천과 자동 재생. 다른 사람이 들은 곡은 누구에게도 보이지 않고 추천에도 쓰지 않는다
-- **첫 화면**: 로그인 전에만 보이는 랜딩(로그인 + 맥에서 열면 'Mac 앱 받기' dmg). 로그인돼 있으면 바로 앱. 맥 앱 로그인 화면도 같은 그림
+- **첫 화면**: 로그인 전에만 보이는 랜딩(로그인 + 맥에서 열면 'Mac 앱 받기' dmg, Windows에서 열면 'Windows 앱 받기' 설치 파일). 로그인돼 있으면 바로 앱. 맥 앱 로그인 화면도 같은 그림
 - **뒤로 = 상위 화면** (`lib/nav.ts`): 폰 앱의 뒤로(왼쪽 가장자리 스와이프·안드로이드 뒤로·머리의 ‹ 버튼·크게 보기 닫기)는 방금 본 화면이 아니라 지금 화면의 상위로 — 플레이리스트·좋아요 → 보관함, 관리 → 설정, 나머지 → 홈. 상위 화면이 기록 뒤에 있으면 그만큼 되돌리고(스크롤 유지), 없으면 지금 칸을 상위 화면으로 바꿔 끼운다
 - **폰 탭·제스처** (`lib/tabs.ts`, `lib/gestures.ts`): 탭을 오가도 검색어·차트 국가·스크롤이 그대로, 지금 탭을 다시 누르면 맨 위로(검색은 한 번 더 누르면 검색창). 탭 화면에서 좌우로 밀면 옆 탭 (가장자리·가로 선반·입력칸에선 안 함). 곡 카드·행·플레이리스트 타일은 길게 누르면 메뉴, 행 오른쪽엔 ♡·큐 추가 빠른 버튼. 미니 플레이어는 위로 밀면 크게 보기·옆으로 밀면 다음/이전, 크게 보기 아트도 옆으로 밀면 다음/이전, 메뉴 시트는 아래로 끌어 닫는다. 위로 스크롤하면 시계·노치 자리가 흐리게 덮인다 (위쪽 안전 영역은 CSS 변수 `--safe-top` 하나 — 개발 중엔 값을 바꿔 아이폰 화면을 흉내 낸다)
 - **데스크톱 웹 단축키** (`lib/keys.ts`, `?`로 목록): Space·K 재생/정지 · Shift+N/P 다음/이전 · ←/→ 5초 · L 좋아요 · / 또는 ⌘K 검색 · ⌥1~4 이동 · F 크게 보기 · Q 재생 목록 · Y 가사 · Esc 닫기. 글자 키는 자판 위치로 봐서 한글 입력 중에도 된다. 곡 행은 Tab으로 고르고 Enter로 재생, ⋯ 메뉴는 방향키, 창은 포커스를 가두고 닫으면 돌려준다
@@ -18,6 +18,7 @@
 apps/server   Bun · Elysia · Drizzle · PostgreSQL   API, 매칭, 인제스트, HLS
 apps/web      Solid · TanStack Router/Query · Tailwind · PWA   플레이어
 macos/        SwiftUI · AVPlayer (macOS 15+)   네이티브 클라이언트 (bun 워크스페이스 밖)
+windows/      Tauri 2 · WebView2 (Windows 10·11)   배포된 웹을 띄우는 껍데기 + 트레이·SMTC·업데이트 (bun 워크스페이스 밖)
 ```
 
 ## 핵심 설계: 큐 = HLS 스트림 하나
@@ -135,18 +136,22 @@ MIDIFY_E2E_SCRIPT="play,waitplay:40,next,waitplay:30,prev,seekend:4,wait:8,islan
 
 YouTube 요청은 집 회선에서 바로 나가므로 터널과 무관하다 (데이터센터 IP 차단 걱정 없음).
 
-### 지금 돌아가는 곳: `ssh rpi`
+### 지금 돌아가는 곳: `ssh mini` (Mac mini)
 
-- 코드 `~/work/midify`, 설정 `apps/server/.env` (Pi에만 있음: 운영 모드, 포트, DB 비밀번호)
-- 사용자 systemd 서비스(sudo 불필요): `midify-db`(내장 Postgres 127.0.0.1:15432) → `midify`(127.0.0.1:18780). 유닛 파일은 `deploy/`
-- 공개 주소 https://midify.qucord.com — 기존 cloudflared 터널(`/etc/cloudflared/config.yml`)의 ingress 한 줄, DNS는 `*.qucord.com` 와일드카드
-- 다시 배포: `./deploy/rpi.sh` (복사 → 설치 → 웹 빌드 → 서버 재시작. `data/`와 `.env`는 그대로)
-- 맥 앱 배포: `./deploy/mac.sh` (이 맥에서 Release 유니버설 빌드 → 끌어다 놓는 설치 창이 있는 dmg + 자동 업데이트 묶음 → Pi의 `data/downloads`). 맥에서 첫 화면을 열면 'Mac 앱 받기'가 뜬다. 개발자 서명이 없어 받은 사람은 처음 한 번 시스템 설정 › 개인정보 보호 및 보안 › '그래도 열기'
-- 맥 앱 자동 업데이트 (0.4부터): 배포할 때마다 빌드 번호(UTC yyyymmddHHMM)를 박고 앱 묶음(`midify-mac.aar`, Apple Archive)을 Ed25519로 서명해 같이 올린다. 깔린 앱은 켜고 15초 뒤·6시간마다 `GET /api/app/mac`의 build를 비교해, 새 빌드면 받아서 서명·sha256·번들 ID·빌드 번호·코드 서명을 확인한 뒤 끌 때 바꿔 끼운다 (설정·미니 플레이어의 '지금 다시 시작'으로 바로도). 받은 파일엔 격리 표시가 없어 '그래도 열기'를 다시 묻지 않는다. 서명 비밀 키는 이 맥의 `~/.config/midify/update-signing.key`(처음 배포 때 생김, `MIDIFY_UPDATE_KEY_FILE`로 바꿈)에만 있고 공개 키가 앱에 박힌다 → 공유 Pi의 파일이 바뀌어도 설치되지 않는다. **이 키를 잃어버리면** 깔린 앱이 새 업데이트를 거부하니 친구들은 dmg로 한 번 다시 받아야 한다 (백업해 둘 것). macOS '앱 관리' 보호가 바꿔 끼우기를 막으면 앱이 안내(시스템 설정 › 개인정보 보호 및 보안 › 앱 관리)와 dmg 받기를 보여 준다
-- 매칭 다시 맞추기: 버전을 올려 배포하면 서버가 알아서 (위 '매칭 방식 버전'). 진행 보기: `ssh rpi 'journalctl --user-unit midify --since today | grep rematch'` · 바뀔 곡 미리 보기: `ssh rpi 'cd ~/work/midify/apps/server && bun run rematch'`
-- 로그: `ssh rpi journalctl --user-unit midify -f` / 상태: `ssh rpi systemctl --user status midify midify-db`
+2026-12-05에 Pi(`ssh rpi`)에서 옮겼다 (Pi SD 카드 고장). Pi용 `deploy/rpi.sh`·`deploy/midify*.service`는 되돌아갈 때를 위해 남겨 둔다.
+
+- 코드 `~/work/midify`, 설정 `apps/server/.env` (mini에만 있음: 운영 모드, 포트, DB 비밀번호)
+- launchd 사용자 에이전트(sudo 불필요): `com.qucord.midify-db`(내장 Postgres 127.0.0.1:15432) → `com.qucord.midify`(127.0.0.1:18780). plist는 `deploy/launchd/`
+  - **사용자 에이전트라 mini에 로그인해 있는 동안만 돈다.** 재부팅하면 누군가 로그인할 때까지 멈춘다 (자동 로그인을 켜 두면 바로 뜬다)
+- 공개 주소 https://midify.qucord.com — mini의 midify 전용 cloudflared 터널 `midify-mini`(launchd `com.qucord.midify-tunnel`). 설정·인증 파일은 mini의 `data/cloudflared/`(저장소에 없음). DNS는 `midify.qucord.com` CNAME → 이 터널 (`cloudflared tunnel route dns midify-mini midify.qucord.com`, 이 맥의 `~/.cloudflared/cert.pem`으로). `*.qucord.com` 와일드카드는 여전히 Pi 터널을 가리킨다
+- 다시 배포: `./deploy/mini.sh` (복사 → 설치 → 웹 빌드 → 서버 재시작. `data/`와 `.env`는 그대로)
+- 맥 앱 배포: `./deploy/mac.sh` (이 맥에서 Release 유니버설 빌드 → 끌어다 놓는 설치 창이 있는 dmg + 자동 업데이트 묶음 → mini의 `data/downloads`). 맥에서 첫 화면을 열면 'Mac 앱 받기'가 뜬다. 개발자 서명이 없어 받은 사람은 처음 한 번 시스템 설정 › 개인정보 보호 및 보안 › '그래도 열기'
+- 맥 앱 자동 업데이트 (0.4부터): 배포할 때마다 빌드 번호(UTC yyyymmddHHMM)를 박고 앱 묶음(`midify-mac.aar`, Apple Archive)을 Ed25519로 서명해 같이 올린다. 깔린 앱은 켜고 15초 뒤·6시간마다 `GET /api/app/mac`의 build를 비교해, 새 빌드면 받아서 서명·sha256·번들 ID·빌드 번호·코드 서명을 확인한 뒤 끌 때 바꿔 끼운다 (설정·미니 플레이어의 '지금 다시 시작'으로 바로도). 받은 파일엔 격리 표시가 없어 '그래도 열기'를 다시 묻지 않는다. 서명 비밀 키는 이 맥의 `~/.config/midify/update-signing.key`(처음 배포 때 생김, `MIDIFY_UPDATE_KEY_FILE`로 바꿈)에만 있고 공개 키가 앱에 박힌다 → 서버의 파일이 바뀌어도 설치되지 않는다. **이 키를 잃어버리면** 깔린 앱이 새 업데이트를 거부하니 친구들은 dmg로 한 번 다시 받아야 한다 (백업해 둘 것). macOS '앱 관리' 보호가 바꿔 끼우기를 막으면 앱이 안내(시스템 설정 › 개인정보 보호 및 보안 › 앱 관리)와 dmg 받기를 보여 준다
+- Windows 앱 배포: `./deploy/windows.sh` (이 맥에서 cargo-xwin + NSIS로 교차 빌드 → 설치 파일 `midify-windows-setup.exe` + 서명한 `midify-windows.json` → mini의 `data/downloads`). 처음 한 번 필요한 도구는 스크립트 맨 위. 코드 서명 인증서가 없어 받은 사람은 처음 한 번 SmartScreen '추가 정보' › '실행'. 자동 업데이트는 맥과 같은 키로 설치 파일의 sha256을 서명하고(앞머리 `midify-update-windows`), 깔린 앱이 받아 확인한 뒤 끌 때 `/S /UPDATE`로 조용히 설치한다 (끄지 못하고 남았으면 다음에 켤 때). 자세한 건 [windows/README.md](windows/README.md)
+- 매칭 다시 맞추기: 버전을 올려 배포하면 서버가 알아서 (위 '매칭 방식 버전'). 진행 보기: `ssh mini 'grep rematch ~/work/midify/data/logs/midify.log'` · 바뀔 곡 미리 보기: `ssh mini 'cd ~/work/midify/apps/server && /opt/homebrew/bin/bun run rematch'`
+- 로그: `ssh mini tail -f work/midify/data/logs/midify.log` (DB는 `midify-db.log`) / 상태: `ssh mini 'launchctl print gui/$(id -u)/com.qucord.midify | grep state'`
 - 곡 받기(YouTube) 점검·막혔을 때 대응: [docs/youtube.md](docs/youtube.md) (일주일에 한 번 실패 기록 확인)
-- 관리자 비밀번호 재발급: `ssh -t rpi 'cd ~/work/midify/apps/server && bun run admin admin'`
+- 관리자 비밀번호 재발급: `ssh -t mini 'cd ~/work/midify/apps/server && /opt/homebrew/bin/bun run admin admin'`
 
 ## iPhone에서 먼저 확인할 것 (실기기, 홈 화면에 추가한 PWA, 잠금 상태)
 
