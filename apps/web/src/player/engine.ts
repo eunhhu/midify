@@ -15,6 +15,7 @@
  */
 import type { QueueItem, QueueState } from '@midify/server'
 import type Hls from 'hls.js'
+import { detectOS } from '../lib/platform.ts'
 import { locate } from './timeline.ts'
 
 export type PlaybackMode = 'native' | 'hlsjs'
@@ -145,6 +146,11 @@ const streamPos = (q: QueueState, queueIndex: number) => q.timeline.findIndex((e
 const PROGRESS_EVERY_MS = 15_000
 /** 곡이 이만큼 남았을 때 다음 곡(새 큐 순서)으로 갈아탄다: timeupdate가 0.25초 간격이라 경계를 넘기 전에 잡으려고 */
 const SWITCH_LEAD = 0.3
+/**
+ * 시스템이 끊은 재생(전화 등)을 앱으로 돌아왔을 때 이어 주는 시간. 웹엔 '전화가 끝났다'는 신호가 없어(iOS 26의
+ * navigator.audioSession도 type만 있고 state가 없다) 돌아온 순간 다시 튼다. 이어폰이 빠져 멈춘 것과 구분이 안 되므로 너무 길게 잡지 않는다
+ */
+const RESUME_WITHIN_MS = 20 * 60_000
 
 export class PlayerEngine {
   readonly audio: HTMLAudioElement
@@ -169,6 +175,11 @@ export class PlayerEngine {
   #pendingIndex = -1
   /** 아직 스트림을 안 불렀을 때(앱을 막 열어 이어 들을 곡만 보일 때) 막대로 옮겨 둔 위치. 재생을 누르면 여기서부터 */
   #resumeAt: { trackId: number; sec: number } | null = null
+  /**
+   * 우리가 멈추지 않았는데 멈춤 = 시스템이 끊음 (전화·Siri·다른 앱 소리, 이어폰 빠짐).
+   * 이동안엔 재생 중으로 치고 스트림을 다시 부르지 않는다 (iOS가 이어 틀 자리·잠금화면 정보를 지키려고). hidden: 화면 밖에서 끊겼는지
+   */
+  #interrupted: { at: number; hidden: boolean } | null = null
   #repeat: RepeatMode = 'off'
   #lastPositionPush = 0
   #lastProgress = 0
@@ -208,8 +219,15 @@ export class PlayerEngine {
         this.#pendingSeek = null
       }
     })
-    a.addEventListener('play', () => this.#setPaused(false))
+    a.addEventListener('play', () => {
+      this.#interrupted = null
+      this.#setPaused(false)
+    })
     a.addEventListener('pause', () => {
+      // 재생을 원하는 중인데 멈춤: 끝까지 간 것·곡을 기다리는 중·곧바로 다시 튼 것(곡 바꾸기)은 빼면 시스템이 끊은 것
+      if (this.#wantPlay && a.paused && !a.ended && this.#waitingFor === null && (this.#loaded || this.#local)) {
+        this.#interrupted = { at: Date.now(), hidden: document.hidden }
+      }
       this.#setPaused(true)
       this.#reportProgress(true)
     })
@@ -233,9 +251,14 @@ export class PlayerEngine {
       if (document.hidden) {
         // 여기서 다시 부르면 홈 화면으로 나가는 순간 소리가 끊긴다. 이어 붙이기는 다음 곡 경계(또는 스트림 끝)에서
         this.#reportProgress(true)
-      } else if (this.#reloadOnVisible) {
-        this.#reloadKeepingPosition()
+        // 전화 화면이 덮는 것보다 멈춤이 살짝 먼저 올 수 있다
+        const it = this.#interrupted
+        if (it && Date.now() - it.at < 3000) it.hidden = true
+        return
       }
+      // 앞에서 틀어 두면(paused=false) 미뤄 둔 재로드도 재생 상태로 부른다
+      this.#resumeAfterInterruption()
+      if (this.#reloadOnVisible) this.#reloadKeepingPosition()
     })
     window.addEventListener('pagehide', (e) => {
       if (e.persisted) return // bfcache: 돌아오면 이어서 재생되므로 아직 기록하지 않음
@@ -308,6 +331,7 @@ export class PlayerEngine {
 
   pause() {
     this.#wantPlay = false
+    this.#interrupted = null
     this.audio.pause()
   }
 
@@ -545,11 +569,13 @@ export class PlayerEngine {
     const cur = this.#loaded!.timeline[this.#pos]
     const qi = this.#queueIndex(state, this.#pos)
     const np = qi >= 0 ? streamPos(state, qi) : -1
+    // 시스템이 끊은 동안(전화 중 자동 재생이 곡을 붙이거나 받던 곡이 준비됨)은 재생 중으로 친다: 다시 부르면 iOS가 이어 틀 자리를 잃는다
+    const playing = !this.audio.paused || this.#interrupted !== null
     if (np < 0) {
       // 지금 곡이 새 스트림에 없음 (큐에서 빠짐 등): 지금 바로 (백그라운드면 돌아왔을 때)
-      if (document.hidden && !this.audio.paused) this.#reloadOnVisible = true
+      if (document.hidden && playing) this.#reloadOnVisible = true
       else this.#reloadKeepingPosition()
-    } else if (this.audio.paused) {
+    } else if (!playing) {
       this.#reloadKeepingPosition() // 멈춰 있으면 들리는 영향이 없으니 바로
     } else {
       // 지금 곡은 그대로 두고, 끝나는 순간 새 큐의 다음 곡으로 (#tick → #switchAfter).
@@ -1063,6 +1089,21 @@ export class PlayerEngine {
   #offlineFallback() {
     if (this.#local || !this.#loaded) return
     if (!this.#toLocal(!this.audio.paused || this.#wantPlay)) this.emit({ buffering: false })
+  }
+
+  /**
+   * 앱으로 돌아옴: 화면 밖에서 시스템이 끊은 재생(전화 등)이면 이어서 튼다. iOS만 (다른 OS는 확인 안 함).
+   * 보던 화면에서 멈춘 것·오래전에 멈춘 것은 두고 표시만 지운다. 틀지 못하면(아직 통화 중) 표시를 남겨 다음에 돌아올 때 다시
+   */
+  #resumeAfterInterruption() {
+    const it = this.#interrupted
+    if (!it || !this.audio.paused) return
+    const ready = this.#loaded || (this.#local && this.audio.getAttribute('src'))
+    if (!ready || !it.hidden || Date.now() - it.at > RESUME_WITHIN_MS || detectOS() !== 'ios') {
+      this.#interrupted = null
+      return
+    }
+    void this.audio.play().catch(() => {}) // 오류를 띄우지 않는다: 사용자가 누른 게 아니다
   }
 
   #setPaused(paused: boolean) {
