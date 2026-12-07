@@ -17,7 +17,8 @@
     "admin": "bun scripts/admin.ts",
     "rematch": "bun scripts/rematch.ts",
     "test:unit": "bun test test/unit",
-    "test:db": "bun test --preload ./test/db/preload.ts --timeout 30000 test/db"
+    "test:db": "bun test --preload ./test/db/preload.ts --timeout 30000 test/db",
+    "eval:recommend": "bun test --preload ./test/db/preload.ts --timeout 1800000 ./test/eval/recommend.eval.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

@@ -15,6 +15,8 @@ export interface Song {
   ms: number
   /** 한국 전용 발매: US 스토어엔 없다 */
   krOnly?: boolean
+  /** 발매일 (ISO). 없으면 2021-03-25 */
+  released?: string
 }
 
 export const SONGS: Song[] = [
@@ -50,6 +52,33 @@ export const SONGS: Song[] = [
   { id: 7331, artistId: 15, us: ['Night Bloom', 'Quiet Bloom'], album: 'Bloom', genre: 'Jazz', ms: 190_000 },
   { id: 7341, artistId: 16, us: ['Blue Cat', 'Jazz Cat'], album: 'Cats', genre: 'Jazz', ms: 190_000 },
   { id: 7351, artistId: 17, us: ['Loud Noise', 'Rock Dog'], album: 'Dogs', genre: 'Rock', ms: 190_000 },
+  // 추천 신호 테스트 전용 (discover.test.ts): 세션 · 넘김 · 취향 · 즐겨 듣는 곡 · 비율 · 새 발매. 장르는 차트에 없는 Folk
+  { id: 7401, artistId: 18, us: ['Morning Walk', 'Session Seed'], album: 'Walk', genre: 'Folk', ms: 200_000 },
+  { id: 7402, artistId: 19, us: ['Between Songs', 'Middle Act'], album: 'Between', genre: 'Folk', ms: 200_000 },
+  { id: 7403, artistId: 20, us: ['Later That Day', 'Evening Show'], album: 'Later', genre: 'Folk', ms: 200_000 },
+  { id: 7404, artistId: 21, us: ['Not My Session', 'Stranger Tune'], album: 'Stranger', genre: 'Folk', ms: 200_000 },
+  { id: 7411, artistId: 22, us: ['Skip Start', 'Skip Seed'], album: 'Skips', genre: 'Folk', ms: 200_000 },
+  { id: 7412, artistId: 23, us: ['Often Passed', 'Passed Over'], album: 'Passed', genre: 'Folk', ms: 200_000 },
+  { id: 7413, artistId: 24, us: ['Always Kept', 'Kept Playing'], album: 'Kept', genre: 'Folk', ms: 200_000 },
+  { id: 7414, artistId: 25, us: ['Quick Exit', 'Exit Ramp'], album: 'Exit', genre: 'Folk', ms: 200_000 },
+  { id: 7421, artistId: 26, us: ['Taste Test', 'Profile Seed'], album: 'Taste', genre: 'Folk', ms: 200_000 },
+  ...[1, 2, 3].map((n) => ({ id: 7430 + n, artistId: 27, us: [`Alpha Road ${n}`, 'First Listed'] as [string, string], album: 'Alpha', genre: 'Folk', ms: 200_000 })),
+  ...[1, 2, 3].map((n) => ({ id: 7440 + n, artistId: 28, us: [`Beta Road ${n}`, 'Second Listed'] as [string, string], album: 'Beta', genre: 'Folk', ms: 200_000 })),
+  { id: 7451, artistId: 29, us: ['Old Friend', 'Familiar Seed'], album: 'Friend', genre: 'Folk', ms: 200_000 },
+  ...[1, 2].map((n) => ({ id: 7460 + n, artistId: 30, us: [`Hill Song ${n}`, 'Far Hills'] as [string, string], album: 'Hills', genre: 'Folk', ms: 200_000 })),
+  { id: 7471, artistId: 31, us: ['Fireside', 'Warm Rooms'], album: 'Warm', genre: 'Folk', ms: 200_000 },
+  { id: 7472, artistId: 32, us: ['Frost Window', 'Cold Rooms'], album: 'Cold', genre: 'Folk', ms: 200_000 },
+  { id: 7481, artistId: 33, us: ['Blend Start', 'Mix Seed'], album: 'Blend', genre: 'Folk', ms: 200_000 },
+  ...[2, 3, 4].map((n) => ({ id: 7480 + n, artistId: 33, us: [`Blend Track ${n}`, 'Mix Seed'] as [string, string], album: 'Blend', genre: 'Folk', ms: 200_000 })),
+  ...[5, 6].map((n) => ({ id: 7480 + n, artistId: 34, us: [`Known Tune ${n}`, 'Known Duo'] as [string, string], album: 'Known', genre: 'Folk', ms: 200_000 })),
+  ...[7, 8].map((n) => ({ id: 7480 + n, artistId: 35, us: [`Known Tune ${n}`, 'Known Trio'] as [string, string], album: 'Known2', genre: 'Folk', ms: 200_000 })),
+  { id: 7491, artistId: 36, us: ['Old Favorite', 'New Wave Duo'], album: 'Wave', genre: 'Folk', ms: 200_000 },
+  { id: 7492, artistId: 36, us: ['Middle Child', 'New Wave Duo'], album: 'Wave', genre: 'Folk', ms: 200_000 },
+  { id: 7493, artistId: 36, us: ['Brand New Day', 'New Wave Duo'], album: 'Wave Single', genre: 'Folk', ms: 200_000, released: new Date(Date.now() - 20 * 86_400_000).toISOString() },
+  { id: 7501, artistId: 37, us: ['Queue Start', 'Tail Seed'], album: 'Queue', genre: 'Folk', ms: 200_000 },
+  ...[2, 3, 4].map((n) => ({ id: 7500 + n, artistId: 38, us: [`Same Again ${n}`, 'Tail Heavy'] as [string, string], album: 'Again Again', genre: 'Folk', ms: 200_000 })),
+  { id: 7505, artistId: 39, us: ['Side Road', 'Other Path'], album: 'Side', genre: 'Folk', ms: 200_000 },
+  { id: 7511, artistId: 40, us: ['Only One', 'Lonely Seed'], album: 'Only', genre: 'Folk', ms: 200_000 },
   // 캐시 정리 테스트 전용 (다른 테스트의 큐·차트·추천에 안 걸리게)
   ...[1, 2, 3, 4, 5].map((n) => ({ id: 7000 + n, artistId: 7, us: [`Track ${n}`, 'Evict Band'] as [string, string], album: 'LRU', genre: 'Indie', ms: 180_000 })),
 ]
@@ -74,6 +103,19 @@ const ALBUM_IDS = new Map<string, number>()
 for (const s of SONGS) if (!ALBUM_IDS.has(s.album)) ALBUM_IDS.set(s.album, 800_000 + ALBUM_IDS.size)
 export const fakeAlbumId = (album: string) => ALBUM_IDS.get(album)!
 const albumById = new Map([...ALBUM_IDS].map(([name, id]) => [id, name]))
+
+/** 카탈로그에 곡을 더한다 (추천 평가처럼 큰 가짜 카탈로그가 필요할 때). 같은 id는 덮어쓰지 않는다 */
+export function addSongs(list: Song[]) {
+  for (const s of list) {
+    if (byId.has(s.id)) continue
+    SONGS.push(s)
+    byId.set(s.id, s)
+    if (!ALBUM_IDS.has(s.album)) {
+      ALBUM_IDS.set(s.album, 800_000 + ALBUM_IDS.size)
+      albumById.set(ALBUM_IDS.get(s.album)!, s.album)
+    }
+  }
+}
 const collection = (album: string, store: 'US' | 'KR') => {
   const songs = SONGS.filter((s) => s.album === album)
   const first = songs[0]!
@@ -105,7 +147,7 @@ const raw = (s: Song, store: 'US' | 'KR') => {
     primaryGenreName: s.genre,
     trackTimeMillis: s.ms,
     artworkUrl100: `https://is1-ssl.mzstatic.com/image/thumb/fake/${s.id}/100x100bb.jpg`,
-    releaseDate: '2021-03-25T12:00:00Z',
+    releaseDate: s.released ?? '2021-03-25T12:00:00Z',
   }
 }
 
@@ -133,7 +175,7 @@ function itunes(url: URL): Response {
     }
     if (url.searchParams.get('entity') === 'song') {
       const artistId = ids[0]
-      const songs = SONGS.filter((s) => s.artistId === artistId)
+      const songs = SONGS.filter((s) => s.artistId === artistId).slice(0, Number(url.searchParams.get('limit') ?? 50))
       return json({ results: [{ wrapperType: 'artist', artistId }, ...songs.map((s) => raw(s, store))] })
     }
     // KR 스토어는 실제로도 일부 곡만 lookup된다: kr 표기가 있는 곡만 돌려준다
@@ -221,6 +263,9 @@ export const RELATED: Record<string, string[]> = {
   [fakeVideoId(1001)]: ['NewJeans (뉴진스)', 'The Weeknd', '아이유'],
   [fakeVideoId(7302)]: ['Echo Crew'],
   [fakeVideoId(7311)]: ['Lone Star (론스타)', 'Fresh Girls'],
+  // 추천 신호 테스트 (discover.test.ts)
+  [fakeVideoId(7421)]: ['First Listed', 'Second Listed'],
+  [fakeVideoId(7451)]: ['Far Hills'],
 }
 
 /** youtubei.js music.getRelated 응답 모양 (선반 하나에 아티스트 항목, 다른 종류 항목도 섞어서) */

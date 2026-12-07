@@ -4,9 +4,9 @@ import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { env } from '../../src/env.ts'
 import { db } from '../../src/db/client.ts'
-import { plays, sources, users, type UserSettings } from '../../src/db/schema.ts'
+import { likes, plays, sources, users, type UserSettings } from '../../src/db/schema.ts'
 import { chart, chartFetch } from '../../src/discover/charts.ts'
-import { recommend } from '../../src/discover/recommend.ts'
+import { recommend, tuning } from '../../src/discover/recommend.ts'
 import { ensureTracks } from '../../src/library/tracks.ts'
 import { autofill, homeRecommendations } from '../../src/queue/autofill.ts'
 import { addToQueue, setCursor } from '../../src/queue/service.ts'
@@ -17,9 +17,36 @@ import { freshUser, truncate } from './helpers.ts'
 beforeEach(() => truncate('plays', 'jobs'))
 
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000)
+const minutes = (at: Date, m: number) => new Date(at.getTime() + m * 60_000)
 
-async function play(userId: number, trackId: number, opts: { prev?: number; at?: Date } = {}) {
-  await db.insert(plays).values({ userId, trackId, prevTrackId: opts.prev ?? null, listenedSec: 180, completed: true, playedAt: opts.at ?? new Date() })
+/** 재생 기록 하나. 기본은 끝까지 들음 (180초). skip이면 200초 곡을 35초만 듣고 넘김 */
+async function play(userId: number, trackId: number, opts: { prev?: number; at?: Date; skip?: boolean } = {}) {
+  await db.insert(plays).values({
+    userId,
+    trackId,
+    prevTrackId: opts.prev ?? null,
+    listenedSec: opts.skip ? 35 : 180,
+    completed: !opts.skip,
+    playedAt: opts.at ?? new Date(),
+  })
+}
+
+/** 신호 스위치를 잠깐 바꿔 fn을 돌린다 */
+async function withTuning<T>(change: Partial<typeof tuning>, fn: () => Promise<T>): Promise<T> {
+  const saved = { ...tuning }
+  Object.assign(tuning, change)
+  try {
+    return await fn()
+  } finally {
+    Object.assign(tuning, saved)
+  }
+}
+
+const keys = (recs: { itunesId: number }[]) => recs.map((r) => r.itunesId)
+/** 아티스트가 처음 나오는 자리 (없으면 끝) */
+const firstOf = (recs: { artist: string }[], artist: string) => {
+  const i = recs.findIndex((r) => r.artist === artist)
+  return i < 0 ? recs.length : i
 }
 
 describe('차트 (Apple RSS)', () => {
@@ -183,6 +210,165 @@ describe('추천', () => {
   })
 })
 
+describe('추천 신호 (내 기록만)', () => {
+  test('세션: 시드를 들을 때 같은 세션(30분 안)에 함께 들은 곡도 flow로 — 바로 다음 곡이 아니어도. 다른 사람 세션은 안 쓴다', async () => {
+    const [seed, between, later, stranger] = await ensureTracks([7401, 7402, 7403, 7404])
+    const me = await freshUser('session')
+    // 시드 → 4분 뒤 between → 8분 뒤 later. later의 바로 앞 곡은 시드가 아니다
+    const t0 = ago(2)
+    await play(me.id, seed!, { at: t0 })
+    await play(me.id, between!, { prev: seed, at: minutes(t0, 4) })
+    await play(me.id, later!, { prev: between, at: minutes(t0, 8) })
+    const other = await freshUser('session-other')
+    for (let i = 0; i < 3; i++) {
+      await play(other.id, seed!, { at: ago(1 + i) })
+      await play(other.id, stranger!, { prev: seed, at: minutes(ago(1 + i), 3) })
+    }
+    const recs = await recommend(me, { seeds: [seed!], limit: 10 })
+    expect(recs.find((r) => r.itunesId === 7403)?.reason).toBe('flow')
+    expect(recs.find((r) => r.itunesId === 7404)?.reason).not.toBe('flow')
+    // 끄면 바로 다음 곡(between)만 flow
+    const off = await withTuning({ session: false }, () => recommend(me, { seeds: [seed!], limit: 10 }))
+    expect(off.find((r) => r.itunesId === 7402)?.reason).toBe('flow')
+    expect(off.find((r) => r.itunesId === 7403)?.reason).not.toBe('flow')
+  })
+
+  test('넘김: 30초~절반만 듣고 넘긴 곡은 내리고, 넘긴 전이는 flow로 치지 않는다. 다른 사람이 넘긴 건 상관없다', async () => {
+    const [seed, passed, kept, exit] = await ensureTracks([7411, 7412, 7413, 7414])
+    const me = await freshUser('skips')
+    // 시드 다음에 passed·kept를 똑같이 두 번씩 끝까지 들었다
+    for (let i = 0; i < 2; i++) {
+      await play(me.id, seed!, { at: ago(5 + i) })
+      await play(me.id, passed!, { prev: seed, at: minutes(ago(5 + i), 4) })
+      await play(me.id, seed!, { at: ago(7 + i) })
+      await play(me.id, kept!, { prev: seed, at: minutes(ago(7 + i), 4) })
+    }
+    // 요즘 passed는 두 번 넘겼다 · exit는 시드 다음에 나올 때마다 넘겼다
+    await play(me.id, passed!, { skip: true, at: ago(1) })
+    await play(me.id, passed!, { skip: true, at: ago(1.5) })
+    for (let i = 0; i < 3; i++) {
+      await play(me.id, seed!, { at: ago(10 + i) })
+      await play(me.id, exit!, { prev: seed, skip: true, at: minutes(ago(10 + i), 4) })
+    }
+    // 다른 사람은 kept를 계속 넘긴다
+    const other = await freshUser('skips-other')
+    for (let i = 0; i < 4; i++) await play(other.id, kept!, { skip: true, at: ago(1 + i) })
+
+    const recs = await recommend(me, { seeds: [seed!], limit: 10 })
+    expect(keys(recs).indexOf(7413)).toBeGreaterThanOrEqual(0)
+    expect(keys(recs).indexOf(7413)).toBeLessThan(keys(recs).indexOf(7412) < 0 ? 99 : keys(recs).indexOf(7412))
+    expect(recs.find((r) => r.itunesId === 7414)?.reason).not.toBe('flow')
+    // 끄면 넘긴 전이도 이어 들은 걸로 센다
+    const off = await withTuning({ skips: false }, () => recommend(me, { seeds: [seed!], limit: 10 }))
+    expect(off.find((r) => r.itunesId === 7414)?.reason).toBe('flow')
+  })
+
+  test('취향: 비슷한 아티스트 중 내가 많이 들은 아티스트가 앞으로 (목록 순서보다). 다른 사람 취향은 안 쓴다', async () => {
+    const [seed, b1, b2] = await ensureTracks([7421, 7441, 7442])
+    await db.insert(sources).values({ trackId: seed!, videoId: fakeVideoId(7421), title: 't', artists: 'a', score: 90 }).onConflictDoNothing()
+    const me = await freshUser('profile')
+    // YouTube Music은 First Listed를 먼저 비슷하다고 하지만, 나는 Second Listed를 즐겨 듣는다
+    for (let i = 0; i < 3; i++) {
+      await play(me.id, b1!, { at: ago(3 + i) })
+      await play(me.id, b2!, { at: ago(3.5 + i) })
+    }
+    const [a1, a2] = await ensureTracks([7431, 7432])
+    const other = await freshUser('profile-other')
+    for (let i = 0; i < 8; i++) await play(other.id, i % 2 ? a1! : a2!, { at: ago(1 + i) })
+
+    const recs = await recommend(me, { seeds: [seed!], limit: 10 })
+    expect(firstOf(recs, 'Second Listed')).toBeLessThan(firstOf(recs, 'First Listed'))
+    // 취향(과 즐겨 듣는 곡 후보)을 끄면 목록 순서대로
+    const off = await withTuning({ profile: false, familiar: false }, () => recommend(me, { seeds: [seed!], limit: 10 }))
+    expect(firstOf(off, 'First Listed')).toBeLessThan(firstOf(off, 'Second Listed'))
+  })
+
+  test('즐겨 듣는 곡: 시드와 장르가 같은 내 단골곡이 similar로 섞인다. 다른 사람 단골곡은 아니다', async () => {
+    const [seed, warm, cold] = await ensureTracks([7451, 7471, 7472])
+    await db.insert(sources).values({ trackId: seed!, videoId: fakeVideoId(7451), title: 't', artists: 'a', score: 90 }).onConflictDoNothing()
+    const me = await freshUser('familiar')
+    for (let i = 0; i < 4; i++) await play(me.id, warm!, { at: ago(2 + i) })
+    await db.insert(likes).values({ userId: me.id, trackId: warm! })
+    const other = await freshUser('familiar-other')
+    for (let i = 0; i < 10; i++) await play(other.id, cold!, { at: ago(1 + i) })
+    await db.insert(likes).values({ userId: other.id, trackId: cold! })
+
+    const recs = await recommend(me, { seeds: [seed!], limit: 10 })
+    expect(recs.find((r) => r.itunesId === 7471)?.reason).toBe('similar')
+    expect(keys(recs)).not.toContain(7472)
+    // 비슷한 아티스트(Far Hills)도 그대로
+    expect(recs.some((r) => r.artist === 'Far Hills' && r.reason === 'similar')).toBe(true)
+    const off = await withTuning({ familiar: false }, () => recommend(me, { seeds: [seed!], limit: 10 }))
+    expect(keys(off)).not.toContain(7471)
+  })
+
+  test('비율: 들어 본 곡이 아무리 점수가 높아도 앞쪽 3곡 중 하나는 처음 듣는 곡', async () => {
+    const [seed, d5, d6, t7, t8] = await ensureTracks([7481, 7485, 7486, 7487, 7488])
+    const me = await freshUser('mix')
+    // 시드 다음에 들은 곡 넷 (40일 전: 요즘 새 곡 비율을 모르니 기본 60%)
+    for (const [i, t] of [d5, d6, t7, t8].entries()) {
+      await play(me.id, seed!, { at: ago(40 + i) })
+      await play(me.id, t!, { prev: seed, at: minutes(ago(40 + i), 4) })
+    }
+    const familiarIds = new Set([7485, 7486, 7487, 7488])
+    const recs = await recommend(me, { seeds: [seed!], limit: 10 })
+    expect(recs.slice(0, 3).filter((r) => !familiarIds.has(r.itunesId)).length).toBeGreaterThanOrEqual(1)
+    // 새 곡은 시드 아티스트의 안 들은 곡 (Blend Track)
+    expect(recs.slice(0, 3).some((r) => r.artist === 'Mix Seed')).toBe(true)
+    const off = await withTuning({ mix: false }, () => recommend(me, { seeds: [seed!], limit: 10 }))
+    expect(off.slice(0, 3).every((r) => familiarIds.has(r.itunesId))).toBe(true)
+  })
+
+  test('비율: 끼울 만한 새 곡(차트로 채운 곡·다른 장르·넘긴 곡이 아닌)이 없으면 억지로 끼우지 않는다', async () => {
+    // 곡이 하나뿐인 시드 아티스트, 비슷한 아티스트도 모름 → 새 곡 후보는 차트(다른 장르)뿐
+    const [seed, d5, d6, t7, t8] = await ensureTracks([7511, 7485, 7486, 7487, 7488])
+    const me = await freshUser('mix-filler')
+    for (const [i, t] of [d5, d6, t7, t8].entries()) {
+      await play(me.id, seed!, { at: ago(40 + i) })
+      await play(me.id, t!, { prev: seed, at: minutes(ago(40 + i), 4) })
+    }
+    const recs = await recommend(me, { seeds: [seed!], limit: 10 })
+    expect(recs.slice(0, 3).map((r) => r.itunesId).every((k) => [7485, 7486, 7487, 7488].includes(k))).toBe(true)
+    expect(recs.slice(0, 3).some((r) => r.reason === 'chart')).toBe(false)
+  })
+
+  test('다양성: 큐 끝에 한 아티스트가 몰려 있으면 그 아티스트는 덜 (자동 재생이 한 아티스트로만 흘러가지 않게)', async () => {
+    const [seed, heavy2, heavy3, heavy4, side] = await ensureTracks([7501, 7502, 7503, 7504, 7505])
+    const me = await freshUser('diversity')
+    // 시드 다음에 Tail Heavy 곡은 두 번, Other Path 곡은 한 번 이어 들었다 → 보통은 Tail Heavy가 위
+    for (let i = 0; i < 2; i++) {
+      await play(me.id, seed!, { at: ago(3 + i) })
+      await play(me.id, heavy2!, { prev: seed, at: minutes(ago(3 + i), 4) })
+    }
+    await play(me.id, seed!, { at: ago(5) })
+    await play(me.id, side!, { prev: seed, at: minutes(ago(5), 4) })
+    const at = (recs: { itunesId: number }[], k: number) => keys(recs).indexOf(k)
+
+    const plain = await recommend(me, { seeds: [seed!], limit: 10 })
+    expect(at(plain, 7502)).toBeLessThan(at(plain, 7505))
+    // 큐 끝 10곡 중 7곡이 Tail Heavy
+    const queue = [heavy3!, heavy4!, heavy3!, heavy4!, seed!, heavy3!, heavy4!, heavy3!, heavy4!, heavy3!]
+    const tail = await recommend(me, { seeds: [seed!], exclude: queue, recent: queue, limit: 10 })
+    expect(at(tail, 7505)).toBeLessThan(at(tail, 7502))
+    const off = await withTuning({ diversity: false }, () => recommend(me, { seeds: [seed!], exclude: queue, recent: queue, limit: 10 }))
+    expect(at(off, 7502)).toBeLessThan(at(off, 7505))
+    // 다른 사람이 큐에 뭘 넣든 내 추천과는 상관없다 (recent는 내 큐만 받는다): 다른 사람 기록도 마찬가지
+    const other = await freshUser('diversity-other')
+    for (let i = 0; i < 5; i++) await play(other.id, side!, { prev: seed, at: ago(1 + i) })
+    const again = await recommend(me, { seeds: [seed!], limit: 10 })
+    expect(keys(again)).toEqual(keys(plain))
+  })
+
+  test('새 발매: 90일 안에 나온 곡이 조금 위로', async () => {
+    const [seed] = await ensureTracks([7491])
+    const me = await freshUser('fresh')
+    const recs = await recommend(me, { seeds: [seed!], limit: 10 })
+    expect(keys(recs).indexOf(7493)).toBeLessThan(keys(recs).indexOf(7492))
+    const off = await withTuning({ fresh: false }, () => recommend(me, { seeds: [seed!], limit: 10 }))
+    expect(keys(off).indexOf(7492)).toBeLessThan(keys(off).indexOf(7493))
+  })
+})
+
 describe('자동 재생 (autofill)', () => {
   test('남은 곡이 3곡 미만일 때만, 큐에 없는 곡으로 3개 붙인다', async () => {
     const me = await freshUser('auto')
@@ -210,6 +396,17 @@ describe('자동 재생 (autofill)', () => {
     const off = await updateUser(loop, { settings: { autoplay: false, repeat: 'off' } })
     await addToQueue(off, [3001], 'replace')
     expect((await autofill(off)).added).toBe(0)
+  })
+
+  test('같은 큐로 다시 부르면 방금 붙였던 곡은 덜 붙인다 (날마다 같은 곡만 붙지 않게)', async () => {
+    const me = await freshUser('auto-again')
+    await addToQueue(me, [1001, 1002], 'replace')
+    const first = (await autofill(me)).state.items.slice(2).map((i) => i.itunesId)
+    expect(first).toHaveLength(3)
+    await addToQueue(me, [1001, 1002], 'replace')
+    const second = (await autofill(me)).state.items.slice(2).map((i) => i.itunesId)
+    expect(second).toHaveLength(3)
+    expect(second.some((k) => !first.includes(k))).toBe(true)
   })
 
   test('반복 설정이 생기기 전에 저장된 사용자도 자동 재생은 그대로 (빠진 설정 키는 기본값)', async () => {
