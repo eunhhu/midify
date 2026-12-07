@@ -42,8 +42,13 @@ function Sheet() {
   )
 }
 
+/**
+ * 휴대폰에서 고른 쪽(아트·가사·재생 목록): 시트를 내렸다 다시 올려도 그대로 (시트는 닫힐 때 통째로 내려서 밖에 둔다).
+ * 가사·재생 목록이면 아트가 숨어 있어 여닫을 때 아트가 날지 않고 시트만 움직인다 (lib/nowSheet.ts boxOf)
+ */
+const [tab, setTab] = createSignal<'art' | 'lyrics' | 'queue'>('art')
+
 function NowPage() {
-  const [tab, setTab] = createSignal<'art' | 'lyrics' | 'queue'>('art')
   // 닫기 = 크게 보기를 열기 전 화면으로 (lib/nav.ts). 시트가 미니 플레이어로 줄어들며
   const close = closeNow
   // 휴대폰: 아트 ↔ 가사·다음 곡을 바꾸면 새로 보이는 쪽이 살짝 또렷해지게
