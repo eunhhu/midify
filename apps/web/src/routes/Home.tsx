@@ -6,11 +6,13 @@ import Play from 'lucide-solid/icons/play'
 import { For, Show } from 'solid-js'
 import { Mosaic, warmArt } from '../components/Artwork.tsx'
 import { Logo } from '../components/Nav.tsx'
+import { SavedSection } from '../components/Offline.tsx'
 import { ErrorNote, Shelf, ShelfSkeleton, TrackCard } from '../components/Shelf.tsx'
 import { TrackList } from '../components/TrackRow.tsx'
 import { api, unwrap } from '../lib/api.ts'
 import { COUNTRIES, greeting } from '../lib/format.ts'
 import { me } from '../lib/library.ts'
+import { offline } from '../lib/net.ts'
 import { createQ, queryClient } from '../lib/query.ts'
 import { playPlaylist, playTracks } from '../lib/queue.ts'
 import { onPrefetch } from '../lib/tabs.ts'
@@ -82,7 +84,16 @@ export function HomePage() {
         <ErrorNote error={home.error} />
       </Show>
 
-      <Show when={d()} fallback={<For each={[1, 2, 3]}>{() => <ShelfSkeleton />}</For>}>
+      {/* 오프라인이면 홈은 오지 않는다: 뼈대 대신 이 기기에 저장한 곡 */}
+      <Show
+        when={d()}
+        fallback={
+          <Show when={offline()} fallback={<For each={[1, 2, 3]}>{() => <ShelfSkeleton />}</For>}>
+            <SavedSection class="mt-8 px-2 md:px-6" />
+            <p class="px-4 pt-6 text-sm text-faint md:px-8">오프라인이에요. 다시 연결되면 추천과 최근 들은 곡이 돌아와요.</p>
+          </Show>
+        }
+      >
         <Show when={d()!.recent.length}>
           <Shelf title="최근 들은 곡">
             <For each={d()!.recent}>{(t, i) => <TrackCard track={t} onPlay={() => void playTracks(ids(d()!.recent), i())} />}</For>

@@ -10,6 +10,7 @@ import { hlsRoutes } from './routes/hls.ts'
 import { userOf } from './identity.ts'
 import { libraryRoutes } from './routes/library.ts'
 import { meRoutes } from './routes/me.ts'
+import { offlineRoutes } from './routes/offline.ts'
 import { queueRoutes } from './routes/queue.ts'
 import { trackRoutes } from './routes/tracks.ts'
 
@@ -71,6 +72,7 @@ export const app = new Elysia()
   .use(libraryRoutes)
   .use(discoverRoutes)
   .use(trackRoutes)
+  .use(offlineRoutes)
   .use(hlsRoutes)
   .use(web)
 

@@ -13,7 +13,7 @@ import type { TrackPlaylist } from './playlist.ts'
 
 export class Fmp4Error extends Error {}
 
-interface Box {
+export interface Box {
   type: string
   start: number
   end: number
@@ -21,7 +21,7 @@ interface Box {
   body: number
 }
 
-function* boxes(buf: Uint8Array, start: number, end: number): Generator<Box> {
+export function* boxes(buf: Uint8Array, start: number, end: number): Generator<Box> {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
   let p = start
   while (p + 8 <= end) {
@@ -41,11 +41,11 @@ function* boxes(buf: Uint8Array, start: number, end: number): Generator<Box> {
   }
 }
 
-const child = (buf: Uint8Array, parent: Box, type: string) => {
+export const child = (buf: Uint8Array, parent: Box, type: string) => {
   for (const b of boxes(buf, parent.body, parent.end)) if (b.type === type) return b
   return undefined
 }
-const path = (buf: Uint8Array, parent: Box, ...types: string[]) => {
+export const path = (buf: Uint8Array, parent: Box, ...types: string[]) => {
   let cur: Box | undefined = parent
   for (const t of types) cur = cur && child(buf, cur, t)
   return cur

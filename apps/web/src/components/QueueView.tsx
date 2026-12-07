@@ -9,7 +9,7 @@ import { For, Show } from 'solid-js'
 import { fmtTotal } from '../lib/format.ts'
 import { flipList } from '../lib/motion.ts'
 import { createPlaylist, me, setAutoplay, setRepeat } from '../lib/library.ts'
-import { clearUpcoming, currentIndex, jumpTo, moveInQueue, queue, removeAt, retryTrack, setShuffle, shuffleOn } from '../lib/queue.ts'
+import { clearUpcoming, currentIndex, jumpTo, moveInQueue, playingLocal, queue, removeAt, retryTrack, setShuffle, shuffleOn } from '../lib/queue.ts'
 import { TrackRow } from './TrackRow.tsx'
 
 /** 지금 곡 + 다음 곡들. 오른쪽 패널(데스크톱)과 큐 화면(모바일)에서 같이 쓴다 */
@@ -94,7 +94,9 @@ export function QueueView(p: { compact?: boolean }) {
             </button>
           </div>
           <p class="mt-2 text-xs text-faint" aria-live="polite">
-            {repeat() === 'one'
+            {playingLocal()
+              ? '이 기기에 저장한 곡만으로 재생 중이에요 (다시 연결된 뒤 큐를 고치면 서버 큐로 넘어가요)'
+              : repeat() === 'one'
               ? '지금 곡을 계속 반복해요'
               : repeat() === 'all'
                 ? '큐가 끝나면 처음부터 다시 재생해요'

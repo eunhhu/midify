@@ -1,5 +1,6 @@
 import type { TrackSummary } from '@midify/server'
 import Check from 'lucide-solid/icons/check'
+import CircleArrowDown from 'lucide-solid/icons/circle-arrow-down'
 import Disc3 from 'lucide-solid/icons/disc-3'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
@@ -18,7 +19,10 @@ import { longPress } from '../lib/gestures.ts'
 import { bump, flipList } from '../lib/motion.ts'
 import { reorderHandle } from '../lib/reorder.ts'
 import { addToPlaylist, createPlaylist, isLiked, playlists, toggleLike } from '../lib/library.ts'
-import { enqueue, starting } from '../lib/queue.ts'
+import { toggleSaveTrack } from '../lib/offline/actions.ts'
+import { isSaved, singlePinned } from '../lib/offline/store.ts'
+import { enqueue, starting, unavailable } from '../lib/queue.ts'
+import { toast } from '../lib/ui.ts'
 import { player } from '../player/store.ts'
 import { Artwork } from './Artwork.tsx'
 import { type MenuItem, openMenu } from './Menu.tsx'
@@ -46,6 +50,10 @@ export function trackMenu(t: Track, extra: MenuItem[] = []): MenuItem[] {
       ],
     },
     { label: isLiked(t.itunesId) ? '좋아요 취소' : '좋아요', icon: Heart, run: () => void toggleLike(t.itunesId) },
+    // 오프라인 저장: 한 곡씩. 좋아요·플레이리스트 저장으로 이미 받아 둔 곡은 그쪽에서 끈다
+    ...(singlePinned(t.itunesId) || !isSaved(t.itunesId)
+      ? [{ label: singlePinned(t.itunesId) ? '오프라인 저장 해제' : '오프라인 저장', icon: CircleArrowDown, run: () => toggleSaveTrack({ ...t, trackId: t.trackId ?? null }) }]
+      : []),
     ...(fromYoutube(t)
       ? []
       : [
@@ -136,12 +144,15 @@ export function TrackRow(p: {
   const active = () => isStarting() || (p.active ?? (starting() === null && player.item?.itunesId === p.track.itunesId && !!player.item))
   const quick = () => p.quick ?? true
   const menu = (el: HTMLElement) => openMenu(el, trackMenu(p.track, p.menu), p.track.title)
+  // 오프라인이고 저장 안 된 곡: 흐리게, 눌러도 재생하지 않는다 (메뉴는 연다: 저장 예약 등)
+  const off = () => unavailable(p.track)
   // 열 표시는 화면 폭이 아니라 이 행이 놓인 자리의 폭으로 정한다 (오른쪽 큐 패널·두 단 차트에서도 제목이 안 눌리게)
   return (
     <div class="@container break-inside-avoid" data-reorder={p.onReorder ? '' : undefined} data-flip-key={p.track.itunesId}>
     <div
-      class={`group flex cursor-pointer select-none items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.05] active:bg-white/[0.08] has-[.row-main:focus-visible]:bg-white/[0.06] has-[.row-main:focus-visible]:outline-2 has-[.row-main:focus-visible]:outline-accent ${p.dim ? 'opacity-50' : ''}`}
-      onClick={() => p.onPlay()}
+      class={`group flex cursor-pointer select-none items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.05] active:bg-white/[0.08] has-[.row-main:focus-visible]:bg-white/[0.06] has-[.row-main:focus-visible]:outline-2 has-[.row-main:focus-visible]:outline-accent ${p.dim || off() ? 'opacity-50' : ''}`}
+      onClick={() => (off() ? toast('오프라인이에요. 이 기기에 저장한 곡만 들을 수 있어요') : p.onPlay())}
+      aria-disabled={off() || undefined}
       onContextMenu={(e) => {
         e.preventDefault()
         menu(e.currentTarget)
@@ -187,6 +198,9 @@ export function TrackRow(p: {
           </Show>
           <Show when={fromYoutube(p.track)}>
             <YoutubeBadge />
+          </Show>
+          <Show when={isSaved(p.track.itunesId)}>
+            <CircleArrowDown class="size-3.5 shrink-0 text-accent" aria-label="오프라인 저장됨" />
           </Show>
           <span class="truncate">{p.track.artist}</span>
           <Show when={p.meta}>

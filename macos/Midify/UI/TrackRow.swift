@@ -29,6 +29,13 @@ struct TrackMenuItems: View {
         Button { Task { await store.toggleLike(id) } } label: {
             Label(store.isLiked(id) ? "좋아요 취소" : "좋아요", systemImage: store.isLiked(id) ? "heart.slash" : "heart")
         }
+        // 오프라인 저장: 한 곡씩. 좋아요·플레이리스트 저장으로 이미 받아 둔 곡은 그쪽에서 끈다
+        let single = OfflineStore.shared.singlePinned(id)
+        if single || !OfflineStore.shared.isSaved(id) {
+            Button { store.toggleSaveTrack(track) } label: {
+                Label(single ? "오프라인 저장 해제" : "오프라인 저장", systemImage: single ? "xmark.circle" : "arrow.down.circle")
+            }
+        }
         // YouTube 곡은 아티스트·앨범 화면이 없다
         if !track.isYoutube {
             Divider()
@@ -116,6 +123,9 @@ struct TrackRow<Trailing: View>: View {
         let isStarting = store.starting == track.itunesId
         let isActive = isStarting || (active ?? (store.starting == nil && store.engine.currentItem?.itunesId == track.itunesId))
         let paused = !store.engine.isPlaying
+        // 오프라인이고 이 기기에 없는 곡: 흐리게, 눌러도 재생하지 않는다 (메뉴는 연다: 저장 예약 등)
+        let off = store.unavailable(track.itunesId)
+        let play = off ? { store.toast("오프라인이에요. 이 기기에 저장한 곡만 들을 수 있어요") } : onPlay
         HStack(spacing: 12) {
             if let rank {
                 Group {
@@ -142,6 +152,10 @@ struct TrackRow<Trailing: View>: View {
                 HStack(spacing: 6) {
                     if showStatus, let s = track.status, s != "ready" { StatusBadge(status: s) }
                     if track.isYoutube { YoutubeBadge() }
+                    if OfflineStore.shared.isSaved(track.itunesId) {
+                        Image(systemName: "arrow.down.circle.fill").font(.system(size: 11)).foregroundStyle(Theme.accent)
+                            .help("이 기기에 저장됨").accessibilityLabel("오프라인 저장됨")
+                    }
                     Text(track.artist).foregroundStyle(Theme.dim).lineLimit(1)
                     if let meta, !meta.isEmpty {
                         Text("·").foregroundStyle(Theme.faint)
@@ -176,11 +190,11 @@ struct TrackRow<Trailing: View>: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measured = $0 }
         .contentShape(Rectangle())
         .background(RoundedRectangle(cornerRadius: 8).fill(hovering ? Theme.hover : .clear))
-        .opacity(dim ? 0.5 : 1)
+        .opacity(off ? 0.4 : dim ? 0.5 : 1)
         .onHover { hovering = $0 }
-        .onTapGesture(perform: onPlay)
+        .onTapGesture(perform: play)
         .contextMenu { TrackMenuItems(track: track, extra: extra) }
-        .trackAccess(track, active: isActive, extra: extra, onPlay: onPlay)
+        .trackAccess(track, active: isActive, extra: extra, onPlay: play)
         .accessibilityIdentifier("track-row")
     }
 }

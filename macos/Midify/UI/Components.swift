@@ -28,8 +28,15 @@ final class ImageLoader {
     func load(_ url: URL) async -> NSImage? {
         if let img = cached(url) { return img }
         if let t = inflight[url] { return await t.value?.image }
+        // 오프라인 듣기로 저장해 둔 그림 (Core/Offline.swift): 오프라인이면 먼저, 아니면 받기에 실패했을 때
+        let saved = OfflineArt.local(url)
+        let offline = Net.shared.offline
         let t = Task<Decoded?, Never> {
-            guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+            if offline, let saved, let data = try? Data(contentsOf: saved) { return await Self.decode(data) }
+            guard let (data, _) = try? await URLSession.shared.data(from: url) else {
+                guard let saved, let data = try? Data(contentsOf: saved) else { return nil }
+                return await Self.decode(data)
+            }
             return await Self.decode(data)
         }
         inflight[url] = t
@@ -538,6 +545,9 @@ struct TrackCard: View {
 
     var body: some View {
         let active = store.engine.currentItem?.itunesId == track.itunesId
+        // 오프라인이고 이 기기에 없는 곡: 흐리게, 눌러도 재생하지 않는다
+        let off = store.unavailable(track.itunesId)
+        let play = off ? { store.toast("오프라인이에요. 이 기기에 저장한 곡만 들을 수 있어요") } : onPlay
         VStack(alignment: .leading, spacing: 0) {
             Artwork(track.artworkUrl, size: 400, radius: 12)
                 .frame(width: 164, height: 164)
@@ -565,11 +575,12 @@ struct TrackCard: View {
             }
         }
         .frame(width: 164, alignment: .leading)
+        .opacity(off ? 0.4 : 1)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture(perform: onPlay)
+        .onTapGesture(perform: play)
         .contextMenu { TrackMenuItems(track: track) }
-        .trackAccess(track, active: active, radius: 14, inset: -4, onPlay: onPlay)
+        .trackAccess(track, active: active, radius: 14, inset: -4, onPlay: play)
         .accessibilityIdentifier("track-card")
     }
 }

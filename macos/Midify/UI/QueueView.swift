@@ -27,6 +27,11 @@ struct QueueView: View {
 
                 modes
 
+                if store.engine.isLocal {
+                    Label("이 기기에 저장한 곡만으로 재생 중이에요" + (Net.shared.offline ? "" : " (큐를 고치면 서버 큐로 넘어가요)"), systemImage: "arrow.down.circle")
+                        .font(.pd(12)).foregroundStyle(Theme.dim).padding(.horizontal, 8)
+                }
+
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("다음 곡" + (upcoming.isEmpty ? "" : " · \(upcoming.count)곡 · \(fmtTotal(remaining))"))

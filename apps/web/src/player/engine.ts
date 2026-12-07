@@ -9,6 +9,9 @@
  *   지금 곡이 큐에 그대로 있으면 순서가 바뀌어도(다음에 재생·빼기·셔플) 지금 곡은 끊지 않는다.
  *   지금 곡 자체가 빠졌을 때만 바로 다시 부른다.
  * - "지금 곡"이 바뀌는 건 #setCurrent 한 곳에서만 판단한다 (trackId 기준). 같은 곡을 다시 불러도(재로드) 새 재생이 아님.
+ * - 오프라인(서버에 못 닿음)이면 기기에 저장한 곡(m4a, lib/offline)만으로 도는 '기기 큐'로 바꾼다 (#local).
+ *   곡마다 <audio src=blob:>를 갈아 끼우고, 다음 곡 URL은 미리 만들어 두었다가 곡 끝(ended)에서 기다리지 않고 바로 넣는다.
+ *   기기 큐는 서버 큐·커서를 건드리지 않는다 (version -1). 사용자가 새로 재생하면(서버 큐) 끝난다.
  */
 import type { QueueItem, QueueState } from '@midify/server'
 import type Hls from 'hls.js'
@@ -33,6 +36,25 @@ export interface EngineSnapshot {
   /** 재생하려는데 아직 준비된 곡이 없음 (인제스트 대기) */
   waiting: boolean
   error: string | null
+  /** 기기 큐 (오프라인 듣기): 저장한 곡만으로 도는 중. 없으면 서버 큐 */
+  local: LocalQueue | null
+}
+
+export interface LocalQueue {
+  items: QueueItem[]
+  /** 지금 곡 위치 */
+  index: number
+}
+
+/** 기기에 저장한 곡 (lib/offline이 꽂아 넣는다) */
+export interface OfflineSource {
+  has(trackId: number): boolean
+  /** 재생할 객체 URL (없으면 null) */
+  url(trackId: number): Promise<string | null>
+  /** 이미 만들어 둔 URL */
+  peek(trackId: number): string | null
+  /** 이 곡들 말고는 URL을 놓아도 된다 */
+  keep(trackIds: number[]): void
 }
 
 export const initialSnapshot: EngineSnapshot = {
@@ -46,6 +68,7 @@ export const initialSnapshot: EngineSnapshot = {
   buffering: false,
   waiting: false,
   error: null,
+  local: null,
 }
 
 /** 다 들은(또는 넘긴) 곡 한 번의 기록 */
@@ -71,6 +94,8 @@ export interface EngineHooks {
   unload?(prev: PlayReport | null): void
   /** 큐 끝에 닿음 (다 들음·마지막 곡에서 다음 곡): 자동 재생 추천곡을 붙여 새 큐를 돌려준다. 안 붙으면 null (멈춘다) */
   queueEnd?(): Promise<QueueState | null>
+  /** 스트림이 데이터를 기다리며 멈춤: 서버에 닿는지 바로 확인해 보라는 뜻 (끊겼으면 기기 큐로) */
+  stalled?(): void
 }
 
 function isAppleWebKit(): boolean {
@@ -154,6 +179,14 @@ export class PlayerEngine {
   #current: (CurrentTrack & { listened: number; lastPos: number; duration: number }) | null = null
   #lastTime = -1
 
+  /** 서버에 못 닿음 (lib/net.ts가 알려 준다) */
+  #offline = false
+  #src: OfflineSource | null = null
+  /** 기기 큐 (오프라인 듣기). 있으면 #loaded(HLS)는 없다 */
+  #local: LocalQueue | null = null
+  /** 기기 큐에서 곡을 부를 때마다 +1 (객체 URL을 기다리는 사이 다른 곡을 고르면 버린다) */
+  #localSeq = 0
+
   constructor(
     private readonly emit: (patch: Partial<EngineSnapshot>) => void,
     private readonly hooks: EngineHooks = {},
@@ -168,7 +201,7 @@ export class PlayerEngine {
     if (this.mode === 'hlsjs') this.#HlsLib = import('hls.js').then((m) => m.default)
     emit({ mode: this.mode })
 
-    a.addEventListener('timeupdate', () => this.#tick())
+    a.addEventListener('timeupdate', () => (this.#local ? this.#localTick() : this.#tick()))
     a.addEventListener('loadedmetadata', () => {
       if (this.#pendingSeek !== null) {
         a.currentTime = this.#pendingSeek
@@ -181,11 +214,18 @@ export class PlayerEngine {
       this.#reportProgress(true)
     })
     a.addEventListener('seeking', () => (this.#lastTime = -1))
-    a.addEventListener('waiting', () => emit({ buffering: true }))
+    a.addEventListener('waiting', () => {
+      emit({ buffering: true })
+      if (!this.#loaded) return
+      // 스트림이 멈춤: 끊긴 거면 저장한 곡으로 이어 간다
+      if (this.#offline) this.#offlineFallback()
+      else this.hooks.stalled?.()
+    })
     a.addEventListener('playing', () => emit({ buffering: false, error: null }))
-    a.addEventListener('ended', () => this.#onEnded())
+    a.addEventListener('ended', () => (this.#local ? this.#localEnded() : this.#onEnded()))
     a.addEventListener('error', () => {
-      if (!this.#loaded) return // 잠금 해제용 무음 등
+      if (!this.#loaded && !this.#local) return // 잠금 해제용 무음 등
+      if (this.#loaded && this.#offline) return this.#offlineFallback()
       emit({ error: a.error?.message || `media error ${a.error?.code ?? ''}` })
     })
 
@@ -209,7 +249,7 @@ export class PlayerEngine {
 
   /** 사용자 제스처(클릭) 핸들러 맨 앞에서 동기로 호출. iOS에서 이후 비동기 play()를 허용받는다. */
   unlock() {
-    if (this.#unlocked || this.#loaded) return
+    if (this.#unlocked || this.#loaded || this.#local) return
     this.#unlocked = true
     this.audio.src = silenceUrl()
     // 그새 진짜 스트림이 붙었으면 건드리지 않는다
@@ -218,6 +258,11 @@ export class PlayerEngine {
 
   /** 서버에서 받은 최신 큐 상태를 반영. play=true면 startIndex부터 새로 재생. */
   setQueue(state: QueueState, opts: { play?: boolean; startIndex?: number } = {}) {
+    if (this.#local) {
+      // 기기 큐로 도는 중엔 서버 큐가 바뀌어도(다시 붙어 받아 옴·다른 기기) 끊지 않는다. 새로 재생할 때만 서버 큐로
+      if (!opts.play) return void (this.#latest = state)
+      this.#leaveLocal()
+    }
     const first = this.#latest === null
     this.#latest = state
     if (opts.play) {
@@ -248,6 +293,9 @@ export class PlayerEngine {
 
   play() {
     this.#wantPlay = true
+    if (this.#local) return this.#localPlay()
+    // 오프라인: 서버 스트림 대신 저장한 곡으로 (지금 곡이 저장돼 있으면 그 자리에서)
+    if (this.#offline && this.#toLocal(true)) return
     if (this.#loaded) return void this.audio.play().catch((e) => this.emit({ error: String(e) }))
     const latest = this.#latest
     if (!latest || latest.items.length === 0) return
@@ -269,11 +317,17 @@ export class PlayerEngine {
 
   toggle() {
     // audio.paused로만 보면 안 된다: unlock()의 무음 재생 중엔 paused=false라서 첫 클릭이 '일시정지'가 됨
-    if (!this.#loaded || this.audio.paused) this.play()
+    if ((!this.#loaded && !this.#local) || this.audio.paused) this.play()
     else this.pause()
   }
 
   next() {
+    if (this.#local) return this.#localStep(1)
+    if (this.#offline) {
+      const r = this.#toLocal(!this.audio.paused || this.#wantPlay)
+      if (r === 'exact') return this.#localStep(1)
+      if (r) return // 지금 곡이 저장 안 된 곡이라 이미 다음 저장한 곡에서 시작함
+    }
     const loaded = this.#loaded
     const latest = this.#latest
     if (!loaded) {
@@ -293,6 +347,12 @@ export class PlayerEngine {
   }
 
   prev() {
+    if (this.#local) return this.#localPrev()
+    if (this.#offline) {
+      const r = this.#toLocal(!this.audio.paused || this.#wantPlay)
+      if (r === 'exact') return this.#localPrev()
+      if (r) return this.#localStep(-1)
+    }
     const tl = this.#loaded?.timeline
     if (!tl || this.#pos < 0) return
     const cur = tl[this.#pos]!
@@ -307,6 +367,7 @@ export class PlayerEngine {
 
   /** 곡 안에서 위치 이동 (초) */
   seekTrack(sec: number) {
+    if (this.#local) return this.#localSeek(sec)
     const cur = this.#loaded?.timeline[this.#pos]
     if (!cur) return this.#moveResume(sec)
     this.#seekStream(cur.start + Math.min(Math.max(sec, 0), Math.max(cur.duration - 0.25, 0)))
@@ -314,9 +375,16 @@ export class PlayerEngine {
 
   /** 최신 큐의 i번째 곡으로. 아직 준비 안 된 곡이면 준비되는 대로 재생 */
   jumpTo(i: number) {
+    const l = this.#local
+    if (l) {
+      if (i < 0 || i >= l.items.length) return
+      this.#wantPlay = true
+      return this.#localLoad(i, 0, true)
+    }
     const latest = this.#latest
     if (!latest || i < 0 || i >= latest.items.length) return
     this.#wantPlay = true
+    if (this.#offline && this.#localFromQueue(latest, i, 0, true)) return
     const loaded = this.#loaded
     // 지금 스트림 안에 있으면 그냥 이동 (같은 버전일 때만: 위치가 같은 곡을 가리킴)
     const lp = loaded && loaded.version === latest.version ? streamPos(loaded, i) : -1
@@ -416,6 +484,8 @@ export class PlayerEngine {
    * 남겨두면 나중 재로드가 이전 곡의 인덱스·일시정지 상태를 물려받는다.
    */
   #waitFor(index: number, state: QueueState) {
+    // 오프라인이면 서버가 그 곡을 준비해 줄 수 없다 → 그 곡(저장 안 됐으면 다음 저장한 곡)부터 기기 큐로
+    if (this.#offline && this.#localFromQueue(state, index, 0, this.#wantPlay)) return
     this.#waitingFor = index
     this.#loadSeq++ // 진행 중이던 hls.js 로드 취소
     this.#hls?.destroy()
@@ -693,20 +763,23 @@ export class PlayerEngine {
     this.emit({ index: entry.index, item, duration: entry.duration, position })
     this.#setCurrent({ trackId: entry.trackId, index: entry.index, version: loaded.version }, entry.duration, position)
     if (this.#current) this.#current.lastPos = position
-    if ('mediaSession' in navigator && item) {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: item.title,
-        artist: item.artist,
-        album: item.album ?? '',
-        artwork: item.artworkUrl ? [{ src: item.artworkUrl, sizes: '600x600', type: 'image/jpeg' }] : [],
-      })
-    }
+    this.#setMetadata(item)
     this.#pushPosition(position, true)
+  }
+
+  #setMetadata(item: QueueItem | null) {
+    if (!('mediaSession' in navigator) || !item) return
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: item.title,
+      artist: item.artist,
+      album: item.album ?? '',
+      artwork: item.artworkUrl ? [{ src: item.artworkUrl, sizes: '600x600', type: 'image/jpeg' }] : [],
+    })
   }
 
   #reportProgress(force: boolean) {
     const cur = this.#current
-    if (!cur || !this.#loaded) return
+    if (!cur || (!this.#loaded && !this.#local)) return
     const now = performance.now()
     if (!force && now - this.#lastProgress < PROGRESS_EVERY_MS) return
     this.#lastProgress = now
@@ -719,17 +792,277 @@ export class PlayerEngine {
     const now = performance.now()
     if (!force && now - this.#lastPositionPush < 1000) return
     this.#lastPositionPush = now
-    const entry = this.#loaded?.timeline[this.#pos]
-    if (!entry || !(entry.duration > 0)) return
+    const duration = this.#local ? this.#localDuration() : (this.#loaded?.timeline[this.#pos]?.duration ?? 0)
+    if (!(duration > 0)) return
     try {
       navigator.mediaSession.setPositionState({
-        duration: entry.duration,
-        position: Math.min(Math.max(position, 0), entry.duration),
+        duration,
+        position: Math.min(Math.max(position, 0), duration),
         playbackRate: this.audio.playbackRate || 1,
       })
     } catch {
       /* 일부 브라우저는 미지원 */
     }
+  }
+
+  // ------------------------------------------------------------------ 기기 큐 (오프라인 듣기)
+
+  /** 저장한 곡 (lib/offline) */
+  setOfflineSource(src: OfflineSource) {
+    this.#src = src
+  }
+
+  /**
+   * 서버에 닿는지 (lib/net.ts). 끊기는 순간 듣던 곡이 저장한 곡이면 그 자리에서 기기 파일로 갈아탄다 (버퍼가 바닥나 멈추기 전에).
+   * 저장 안 된 곡이면 받아 둔 만큼 듣다가, 멈추는 순간(waiting·error) 다음 저장한 곡으로. 다시 붙어도 기기 큐는 그대로 (끊지 않는다)
+   */
+  setOffline(on: boolean) {
+    this.#offline = on
+    if (!on || this.#local || !this.#loaded || this.audio.paused) return
+    const e = this.#loaded.timeline[this.#pos]
+    if (e && this.#src?.has(e.trackId)) this.#toLocal(true)
+  }
+
+  get isLocal() {
+    return this.#local !== null
+  }
+
+  /**
+   * 다시 연결된 뒤 기기 큐를 서버 큐로 넘길 때 (기기 큐로 듣다가 큐를 고치면: lib/queue.ts handoff).
+   * state = 기기 큐와 같은 곡들로 바꾼 서버 큐 (커서 = 지금 곡). 듣던 자리에서 서버 스트림으로 이어 가거나, 멈춰 있었으면 그 자리를 보여 준다
+   */
+  adopt(state: QueueState, opts: { play: boolean; offset: number }) {
+    this.#leaveLocal()
+    this.#latest = state
+    const i = Math.min(state.cursorIndex, state.items.length - 1)
+    const item = state.items[i]
+    if (!item) return this.#showCursor(state)
+    if (opts.play) {
+      this.#wantPlay = true
+      const p = streamPos(state, i)
+      if (p >= 0) return this.#load(state, p, opts.offset, true)
+      return this.#waitFor(i, state)
+    }
+    this.#resumeAt = { trackId: item.trackId, sec: opts.offset }
+    this.#showCursor(state)
+  }
+
+  /** 기기 큐 지금 상태 (다시 켤 때 이어 가려고 lib/queue.ts가 저장한다) */
+  localState(): { items: QueueItem[]; index: number; position: number } | null {
+    const l = this.#local
+    return l ? { items: l.items, index: l.index, position: this.#current?.lastPos ?? 0 } : null
+  }
+
+  /** 저장한 곡들로 기기 큐를 만들어 start번째 곡부터 (offset초) */
+  playLocal(items: QueueItem[], start: number, offset = 0, play = true) {
+    if (!items.length) return
+    this.#loadSeq++ // 진행 중이던 hls.js 로드 취소
+    this.#hls?.destroy()
+    this.#hls = null
+    this.#loaded = null
+    this.#pos = -1
+    this.#waitingFor = null
+    this.#extendPending = false
+    this.#pendingIndex = -1
+    this.#reloadOnVisible = false
+    this.#resumeAt = null
+    this.#pendingSeek = null
+    this.#local = { items: items.map((it, i) => ({ ...it, index: i })), index: -1 }
+    this.#wantPlay = play
+    this.emit({ loaded: null, waiting: false, error: null, buffering: false })
+    this.#localLoad(Math.min(Math.max(start, 0), items.length - 1), offset, play)
+  }
+
+  /** 기기 큐를 고친다 (오프라인 중 다음에 재생·빼기·순서 바꾸기). 지금 곡은 끊지 않는다 */
+  editLocal(f: (items: QueueItem[], index: number) => { items: QueueItem[]; index: number }) {
+    const l = this.#local
+    if (!l) return
+    const r = f([...l.items], l.index)
+    if (!r.items.length) return
+    this.#local = { items: r.items.map((it, i) => ({ ...it, index: i })), index: Math.min(Math.max(r.index, 0), r.items.length - 1) }
+    if (this.#current) this.#current.index = this.#local.index
+    this.emit({ local: this.#local, index: this.#local.index })
+    this.#prefetchLocal()
+  }
+
+  /** 기기 큐를 내려놓는다 (서버 큐로 새로 재생할 때). 지금 곡 기록은 이어진다 (같은 곡이면 #setCurrent가 새 재생으로 안 친다) */
+  #leaveLocal() {
+    if (!this.#local) return
+    this.#local = null
+    this.#localSeq++
+    this.#pendingSeek = null
+    this.audio.pause()
+    this.audio.removeAttribute('src')
+    this.audio.load()
+    this.emit({ local: null })
+  }
+
+  /**
+   * 오프라인: 지금 곡(없으면 기다리던 곡·이어 들을 곡)부터 저장한 곡만으로 기기 큐를 만든다.
+   * 'exact' = 지금 곡이 저장돼 있어 그 자리에서, 'after' = 다음 저장한 곡부터, false = 저장한 곡이 하나도 없음
+   */
+  #toLocal(play: boolean): 'exact' | 'after' | false {
+    const latest = this.#latest
+    if (!latest || !latest.items.length) return false
+    const e = this.#loaded?.timeline[this.#pos]
+    let qi: number
+    let offset = 0
+    if (e) {
+      qi = this.#queueIndex(latest, this.#pos)
+      if (qi < 0) qi = e.index
+      offset = Math.max((this.#pendingSeek ?? this.audio.currentTime) - e.start, 0)
+    } else if (this.#waitingFor !== null) {
+      qi = this.#waitingFor
+    } else {
+      qi = Math.min(latest.cursorIndex, latest.items.length - 1)
+      offset = this.#resumeFor(latest.items[qi]?.trackId) ?? latest.cursorSec
+    }
+    return this.#localFromQueue(latest, qi, offset, play)
+  }
+
+  /** 서버 큐 q의 qi번째 곡(저장 안 됐으면 그 뒤 첫 저장한 곡, 없으면 맨 앞 저장한 곡)부터 기기 큐로 */
+  #localFromQueue(q: QueueState, qi: number, offset: number, play: boolean): 'exact' | 'after' | false {
+    const src = this.#src
+    if (!src) return false
+    const items = q.items.filter((it) => src.has(it.trackId))
+    if (!items.length) {
+      this.emit({ error: '오프라인이에요. 저장한 곡이 없어서 재생할 수 없어요' })
+      return false
+    }
+    let start = items.findIndex((it) => it.index >= qi)
+    const exact = start >= 0 && items[start]!.index === qi
+    if (start < 0) start = 0
+    this.playLocal(items, start, exact ? offset : 0, play)
+    return exact ? 'exact' : 'after'
+  }
+
+  #localLoad(i: number, offset: number, play: boolean) {
+    const l = this.#local
+    const item = l?.items[i]
+    if (!l || !item) return
+    l.index = i
+    const seq = ++this.#localSeq
+    const put = (url: string | null) => {
+      if (seq !== this.#localSeq || this.#local !== l) return // 그새 다른 곡을 고름
+      if (!url) return void this.emit({ error: '저장한 파일을 찾지 못했어요. 설정에서 다시 저장해 주세요' })
+      this.#pendingSeek = offset > 0.5 ? offset : null
+      this.audio.src = url
+      // 곡 끝(ended)에서 부르면 이미 만들어 둔 URL이라 여기까지 기다림 없이 온다: iOS 백그라운드에서도 이어지게
+      if (play) void this.audio.play().catch((e) => this.emit({ error: String(e) }))
+    }
+    const ready = this.#src?.peek(item.trackId) ?? null
+    if (ready) put(ready)
+    else if (this.#src) void this.#src.url(item.trackId).then(put)
+    else put(null)
+    const duration = item.durationMs ? item.durationMs / 1000 : 0
+    this.emit({ local: { items: l.items, index: i }, index: i, item, position: offset, duration, waiting: false, error: null })
+    this.#setCurrent({ trackId: item.trackId, index: i, version: -1 }, duration, offset)
+    if (this.#current) this.#current.lastPos = offset
+    this.#lastTime = -1
+    this.#setMetadata(item)
+    this.#pushPosition(offset, true)
+    this.#prefetchLocal()
+  }
+
+  /** 다음 곡 URL을 미리 만들고, 지금·앞·뒤 곡 말고는 놓는다 */
+  #prefetchLocal() {
+    const l = this.#local
+    const src = this.#src
+    if (!l || !src) return
+    const cur = l.items[l.index]
+    const next = l.items[l.index + 1] ?? (this.#repeat === 'all' ? l.items[0] : undefined)
+    const prev = l.items[l.index - 1]
+    src.keep([cur, next, prev].filter((x): x is QueueItem => !!x).map((x) => x.trackId))
+    if (next) void src.url(next.trackId)
+  }
+
+  #localDuration(): number {
+    const d = this.audio.duration
+    if (Number.isFinite(d) && d > 0) return d
+    const it = this.#local?.items[this.#local.index]
+    return it?.durationMs ? it.durationMs / 1000 : 0
+  }
+
+  #localTick() {
+    if (!this.#local) return
+    const cur = this.#current
+    const t = this.#pendingSeek ?? this.audio.currentTime
+    if (cur && !this.audio.paused && this.#lastTime >= 0) {
+      const d = t - this.#lastTime
+      if (d > 0 && d < 2) cur.listened += d
+    }
+    this.#lastTime = t
+    const dur = this.#localDuration()
+    if (cur) {
+      cur.lastPos = t
+      if (dur) cur.duration = dur
+    }
+    this.emit(dur ? { position: t, duration: dur } : { position: t })
+    this.#pushPosition(t, false)
+    this.#reportProgress(false)
+  }
+
+  #localPlay() {
+    const l = this.#local!
+    // 큐 끝에서 멈춘 뒤(지금 곡 없음)나 파일을 아직 안 붙였으면 다시 부른다
+    if (!this.#current || !this.audio.getAttribute('src')) return this.#localLoad(l.index, this.#current?.lastPos ?? 0, true)
+    void this.audio.play().catch((e) => this.emit({ error: String(e) }))
+  }
+
+  #localStep(delta: 1 | -1) {
+    const l = this.#local!
+    const playing = !this.audio.paused || this.#wantPlay
+    let i = l.index + delta
+    if (i >= l.items.length) {
+      if (this.#repeat !== 'all') return // 오프라인이라 추천곡을 붙일 수 없다
+      i = 0
+    }
+    if (i < 0) return this.#localSeek(0)
+    this.#localLoad(i, 0, playing)
+  }
+
+  #localPrev() {
+    const l = this.#local!
+    if (this.audio.currentTime > 3 || l.index === 0) return this.#localSeek(0)
+    this.#localLoad(l.index - 1, 0, !this.audio.paused || this.#wantPlay)
+  }
+
+  #localSeek(sec: number) {
+    const s = Math.min(Math.max(sec, 0), Math.max(this.#localDuration() - 0.25, 0))
+    if (this.#pendingSeek !== null || this.audio.readyState < 1) this.#pendingSeek = s
+    else this.audio.currentTime = s
+    this.#lastTime = -1
+    this.#localTick()
+  }
+
+  #localEnded() {
+    const l = this.#local
+    if (!l) return
+    if (this.#current) this.#current.lastPos = this.#current.duration // 끝까지 들음
+    if (this.#repeat === 'one' || (this.#repeat === 'all' && l.items.length === 1)) return this.#localRestart()
+    if (l.index + 1 < l.items.length) return this.#localLoad(l.index + 1, 0, true)
+    if (this.#repeat === 'all') return this.#localLoad(0, 0, true)
+    this.#wantPlay = false
+    this.#setCurrent(null) // 기기 큐 끝: 마지막 곡 기록
+  }
+
+  /** 한 곡 반복: 한 바퀴를 들은 기록으로 남기고 처음부터 */
+  #localRestart() {
+    const cur = this.#current
+    if (cur) {
+      cur.lastPos = cur.duration
+      const prev = this.#finish(false)
+      this.hooks.trackChanged?.({ prev, next: { trackId: cur.trackId, index: cur.index, version: cur.version }, position: 0 })
+    }
+    this.audio.currentTime = 0
+    this.#lastTime = -1
+    void this.audio.play().catch(() => {})
+  }
+
+  /** 스트림이 끊긴 채 멈춤(waiting·error): 지금 곡이 저장돼 있으면 그 자리에서, 아니면 다음 저장한 곡부터 */
+  #offlineFallback() {
+    if (this.#local || !this.#loaded) return
+    if (!this.#toLocal(!this.audio.paused || this.#wantPlay)) this.emit({ buffering: false })
   }
 
   #setPaused(paused: boolean) {

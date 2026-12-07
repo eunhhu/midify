@@ -2,7 +2,8 @@ import { and, eq, inArray, notInArray, sql } from 'drizzle-orm'
 import { db } from '../db/client.ts'
 import { assets, jobs, queues } from '../db/schema.ts'
 
-export const PRIORITY = { now: 0, next: 10, normal: 100 } as const
+/** offline: 기기에 저장하려고 미리 받는 곡 (routes/offline.ts). 재생에 필요한 곡이 늘 먼저 */
+export const PRIORITY = { now: 0, next: 10, normal: 100, offline: 200 } as const
 
 /** 커서(지금 곡)부터 이만큼만 미리 받는다. 200곡짜리 플레이리스트를 넣어도 한꺼번에 다 받지 않음 */
 export const PREFETCH_AHEAD = 4

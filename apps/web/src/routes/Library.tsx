@@ -21,6 +21,10 @@ import { createPlaylist, deletePlaylist, moveInPlaylist, playlists, playlistsQue
 import { createQ } from '../lib/query.ts'
 import { playPlaylist, playTracks } from '../lib/queue.ts'
 import { UpButton } from '../components/UpButton.tsx'
+import { SavedSection, SaveToggle } from '../components/Offline.tsx'
+import { offline } from '../lib/net.ts'
+import { setSaveLikes, setSavePlaylist } from '../lib/offline/actions.ts'
+import { likesPinned, lite, listSnap, playlistPinned } from '../lib/offline/store.ts'
 
 /** 플레이리스트 메뉴 (보관함·홈 타일을 길게 누르거나 우클릭) */
 export function playlistMenu(pl: { id: number; name: string; count?: number }): MenuItem[] {
@@ -83,9 +87,12 @@ export function LibraryPage() {
           )}
         </For>
       </div>
-      <Show when={playlistsQuery.isPending}>
+      {/* 오프라인이면 기다려도 오지 않는다: 이 기기에 저장한 플레이리스트만 위에 보인다 */}
+      <Show when={playlistsQuery.isPending && !offline()}>
         <p class="px-8 pt-6 text-sm text-faint">불러오는 중…</p>
       </Show>
+      {/* 이 기기에 저장한 곡 (오프라인이면 여기서 바로 듣는다) */}
+      <SavedSection class="mt-10 px-2 md:px-6" />
       {/* 최근 들은 곡 10개, 더 길게는 '모두 보기' → 재생 기록. 곡을 누르면 홈의 '최근 들은 곡'처럼 이 목록을 그 곡부터 */}
       <RecentPlays
         items={recentPlays.data?.items ?? []}
@@ -138,13 +145,28 @@ export function CollectionHeader(p: { cover: JSX.Element; kind: string; title: s
 export function PlaylistPage(p: { id: number }) {
   const id = () => p.id
   const q = createQ(() => ({ queryKey: ['playlist', id()], queryFn: () => unwrap(api.playlists({ id: id() }).get()) }))
-  const pl = () => q.data
+  // 오프라인으로 켜서 아직 못 받았으면: 이 기기에 저장해 둔 사본
+  const saved = () => {
+    const s = offline() ? listSnap(id()) : null
+    return s && { id: id(), name: s.name, count: s.items.length, artwork: s.artwork ?? [], tracks: s.items }
+  }
+  const pl = () => q.data ?? saved() ?? undefined
   const total = () => (pl()?.tracks ?? []).reduce((s, t) => s + (t.durationMs ?? 0) / 1000, 0)
 
   return (
     <div class="pb-10">
       <Show when={!q.isError} fallback={<div class="pt-8"><ErrorNote error={q.error} /></div>}>
-        <Show when={pl()} fallback={<div class="px-4 pt-10 md:px-8"><TrackListSkeleton /></div>}>
+        <Show
+          when={pl()}
+          fallback={
+            <div class="px-4 pt-10 md:px-8">
+              <Show when={offline()} fallback={<TrackListSkeleton />}>
+                <UpButton />
+                <p class="pt-4 text-dim">오프라인이에요. 이 플레이리스트는 이 기기에 저장하지 않았어요.</p>
+              </Show>
+            </div>
+          }
+        >
           <CollectionHeader
             cover={<Mosaic urls={pl()!.artwork} class="aspect-square w-full" rounded="rounded-xl" />}
             kind="플레이리스트"
@@ -155,6 +177,11 @@ export function PlaylistPage(p: { id: number }) {
             onShuffle={() => void playPlaylist(id(), { shuffle: true })}
             extra={
               <>
+                <SaveToggle
+                  on={playlistPinned(id())}
+                  items={pl()!.tracks}
+                  onChange={(on) => setSavePlaylist(pl()!, on, pl()!.tracks.map((t) => lite({ ...t, trackId: t.trackId ?? null })))}
+                />
                 <button class="grid size-11 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg" onClick={() => void renamePlaylist(pl()!)} aria-label="이름 바꾸기">
                   <Pencil class="size-[18px]" />
                 </button>
@@ -190,7 +217,9 @@ export function PlaylistPage(p: { id: number }) {
 
 export function LikedPage() {
   const q = createQ(() => ({ queryKey: ['liked'], queryFn: () => unwrap(api.likes.get()) }))
-  const tracks = () => q.data ?? []
+  // 오프라인으로 켜서 아직 못 받았으면: 이 기기에 저장해 둔 사본
+  const saved = () => (offline() ? listSnap('likes')?.items : undefined)
+  const tracks = () => q.data ?? saved() ?? []
   return (
     <div class="pb-10">
       <CollectionHeader
@@ -205,9 +234,10 @@ export function LikedPage() {
         disabled={!tracks().length}
         onPlay={() => void playTracks(tracks().map((t) => t.itunesId))}
         onShuffle={() => void playTracks(tracks().map((t) => t.itunesId), undefined, { shuffle: true })}
+        extra={<SaveToggle on={likesPinned()} items={tracks()} onChange={setSaveLikes} />}
       />
       <div class="px-2 md:px-6">
-        <Show when={!q.isPending} fallback={<TrackListSkeleton />}>
+        <Show when={!q.isPending || saved()} fallback={offline() ? <p class="px-4 pt-6 text-dim">오프라인이에요. 좋아요한 곡을 이 기기에 저장하지 않았어요.</p> : <TrackListSkeleton />}>
           <Show when={tracks().length} fallback={<p class="px-4 pt-6 text-dim">하트를 누른 곡이 여기 모여요.</p>}>
             <TrackList tracks={tracks()} ranked flip onPlay={(i) => void playTracks(tracks().map((t) => t.itunesId), i)} />
           </Show>

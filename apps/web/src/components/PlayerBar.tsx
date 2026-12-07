@@ -267,7 +267,7 @@ export function Transport(p: { big?: boolean }) {
   return (
     <div class={`flex items-center ${p.big ? 'mx-auto w-full max-w-[360px] justify-between' : 'justify-center gap-4'}`}>
       <ShuffleButton big={p.big} />
-      <button class={`${btn} ${p.big ? 'size-12' : 'size-8'}`} onClick={() => engine().prev()} disabled={!player.loaded} aria-label="이전 곡" title="이전 곡 (Shift+P)">
+      <button class={`${btn} ${p.big ? 'size-12' : 'size-8'}`} onClick={() => engine().prev()} disabled={!player.loaded && !player.local} aria-label="이전 곡" title="이전 곡 (Shift+P)">
         <SkipBack class={p.big ? 'size-7' : 'size-[18px]'} fill="currentColor" />
       </button>
       <PlayButton class={p.big ? 'size-16' : 'size-9'} icon={p.big ? 'size-7' : 'size-[18px]'} />

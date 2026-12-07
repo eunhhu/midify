@@ -41,8 +41,9 @@ func parseISODate(_ s: String) -> Date? {
     (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(s)) ?? (try? Date.ISO8601FormatStyle().parse(s))
 }
 
-/// 서버 `QueueState` (apps/server/src/queue/service.ts)
-struct QueueState: Decodable, Equatable, Sendable {
+/// 서버 `QueueState` (apps/server/src/queue/service.ts).
+/// 디스크에도 적는다 (오프라인으로 켜면 마지막 큐에서 이어 듣기: Core/Offline.swift)
+struct QueueState: Codable, Equatable, Sendable {
     let id: String
     let version: Int
     let items: [QueueItem]
@@ -72,7 +73,7 @@ struct QueueState: Decodable, Equatable, Sendable {
     }
 }
 
-struct QueueItem: Decodable, Equatable, Identifiable, Sendable {
+struct QueueItem: Codable, Equatable, Identifiable, Sendable {
     let index: Int
     let trackId: Int
     /// 곡 키 (Track.itunesId 참고: YouTube 곡은 음수)
@@ -95,11 +96,54 @@ struct QueueItem: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
-struct TimelineEntry: Decodable, Equatable, Sendable {
+struct TimelineEntry: Codable, Equatable, Sendable {
     let index: Int
     let trackId: Int
     let start: Double
     let duration: Double
+}
+
+// MARK: - 기기 큐 (오프라인 듣기)
+
+/// 이 기기에 저장한 곡만으로 만든 큐. 서버 큐와 같은 모양이라 엔진·큐 화면·자동 점검이 그대로 쓴다.
+/// - version이 음수 (서버 큐는 0 이상): 커서·자동 재생을 서버에 보내지 않는다
+/// - timeline은 지금 곡 한 칸 (스트림 = 이 기기의 m4a 파일 하나). 다른 곡으로 가면 엔진이 그 곡의 칸으로 다시 연다 (windowed)
+extension QueueState {
+    var isLocal: Bool { version < 0 }
+
+    static func local(_ items: [QueueItem], version: Int, at cursor: Int, sec: Double = 0, shuffle: Bool = false) -> QueueState {
+        let list = items.enumerated().map { $0.element.at($0.offset) }
+        let total = list.reduce(0.0) { $0 + $1.seconds }
+        let base = QueueState(id: "local", version: version, items: list, timeline: [], streamStart: 0, playableCount: list.count,
+                              totalDuration: total, playlistUrl: nil, cursorIndex: 0, cursorSec: 0, shuffle: shuffle)
+        return base.windowed(on: min(max(cursor, 0), max(list.count - 1, 0)), sec: sec)
+    }
+
+    /// qi 곡 한 칸짜리 스트림으로 (같은 큐, 같은 버전). 주소는 칸마다 달라서 엔진이 '스트림이 바뀌었다'고 안다
+    func windowed(on qi: Int, sec: Double = 0) -> QueueState {
+        guard let it = items[safe: qi] else { return self }
+        return QueueState(id: id, version: version, items: items,
+                          timeline: [TimelineEntry(index: qi, trackId: it.trackId, start: 0, duration: it.seconds)],
+                          streamStart: qi, playableCount: playableCount, totalDuration: totalDuration,
+                          playlistUrl: "local:\(version):\(qi)", cursorIndex: qi, cursorSec: sec, shuffle: shuffle)
+    }
+
+    /// 이어 듣기 자리만 바꾼 사본 (디스크에 적는 마지막 큐)
+    func with(cursor: Int, sec: Double) -> QueueState {
+        QueueState(id: id, version: version, items: items, timeline: timeline, streamStart: streamStart, playableCount: playableCount,
+                   totalDuration: totalDuration, playlistUrl: playlistUrl, cursorIndex: cursor, cursorSec: sec, shuffle: shuffle)
+    }
+}
+
+extension QueueItem {
+    /// 곡 길이(초). 기기 큐는 저장할 때 파일에서 잰 길이를 durationMs에 넣어 둔다
+    var seconds: Double { Double(durationMs ?? 0) / 1000 }
+
+    /// 다른 자리의 같은 곡
+    func at(_ i: Int) -> QueueItem {
+        QueueItem(index: i, trackId: trackId, itunesId: itunesId, source: source, title: title, artist: artist, album: album,
+                  artworkUrl: artworkUrl, durationMs: durationMs, status: status, error: error)
+    }
 }
 
 /// 다 들은(또는 넘긴) 곡 한 번의 기록 → POST /api/plays
@@ -140,7 +184,8 @@ struct UserSettings: Codable, Equatable, Sendable {
     }
 }
 
-struct Me: Decodable, Equatable, Sendable {
+/// 오프라인으로 켤 때 쓰려고 마지막 값을 디스크에도 적는다
+struct Me: Codable, Equatable, Sendable {
     let id: Int
     let name: String
     let identity: String

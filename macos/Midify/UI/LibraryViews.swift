@@ -31,6 +31,8 @@ struct LibraryView: View {
                 }
                 .padding(.horizontal, 32)
                 // 최근 들은 곡 10개, 더 길게는 '모두 보기' → 재생 기록. 곡을 누르면 홈의 '최근 들은 곡'처럼 이 목록을 그 곡부터
+                // 이 기기에 저장한 곡 (오프라인이면 여기서 바로 듣는다)
+                SavedSection().padding(.horizontal, 24).padding(.top, 40)
                 RecentPlays { items, i in Task { await store.playTracks(items.map(\.itunesId), startAt: i) } }
                     .padding(.horizontal, 24).padding(.top, 40)
             }
@@ -148,9 +150,13 @@ struct PlaylistView: View {
     var body: some View {
         PageScroll {
             VStack(alignment: .leading, spacing: 0) {
-                if let e = pl.error, pl.data == nil {
+                // 오프라인이면 이 기기에 저장해 둔 사본으로
+                let saved = pl.data == nil && Net.shared.offline ? OfflineStore.shared.playlistSnapshot(id) : nil
+                if pl.data == nil, saved == nil, Net.shared.offline {
+                    Text("오프라인이에요. 이 플레이리스트는 이 기기에 저장하지 않았어요.").font(.pd(15)).foregroundStyle(Theme.dim).padding(.top, 64).padding(.horizontal, 32)
+                } else if let e = pl.error, pl.data == nil, saved == nil {
                     ErrorNote(error: e).padding(.top, 64)
-                } else if let d = pl.data {
+                } else if let d = pl.data ?? saved {
                     let total = d.tracks.reduce(0.0) { $0 + Double($1.durationMs ?? 0) / 1000 }
                     CollectionHeader(kind: "플레이리스트", title: d.name, sub: "\(d.count)곡" + (d.count > 0 ? " · \(fmtTotal(total))" : ""),
                                      disabled: d.count == 0,
@@ -158,6 +164,9 @@ struct PlaylistView: View {
                                      onShuffle: { Task { await store.playPlaylist(id, shuffle: true) } }) {
                         Mosaic(urls: d.artwork, radius: 0)
                     } extra: {
+                        SaveToggle(on: OfflineStore.shared.playlistPinned(id), ids: d.tracks.map(\.itunesId)) {
+                            Task { await store.setSavePlaylist(id, !OfflineStore.shared.playlistPinned(id), detail: pl.data) }
+                        }
                         IconButton(systemName: "pencil", size: 44, icon: 16, help: "이름 바꾸기") {
                             Task { await store.renamePlaylist(id: id, name: d.name) }
                         }
@@ -200,7 +209,9 @@ struct LikedView: View {
     @State private var liked = Remote<[Track]>("liked")
 
     var body: some View {
-        let tracks = liked.data ?? []
+        // 오프라인이면 이 기기에 저장해 둔 좋아요 목록으로
+        let saved = liked.data == nil && Net.shared.offline ? OfflineStore.shared.likesSnapshot : nil
+        let tracks = liked.data ?? saved ?? []
         PageScroll {
             VStack(alignment: .leading, spacing: 0) {
                 CollectionHeader(kind: "모음", title: "좋아요한 곡", sub: "\(tracks.count)곡", disabled: tracks.isEmpty,
@@ -210,9 +221,15 @@ struct LikedView: View {
                         Theme.likedGradientWide
                         Image(systemName: "heart.fill").font(.system(size: 60)).foregroundStyle(.white).shadow(radius: 4)
                     }
-                } extra: { EmptyView() }
+                } extra: {
+                    SaveToggle(on: OfflineStore.shared.likesPinned, ids: tracks.map(\.itunesId)) {
+                        Task { await store.setSaveLikes(!OfflineStore.shared.likesPinned, tracks: liked.data) }
+                    }
+                }
                 Group {
-                    if liked.data == nil {
+                    if liked.data == nil && saved == nil && Net.shared.offline {
+                        Text("오프라인이에요. 좋아요한 곡을 이 기기에 저장하지 않았어요.").font(.pd(15)).foregroundStyle(Theme.dim).padding(.top, 24).padding(.horizontal, 8)
+                    } else if liked.data == nil && saved == nil {
                         TrackListSkeleton()
                     } else if tracks.isEmpty {
                         Text("하트를 누른 곡이 여기 모여요.").font(.pd(15)).foregroundStyle(Theme.dim).padding(.top, 24).padding(.horizontal, 8)

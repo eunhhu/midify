@@ -104,6 +104,8 @@ export const libraryRoutes = new Elysia({ prefix: '/api' }).use(identity).onBefo
       prevTrackId: t.Optional(t.Nullable(t.Integer({ minimum: 1 }))),
       listenedSec: t.Number({ minimum: 0 }),
       completed: t.Boolean(),
+      /** 들은 때 (ISO). 오프라인에서 들은 기록을 나중에 보낼 때. 없으면 지금 */
+      playedAt: t.Optional(t.String({ format: 'date-time', maxLength: 40 })),
     }),
   })
   .get('/recent', ({ user }) => recentTracks(user!))

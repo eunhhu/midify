@@ -152,18 +152,36 @@ export async function removeFromPlaylist(user: User, id: number, index: number) 
 /** 30초 이상 들었거나 끝까지 들었을 때만 기록 (건너뛰기는 트렌딩·추천에 안 넣음) */
 export const MIN_LISTEN_SEC = 30
 
+/** 나중에 보낸 기록(오프라인)은 이만큼 지난 것까지만 받는다 */
+export const PLAY_BACKFILL_DAYS = 60
+
 export async function recordPlay(
   user: User,
-  v: { trackId: number; prevTrackId?: number | null; listenedSec: number; completed: boolean },
+  v: { trackId: number; prevTrackId?: number | null; listenedSec: number; completed: boolean; playedAt?: string },
 ) {
   await db.update(assets).set({ lastAccessAt: new Date() }).where(eq(assets.trackId, v.trackId))
   if (v.listenedSec < MIN_LISTEN_SEC && !v.completed) return false
+  // 기기 시계가 조금 빠르면 지금으로. 너무 오래된 건 버린다
+  const now = Date.now()
+  const at = v.playedAt === undefined ? null : Date.parse(v.playedAt)
+  if (at !== null && (!Number.isFinite(at) || at < now - PLAY_BACKFILL_DAYS * 86_400_000)) return false
+  const playedAt = at === null ? undefined : new Date(Math.min(at, now))
+  if (playedAt) {
+    // 오프라인 기록을 보내다 응답만 놓쳐 다시 보낸 것: 같은 곡·같은 때면 한 번만
+    const [dup] = await db
+      .select({ id: plays.id })
+      .from(plays)
+      .where(and(eq(plays.userId, user.id), eq(plays.trackId, v.trackId), eq(plays.playedAt, playedAt)))
+      .limit(1)
+    if (dup) return true
+  }
   await db.insert(plays).values({
     userId: user.id,
     trackId: v.trackId,
     prevTrackId: v.prevTrackId ?? null,
     listenedSec: v.listenedSec,
     completed: v.completed,
+    ...(playedAt ? { playedAt } : {}),
   })
   return true
 }

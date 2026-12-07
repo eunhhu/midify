@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var passwordChanged = false
     @State private var showPasswordChanged = false
     @State private var confirmLogout = false
+    @State private var confirmClear = false
     @FocusState private var nameFocused: Bool
 
     var body: some View {
@@ -55,6 +56,22 @@ struct SettingsView: View {
                     .onSubmit(save)
                     .onChange(of: nameFocused) { _, focused in if !focused { save() } } // 맥 설정처럼 칸을 떠나면 저장
                     .accessibilityIdentifier("settings-name")
+            }
+
+            Section("오프라인 듣기") {
+                let off = OfflineStore.shared
+                let anything = !off.index.tracks.isEmpty || off.likesPinned || !off.index.playlists.isEmpty || !off.index.singles.isEmpty
+                LabeledContent {
+                    Button("모두 지우기…") { confirmClear = true }
+                        .disabled(!anything)
+                        .accessibilityIdentifier("settings-offline-clear")
+                } label: {
+                    Text("이 기기에 저장한 곡")
+                    Text("\(off.index.tracks.count)곡 · \(fmtBytes(off.bytes))" + (off.syncing ? " · 받는 중" : "")
+                         + (off.outbox.records.isEmpty ? "" : " · 올릴 재생 기록 \(off.outbox.records.count)개"))
+                }
+                Text("좋아요한 곡·플레이리스트 머리의 '오프라인 저장'이나 곡 메뉴로 저장해요. 인터넷이 끊기면 저장한 곡만으로 이어서 듣고, 들은 기록은 다시 연결될 때 올라가요.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
 
             Section("재생") {
@@ -155,7 +172,16 @@ struct SettingsView: View {
             Button("취소", role: .cancel) {}
             Button("로그아웃", role: .destructive) { Task { await store.logout() } }
         } message: {
-            Text("다시 들어오려면 아이디와 비밀번호가 필요해요.")
+            Text("다시 들어오려면 아이디와 비밀번호가 필요해요." + (OfflineStore.shared.index.tracks.isEmpty ? "" : " 이 기기에 저장한 곡도 지워져요."))
+        }
+        .alert("이 기기에 저장한 곡을 모두 지울까요?", isPresented: $confirmClear) {
+            Button("취소", role: .cancel) {}
+            Button("모두 지우기", role: .destructive) {
+                OfflineStore.shared.clearAll()
+                store.toast("이 기기에 저장한 곡을 모두 지웠어요")
+            }
+        } message: {
+            Text("\(OfflineStore.shared.index.tracks.count)곡 · \(fmtBytes(OfflineStore.shared.bytes)). 좋아요·플레이리스트 저장도 꺼져요.")
         }
     }
 

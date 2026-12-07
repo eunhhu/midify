@@ -10,11 +10,15 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 36) {
                 header
 
-                if let e = home.error, home.data == nil { ErrorNote(error: e) { Task { await load() } } }
+                if home.data == nil, Net.shared.offline {
+                    // 오프라인이면 홈은 오지 않는다: 뼈대 대신 이 기기에 저장한 곡
+                    SavedSection().padding(.horizontal, 24)
+                    Text("오프라인이에요. 다시 연결되면 추천과 최근 들은 곡이 돌아와요.").font(.pd(14)).foregroundStyle(Theme.faint).padding(.horizontal, 32)
+                } else if let e = home.error, home.data == nil { ErrorNote(error: e) { Task { await load() } } }
 
                 if let d = home.data {
                     content(d)
-                } else if home.error == nil {
+                } else if home.error == nil && !Net.shared.offline {
                     VStack(spacing: 36) { ForEach(0..<3, id: \.self) { _ in ShelfSkeleton() } }
                 }
             }

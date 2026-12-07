@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 받아 둔 새 버전이 있으면 끄면서 바꿔 끼운다 (다음에 켜면 새 버전)
     func applicationWillTerminate(_ notification: Notification) {
+        Self.store?.engine.saveSessionNow() // 오프라인으로 켤 때 이어 들을 자리
         Self.store?.updater.installOnQuit()
     }
 

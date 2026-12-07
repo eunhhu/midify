@@ -10,6 +10,8 @@ import { fetchDesktopApp, fmtMB, WINDOWS_HOWTO } from '../lib/platform.ts'
 import { createQ } from '../lib/query.ts'
 import { setHelpOpen, setSingleKeys, singleKeys } from '../lib/keys.ts'
 import { askConfirm, toast } from '../lib/ui.ts'
+import { OfflineSettings } from '../components/Offline.tsx'
+import { forgetUser } from '../lib/offline/store.ts'
 import { QueueView } from '../components/QueueView.tsx'
 import { YoutubeBadge } from '../components/SourceBadge.tsx'
 import { player } from '../player/store.ts'
@@ -24,8 +26,9 @@ function switchUser(name: string) {
 }
 
 async function logout() {
-  if (!(await askConfirm({ title: '로그아웃할까요?', body: '다시 들어오려면 아이디와 비밀번호가 필요해요.', confirm: '로그아웃' }))) return
+  if (!(await askConfirm({ title: '로그아웃할까요?', body: '다시 들어오려면 아이디와 비밀번호가 필요해요. 이 기기에 저장한 곡도 지워져요.', confirm: '로그아웃' }))) return
   await api.auth.logout.post().catch(() => {})
+  await forgetUser().catch(() => {}) // 이 기기에 저장한 곡·기록은 다음 사람이 보지 못하게
   location.replace('/') // 새로 열면 로그인 화면
 }
 
@@ -157,6 +160,10 @@ export function SettingsPage() {
               <button class="rounded-lg bg-fg px-3 text-sm font-semibold text-bg">저장</button>
             </Show>
           </form>
+        </div>
+
+        <div class="border-b border-line py-4">
+          <OfflineSettings />
         </div>
 
         <label class={row}>

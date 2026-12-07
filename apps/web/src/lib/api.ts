@@ -1,6 +1,7 @@
 import { treaty } from '@elysia/eden'
 // 타입만 가져온다: 서버 런타임 코드는 번들에 들어오지 않는다.
 import type { App } from '@midify/server'
+import { isGatewayStatus, reportFailure, reportOk } from './net.ts'
 
 export const api = treaty<App>(location.origin).api
 
@@ -33,13 +34,25 @@ function sessionLost() {
   location.reload()
 }
 
-/** Eden 응답 → 값 또는 ApiError */
+/** Eden 응답 → 값 또는 ApiError. 서버에 닿았는지도 여기서 알린다 (lib/net.ts: 오프라인 듣기) */
 export async function unwrap<T>(p: Promise<{ data: T; error: unknown }>): Promise<Exclude<T, null>> {
-  const { data, error } = await p
+  let res: { data: T; error: unknown }
+  try {
+    res = await p
+  } catch (e) {
+    // fetch 자체가 실패 (인터넷 없음·서버 꺼짐). 요청을 취소한 건 끊긴 게 아니다
+    if (!(e instanceof DOMException && e.name === 'AbortError')) reportFailure()
+    throw e
+  }
+  const { data, error } = res
   if (error) {
     const e = error as { status?: number; value?: unknown }
     if (e.status === 401) sessionLost()
+    // 5xx: 서버가 꺼져 앞단(Cloudflare·개발 프록시)이 대신 답했을 수 있다 → /api/health로 확인 (lib/net.ts)
+    if (e.status !== undefined && (e.status >= 500 || isGatewayStatus(e.status))) reportFailure()
+    else reportOk()
     throw new ApiError(e.status ?? 0, e.value ?? null)
   }
+  reportOk()
   return data as Exclude<T, null>
 }

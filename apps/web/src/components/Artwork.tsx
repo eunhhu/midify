@@ -1,14 +1,18 @@
 import Disc3 from 'lucide-solid/icons/disc-3'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { revealOnLoad } from '../lib/motion.ts'
+import { offline } from '../lib/net.ts'
 
 /** YouTube 곡의 아트 = 영상 썸네일 (서버 sources/youtube-song.ts). 작은 자리엔 320x180(mqdefault)이면 충분 */
 const YT_THUMB = /^(https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/)[a-z0-9_]+\.jpg$/
 
 /** 앨범 아트. 이미지가 없거나 실패하면 차분한 자리표시 */
-/** iTunes CDN은 경로의 크기만 바꾸면 작은 이미지를 준다 → 목록에선 작게 */
+/**
+ * iTunes CDN은 경로의 크기만 바꾸면 작은 이미지를 준다 → 목록에선 작게.
+ * 오프라인이면 원래 주소 그대로: 저장한 곡의 아트는 그 주소로 받아 뒀다 (lib/offline/sync.ts, 서비스 워커가 캐시에서 준다)
+ */
 export const artUrl = (u: string, size?: number) =>
-  !size ? u : YT_THUMB.test(u) ? (size <= 200 ? u.replace(YT_THUMB, '$1mqdefault.jpg') : u) : u.replace(/\/\d+x\d+bb\.jpg$/, `/${size}x${size}bb.jpg`)
+  !size || offline() ? u : YT_THUMB.test(u) ? (size <= 200 ? u.replace(YT_THUMB, '$1mqdefault.jpg') : u) : u.replace(/\/\d+x\d+bb\.jpg$/, `/${size}x${size}bb.jpg`)
 
 const warmed = new Set<string>()
 /** 곧 보일 아트를 미리 받아 둔다 (옆 탭 미리 받기: 넘어갔을 때 그림이 뒤늦게 뜨지 않게) */
@@ -52,7 +56,7 @@ export function Mosaic(p: { urls: string[]; class?: string; rounded?: string }) 
   return (
     <Show when={p.urls.length >= 4} fallback={<Artwork url={p.urls[0]} class={p.class} rounded={p.rounded} />}>
       <div class={`grid shrink-0 grid-cols-2 overflow-hidden bg-raise ${p.rounded ?? 'rounded-md'} ${p.class ?? 'size-12'}`}>
-        <For each={p.urls.slice(0, 4)}>{(u) => <img ref={revealOnLoad} src={u.replace(/\/\d+x\d+bb\.jpg$/, '/300x300bb.jpg')} alt="" class="size-full object-cover" loading="lazy" decoding="async" />}</For>
+        <For each={p.urls.slice(0, 4)}>{(u) => <img ref={revealOnLoad} src={offline() ? u : u.replace(/\/\d+x\d+bb\.jpg$/, '/300x300bb.jpg')} alt="" class="size-full object-cover" loading="lazy" decoding="async" />}</For>
       </div>
     </Show>
   )

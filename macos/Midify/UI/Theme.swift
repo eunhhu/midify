@@ -113,6 +113,12 @@ func fmtTime(_ s: Double) -> String {
 
 func fmtMs(_ ms: Int?) -> String { ms.map { fmtTime(Double($0) / 1000) } ?? "" }
 
+/// 바이트 → "12MB" · "1.2GB" (오프라인 저장 공간)
+func fmtBytes(_ n: Int) -> String {
+    let mb = Double(n) / 1_000_000
+    return mb >= 1000 ? String(format: "%.1fGB", mb / 1000) : "\(Int(mb.rounded()))MB"
+}
+
 func fmtTotal(_ sec: Double) -> String {
     let m = Int((sec / 60).rounded())
     return m >= 60 ? "\(m / 60)시간 \(m % 60)분" : "\(m)분"

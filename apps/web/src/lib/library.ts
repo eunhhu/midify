@@ -2,6 +2,9 @@
 import type { PlaylistInfo, UserSettings } from '@midify/server'
 import { createMemo, createRoot } from 'solid-js'
 import { api, unwrap } from './api.ts'
+import { offline } from './net.ts'
+import { likesPinned, offlineData, playlistPinned } from './offline/store.ts'
+import { kick } from './offline/sync.ts'
 import { observeGlobal, queryClient } from './query.ts'
 import { askConfirm, askText, toast, toastError, undoable } from './ui.ts'
 
@@ -9,7 +12,8 @@ export const meQuery = observeGlobal({ queryKey: ['me'], queryFn: () => unwrap(a
 export const me = () => meQuery.data
 
 const likeIds = observeGlobal({ queryKey: ['likes', 'ids'], queryFn: () => unwrap(api.likes.ids.get()), staleTime: 60_000 })
-const likedSet = createRoot(() => createMemo(() => new Set(likeIds.data ?? [])))
+// 오프라인으로 켜서 아직 못 받았으면 이 기기에 저장해 둔 좋아요 사본으로 (하트가 비어 보이지 않게)
+const likedSet = createRoot(() => createMemo(() => new Set(likeIds.data ?? (offline() ? (offlineData.lists.likes?.items.map((t) => t.itunesId) ?? []) : []))))
 export const isLiked = (itunesId: number) => likedSet().has(itunesId)
 
 export const playlistsQuery = observeGlobal<PlaylistInfo[]>({
@@ -17,9 +21,19 @@ export const playlistsQuery = observeGlobal<PlaylistInfo[]>({
   queryFn: () => unwrap(api.playlists.get()),
   staleTime: 60_000,
 })
-export const playlists = () => playlistsQuery.data ?? []
+/** 내 플레이리스트. 오프라인으로 켜서 아직 못 받았으면 이 기기에 저장해 둔 플레이리스트만 (사본으로) */
+export const playlists = (): PlaylistInfo[] =>
+  playlistsQuery.data ??
+  (offline()
+    ? offlineData.playlists.flatMap((id) => {
+        const s = offlineData.lists[`p${id}`]
+        return s ? [{ id, name: s.name, count: s.items.length, artwork: s.artwork ?? [], updatedAt: new Date(s.at).toISOString() }] : []
+      })
+    : [])
 
 const refreshLibrary = (playlistId?: number) => {
+  // 이 기기에 저장하는 플레이리스트면 바뀐 곡을 따라 받는다
+  if (playlistId !== undefined && playlistPinned(playlistId)) kick({ lists: true })
   void queryClient.invalidateQueries({ queryKey: ['playlists'] })
   void queryClient.invalidateQueries({ queryKey: ['home'] })
   if (playlistId !== undefined) void queryClient.invalidateQueries({ queryKey: ['playlist', playlistId] })
@@ -35,6 +49,7 @@ export async function toggleLike(itunesId: number) {
     const r = liked ? await unwrap(api.likes({ itunesId }).delete()) : await unwrap(api.likes({ itunesId }).put())
     if (!r.ok) throw new Error('곡 정보를 찾지 못했어요')
     void queryClient.invalidateQueries({ queryKey: ['liked'] })
+    if (likesPinned()) kick({ lists: true }) // 좋아요한 곡을 저장 중이면 따라 받기·지우기
   } catch (e) {
     toastError(e)
   } finally {

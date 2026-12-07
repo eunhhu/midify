@@ -190,8 +190,16 @@ struct APIClient: Sendable {
     private func send<T: Decodable>(_ r: URLRequest, as _: T.Type) async throws -> T {
         var attempt = 0
         while true {
-            let (data, resp) = try await URLSession.shared.data(for: r)
+            let (data, resp): (Data, URLResponse)
+            do {
+                (data, resp) = try await URLSession.shared.data(for: r)
+            } catch {
+                // 서버에 못 닿음 → 정말 끊겼는지 /api/health로 확인 (오프라인 듣기로 넘어간다: Core/Offline.swift Net)
+                if Net.isNetworkError(error) { Net.report(ok: false) }
+                throw error
+            }
             guard let http = resp as? HTTPURLResponse else { throw APIError(status: 0, message: "응답 없음") }
+            Net.report(ok: !Net.isGateway(http.statusCode))
             // 로그인·비밀번호 변경의 429는 '실패가 잦아 잠깐 막힘'이다: 기다렸다 다시 보내지 않고 서버 메시지를 그대로 보여준다
             let auth = ["/api/auth/login", "/api/me/password"].contains(r.url?.path ?? "")
             if http.statusCode == 429, attempt < 3, !auth {
@@ -374,11 +382,55 @@ struct APIClient: Sendable {
     private struct Retried: Decodable {}
     func retry(_ trackId: Int) async throws { _ = try await call("POST", "/api/tracks/\(trackId)/retry", as: Retried.self) }
 
-    private struct PlayBody: Encodable { let trackId: Int; let prevTrackId: Int?; let listenedSec: Double; let completed: Bool }
+    private struct PlayBody: Encodable { let trackId: Int; let prevTrackId: Int?; let listenedSec: Double; let completed: Bool; let playedAt: String? }
     private struct Recorded: Decodable { let recorded: Bool }
+    /// playedAt: 들은 때 (오프라인에서 모아 둔 기록을 나중에 보낼 때. 서버는 60일 안만 받고 같은 때는 한 번만 남긴다)
     @discardableResult
-    func postPlay(_ p: PlayReport, prevTrackId: Int?) async throws -> Bool {
-        let body = PlayBody(trackId: p.trackId, prevTrackId: prevTrackId, listenedSec: p.listenedSec, completed: p.completed)
+    func postPlay(_ p: PlayReport, prevTrackId: Int?, playedAt: String? = nil) async throws -> Bool {
+        let body = PlayBody(trackId: p.trackId, prevTrackId: prevTrackId, listenedSec: p.listenedSec, completed: p.completed, playedAt: playedAt)
         return try await call("POST", "/api/plays", body, as: Recorded.self).recorded
     }
+
+    // MARK: - 오프라인 저장 (apps/server/src/routes/offline.ts)
+
+    private struct OfflineAsk: Encodable { let itunesIds: [Int]; let ingest: Bool }
+    /// 곡들의 준비 상태 (ingest면 아직 없는 곡을 서버가 받기 시작한다)
+    func offlineTracks(_ itunesIds: [Int], ingest: Bool) async throws -> [OfflineTrack] {
+        try await call("POST", "/api/offline/tracks", OfflineAsk(itunesIds: itunesIds, ingest: ingest))
+    }
+
+    /// 곡 파일(m4a 하나)을 임시 파일로 받는다. 준비 전(404)·게이트웨이 오류 페이지는 곡으로 남기지 않게 상태·형식을 확인한다
+    func downloadOffline(_ trackId: Int) async throws -> (file: URL, rev: Int?) {
+        var r = try request("/api/offline/tracks/\(trackId)/file")
+        r.timeoutInterval = 120
+        let tmp: URL, resp: URLResponse
+        do {
+            (tmp, resp) = try await URLSession.shared.download(for: r)
+        } catch {
+            if Net.isNetworkError(error) { Net.report(ok: false) }
+            throw error
+        }
+        guard let http = resp as? HTTPURLResponse else { throw APIError(status: 0, message: "응답 없음") }
+        Net.report(ok: !Net.isGateway(http.statusCode))
+        guard http.statusCode == 200, http.mimeType == "audio/mp4" else {
+            try? FileManager.default.removeItem(at: tmp)
+            throw APIError(status: http.statusCode == 200 ? 415 : http.statusCode, message: "곡 파일을 받지 못했어요")
+        }
+        return (tmp, Int(http.value(forHTTPHeaderField: "x-midify-rev") ?? ""))
+    }
+}
+
+/// POST /api/offline/tracks 한 줄: 곡 요약 + 서버 준비 상태 + 음원 버전
+struct OfflineTrack: Decodable, Sendable {
+    let trackId: Int
+    let itunesId: Int
+    var source: String? = nil
+    let title: String
+    let artist: String
+    let album: String?
+    let durationMs: Int?
+    let artworkUrl: String?
+    let status: String
+    let rev: Int
+    let error: String?
 }

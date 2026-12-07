@@ -203,6 +203,17 @@ final class AppStore {
             self?.touch()
         }
         updater.onReady = { [weak self] v in self?.toast("새 버전 v\(v)을 받아 뒀어요 · 앱을 끌 때 설치돼요") }
+        // 오프라인 듣기: 저장한 파일·마지막 큐·재생 기록 우체통을 엔진에 잇는다
+        let off = OfflineStore.shared
+        engine.localFile = { off.file(for: $0.itunesId) }
+        engine.onSession = { off.saveSession($0) }
+        engine.recordPlay = { off.outbox.record($0, prevTrackId: $1) }
+        off.outbox.onSent = { [weak self] in
+            self?.playsRevision += 1
+            self?.touch()
+        }
+        off.onMessage = { [weak self] t in self?.toast(t, error: true) }
+        Net.shared.onChange { [weak self] offline in self?.netChanged(offline) }
         // 어떤 요청이든 401이면 (재발급·삭제로 로그인이 풀림) 로그인 화면으로
         NotificationCenter.default.addObserver(forName: .midifyUnauthorized, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.sessionExpired() }
@@ -210,19 +221,62 @@ final class AppStore {
     }
 
     func bootstrap() async {
+        let off = OfflineStore.shared
+        off.useUser(nil) // 오프라인으로 켤 수도 있으니 이 서버의 마지막 사용자 것부터 (받기는 서버가 누군지 알려 준 뒤에)
+        var fromCache = false
         do {
             me = try await APIClient.current.me()
         } catch let e as APIError where e.status == 401 {
             authChecked = true
             return sessionExpired()
         } catch {
-            toastError(error) // 서버에 못 붙음: 본 화면은 그대로 (다시 붙으면 폴링이 살아남)
+            // 서버에 못 붙음: 지난번 내 정보로 열고 저장한 곡으로 듣는다 (다시 붙으면 Net이 알려 새로 받는다)
+            if Net.isOfflineError(error), let cached = off.cachedMe() {
+                me = cached
+                fromCache = true
+            } else {
+                toastError(error)
+            }
+        }
+        if let me {
+            off.useUser(me.id, sync: !fromCache)
+            if !fromCache {
+                off.saveMe(me)
+                Task { await off.outbox.flush() } // 지난번에 오프라인으로 들은 기록
+            }
+            if fromCache, let q = off.loadSession() { engine.restore(q) }
         }
         authChecked = true
         async let b: Void = loadLikes()
         async let c: Void = loadPlaylists()
         _ = await (b, c)
     }
+
+    /// 서버에 닿는지 바뀜: 끊기면 엔진이 저장한 곡만으로, 다시 닿으면 밀린 기록을 보내고 화면·목록을 새로
+    private func netChanged(_ offline: Bool) {
+        engine.setOffline(offline)
+        touch()
+        guard !offline else { return }
+        Task {
+            if me == nil || OfflineStore.shared.uid == nil || needsMeRefresh {
+                await loadMe()
+                if let me {
+                    needsMeRefresh = false
+                    OfflineStore.shared.useUser(me.id)
+                    OfflineStore.shared.saveMe(me)
+                }
+            }
+            await OfflineStore.shared.outbox.flush()
+            OfflineStore.shared.kick(lists: true)
+            async let b: Void = loadLikes()
+            async let c: Void = loadPlaylists()
+            _ = await (b, c)
+            await engine.refresh()
+            touch()
+        }
+    }
+    /// 오프라인으로 켜서 지난번 내 정보로 열었음: 다시 닿으면 서버에서 새로
+    @ObservationIgnored private var needsMeRefresh = true
 
     /// 서버 데이터가 바뀜 → 보고 있는 화면 갱신
     func touch() { revision += 1 }
@@ -376,6 +430,7 @@ final class AppStore {
 
     func logout() async {
         try? await APIClient.current.logout()
+        OfflineStore.shared.forgetUser() // 이 맥을 다른 사람이 쓸 수 있다: 저장한 곡·기록도 지운다
         TokenStore.delete(for: Settings.serverURL)
         sessionExpired()
     }
@@ -386,6 +441,7 @@ final class AppStore {
         TokenStore.delete(for: Settings.serverURL)
         clearState()
         engine.suspend()
+        OfflineStore.shared.suspend()
         needsLogin = true
     }
 
@@ -469,7 +525,11 @@ final class AppStore {
     // MARK: - 좋아요
 
     func loadLikes() async {
-        if let ids = try? await APIClient.current.likeIds() { likedIds = Set(ids) }
+        if let ids = try? await APIClient.current.likeIds() {
+            likedIds = Set(ids)
+        } else if likedIds.isEmpty, let snap = OfflineStore.shared.likesSnapshot {
+            likedIds = Set(snap.map(\.itunesId)) // 오프라인: 저장해 둔 좋아요 목록으로 하트만이라도
+        }
     }
 
     func isLiked(_ itunesId: Int) -> Bool { likedIds.contains(itunesId) }
@@ -481,6 +541,7 @@ final class AppStore {
         do {
             let ok = try await APIClient.current.setLike(itunesId, !liked)
             if !ok { throw APIError(status: 404, message: "곡 정보를 찾지 못했어요") }
+            if OfflineStore.shared.likesPinned { OfflineStore.shared.kick(lists: true) } // 저장하는 좋아요 목록이 바뀜
             touch()
         } catch {
             toastError(error)
@@ -491,11 +552,16 @@ final class AppStore {
     // MARK: - 플레이리스트
 
     func loadPlaylists() async {
-        if let pls = try? await APIClient.current.playlists() { playlists = pls }
+        if let pls = try? await APIClient.current.playlists() {
+            playlists = pls
+        } else if playlists.isEmpty {
+            playlists = OfflineStore.shared.pinnedPlaylists // 오프라인: 이 기기에 저장한 플레이리스트만
+        }
     }
 
     private func refreshLibrary() async {
         await loadPlaylists()
+        if !OfflineStore.shared.index.playlists.isEmpty { OfflineStore.shared.kick(lists: true) } // 저장하는 플레이리스트가 바뀌었을 수 있다
         touch()
     }
 
@@ -606,6 +672,7 @@ final class AppStore {
 
     func playTracks(_ itunesIds: [Int], startAt: Int? = nil, shuffle: Bool? = nil) async {
         guard !itunesIds.isEmpty else { return }
+        if Net.shared.offline { return playOffline(itunesIds, startAt: startAt, shuffle: shuffle ?? shuffleOn) }
         let seq = beginStart(itunesIds[safe: startAt ?? (shuffle == true ? -1 : 0)])
         defer { endStart(seq) }
         do {
@@ -616,6 +683,10 @@ final class AppStore {
     }
 
     func playPlaylist(_ id: Int, startAt: Int? = nil, shuffle: Bool = false) async {
+        if Net.shared.offline {
+            guard let d = OfflineStore.shared.playlistSnapshot(id) else { toast("오프라인이에요. 이 플레이리스트는 이 기기에 저장하지 않았어요"); return }
+            return playOffline(d.tracks.map(\.itunesId), startAt: startAt, shuffle: shuffle)
+        }
         let seq = beginStart(nil)
         defer { endStart(seq) }
         do {
@@ -628,6 +699,10 @@ final class AppStore {
     /// next: 지금 곡 바로 뒤에 / append: 큐 끝에. 넣었으면 true
     @discardableResult
     func enqueue(_ itunesIds: [Int], mode: String) async -> Bool {
+        if engine.isLocal || Net.shared.offline {
+            if Net.shared.offline { return enqueueOffline(itunesIds, mode: mode) }
+            guard await handoff() else { return false }
+        }
         do {
             let after = mode == "next" && engine.currentIndex >= 0 ? engine.currentIndex : nil
             let state = try await APIClient.current.addToQueue(itunesIds, mode: mode, after: after)
@@ -642,6 +717,10 @@ final class AppStore {
     }
 
     func removeAt(_ index: Int) async {
+        if engine.isLocal {
+            if Net.shared.offline { return engine.editLocal { if $0.indices.contains(index) { $0.remove(at: index) } } }
+            guard await handoff() else { return }
+        }
         guard let q = engine.latest, let it = q.items[safe: index] else { return }
         let gone = (itunesId: it.itunesId, title: it.title) // 빼고 나면 그 자리엔 다음 곡이 온다
         do {
@@ -662,6 +741,15 @@ final class AppStore {
 
     /// 끌어서 순서 바꾸기 (큐 인덱스: from 자리의 곡을 빼서 to 자리에)
     func moveInQueue(from: Int, to: Int) async {
+        if engine.isLocal, from != to {
+            if Net.shared.offline {
+                return engine.editLocal { items in
+                    guard items.indices.contains(from), items.indices.contains(to) else { return }
+                    items.insert(items.remove(at: from), at: to)
+                }
+            }
+            guard await handoff() else { return }
+        }
         guard let q = engine.latest, from != to else { return }
         do {
             engine.setQueue(try await APIClient.current.moveInQueue(from: from, to: to, version: q.version))
@@ -674,6 +762,19 @@ final class AppStore {
 
     /// 셔플 켜기/끄기: 지금 곡은 끊지 않고 나머지 순서만 (끄면 원래 순서로)
     func setShuffle(_ on: Bool) async {
+        if engine.isLocal {
+            if Net.shared.offline {
+                // 기기 큐: 지금 곡 뒤만 섞는다 (원래 순서는 기억하지 않아서 끌 땐 순서를 그대로 둔다)
+                let cur = engine.currentIndex
+                engine.editLocal(shuffle: on) { items in
+                    guard on, cur >= 0, cur + 1 < items.count else { return }
+                    items[(cur + 1)...].shuffle()
+                }
+                toast(on ? "셔플 켬" : "셔플 끔")
+                return
+            }
+            guard await handoff() else { return }
+        }
         do {
             engine.setQueue(try await APIClient.current.setShuffle(on))
             toast(on ? "셔플 켬" : "셔플 끔: 원래 순서로")
@@ -683,6 +784,13 @@ final class AppStore {
     var shuffleOn: Bool { engine.latest?.isShuffled ?? false }
 
     func clearUpcoming() async {
+        if engine.isLocal {
+            if Net.shared.offline {
+                let cur = max(engine.currentIndex, 0)
+                return engine.editLocal { items in items = items[safe: cur].map { [$0] } ?? items }
+            }
+            guard await handoff() else { return }
+        }
         let q = engine.latest
         // 서버는 지금 곡 하나만 남긴다 (아직 아무것도 안 틀었으면 커서 자리)
         let cur = engine.currentIndex >= 0 ? engine.currentIndex : (q?.cursorIndex ?? 0)
@@ -698,6 +806,93 @@ final class AppStore {
             }
         } catch { toastError(error) }
     }
+
+    // MARK: - 오프라인 듣기
+
+    /// 오프라인에서 목록을 눌렀을 때: 이 기기에 저장한 곡만으로 (누른 곡이 저장 안 됐으면 알리기만)
+    private func playOffline(_ itunesIds: [Int], startAt: Int?, shuffle: Bool) {
+        let off = OfflineStore.shared
+        var items = off.queueItems(itunesIds)
+        guard !items.isEmpty else { toast("오프라인이에요. 이 기기에 저장한 곡만 들을 수 있어요"); return }
+        var start = 0
+        if let s = startAt, let id = itunesIds[safe: s] {
+            guard let i = items.firstIndex(where: { $0.itunesId == id }) else { toast("오프라인이에요. 이 곡은 이 기기에 저장하지 않았어요"); return }
+            start = i
+        }
+        if shuffle {
+            // 누른 곡(없으면 아무 곡)을 맨 앞에, 나머지는 섞어서
+            let first = startAt != nil ? items.remove(at: start) : nil
+            items.shuffle()
+            if let first { items.insert(first, at: 0) }
+            start = 0
+        }
+        engine.playLocal(items, start: start, shuffle: shuffle)
+    }
+
+    private func enqueueOffline(_ itunesIds: [Int], mode: String) -> Bool {
+        let add = OfflineStore.shared.queueItems(itunesIds)
+        guard !add.isEmpty else {
+            toast("오프라인이에요. 이 기기에 저장한 곡만 넣을 수 있어요")
+            return false
+        }
+        if engine.isLocal {
+            let cur = engine.currentIndex
+            engine.editLocal { items in
+                // 새 곡은 자리 번호가 겹치지 않게 (지금 곡을 자리 번호로 찾는다)
+                let fresh = add.enumerated().map { $1.at(items.count + 1000 + $0) }
+                if mode == "next", cur >= 0, cur < items.count { items.insert(contentsOf: fresh, at: cur + 1) } else { items.append(contentsOf: fresh) }
+            }
+        } else {
+            engine.playLocal(add, start: 0, play: false)
+        }
+        let n = add.count > 1 ? "\(add.count)곡" : "1곡"
+        toast((mode == "next" ? "다음에 재생: " : "큐에 추가: ") + n + (add.count < itunesIds.count ? " (저장한 곡만)" : ""))
+        return true
+    }
+
+    /// 기기 큐로 듣다가 다시 연결된 뒤 큐를 고치면: 기기 큐를 서버 큐로 넘기고(같은 곡·같은 자리) 서버 스트림으로 이어 간다
+    private func handoff() async -> Bool {
+        guard let q = engine.latest, q.isLocal else { return true }
+        let cur = max(engine.currentIndex, 0)
+        let at = engine.position
+        do {
+            let state = try await APIClient.current.addToQueue(q.items.map(\.itunesId), mode: "replace", startAt: cur, shuffle: false) // 기기 큐 순서 그대로 (섞여 있었으면 섞인 그대로)
+            engine.adopt(state, offset: at)
+            return true
+        } catch {
+            toastError(error)
+            return false
+        }
+    }
+
+    /// 저장 켜고 끄기: 좋아요한 곡 전체
+    func setSaveLikes(_ on: Bool, tracks: [Track]?) async {
+        if on, !(await confirmSaveSize(tracks?.count)) { return }
+        OfflineStore.shared.setLikes(on, tracks: tracks)
+        toast(on ? "좋아요한 곡을 이 기기에 저장해요" : "좋아요한 곡 저장을 껐어요")
+    }
+
+    func setSavePlaylist(_ id: Int, _ on: Bool, detail: PlaylistDetail?) async {
+        if on, !(await confirmSaveSize(detail?.count)) { return }
+        OfflineStore.shared.setPlaylist(id, on, detail: detail)
+        toast(on ? "이 플레이리스트를 이 기기에 저장해요" : "이 플레이리스트 저장을 껐어요")
+    }
+
+    func toggleSaveTrack(_ t: Track) {
+        let off = OfflineStore.shared
+        let on = !off.singlePinned(t.itunesId)
+        off.toggleSingle(t.itunesId)
+        toast(on ? "이 기기에 저장해요: \(t.title)" : "저장을 껐어요: \(t.title)")
+    }
+
+    /// 곡이 많으면 한 번 묻는다 (한 곡 ≈ 4MB)
+    private func confirmSaveSize(_ n: Int?) async -> Bool {
+        guard let n, n > 200 else { return true }
+        return await askConfirm("\(n)곡을 이 기기에 저장할까요?", message: "약 \(n * 4 / 1000 > 0 ? "\(n * 4 / 1000)GB" : "\(n * 4)MB")를 써요. 설정에서 언제든 지울 수 있어요.", confirm: "저장")
+    }
+
+    /// 오프라인이고 이 기기에 없는 곡 (흐리게, 눌러도 재생하지 않는다)
+    func unavailable(_ itunesId: Int) -> Bool { Net.shared.offline && !OfflineStore.shared.isSaved(itunesId) }
 
     func retryTrack(_ trackId: Int) async {
         do {

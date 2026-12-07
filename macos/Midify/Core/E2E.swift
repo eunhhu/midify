@@ -19,6 +19,10 @@ import MediaPlayer
 ///           rename:아이디;새아이디(계정 관리 화면에서 그 줄의 아이디 변경을 열고 저장)
 ///           recent:N(보이는 '최근 재생' N번째 곡 누르기) · hist:N(재생 기록 화면 N번째 곡 누르기) · nav:history
 ///           click:X;Y(메인 창 왼쪽 위에서 pt 자리를 이 앱 안에서만 클릭)
+///     오프라인 듣기: save:likes|pl:이름|track(지금 곡) · unsave:likes|pl:이름|track · waitsaved:초(받을 곡이 없을 때까지)
+///           waitoffline:초 · waitonline:초 · waitoutbox:초(밀린 재생 기록을 다 보낼 때까지) · playsaved:N(저장한 곡 N번째부터)
+///           playliked:N(좋아요 목록 N번째부터) · offclear(저장한 곡 모두 지우기, 묻지 않고)
+///           저장 폴더는 MIDIFY_E2E_OFFLINE_DIR (없으면 임시 폴더): 설치본의 저장곡과 따로
 @MainActor
 enum E2E {
     private static var env: [String: String] { ProcessInfo.processInfo.environment }
@@ -205,6 +209,35 @@ enum E2E {
             }
             try? await Task.sleep(for: .milliseconds(400))
             emit(["click": arg, "route": "\(s.route)"])
+        case "save", "unsave":
+            let on = name == "save"
+            let off = OfflineStore.shared
+            if arg == "likes" {
+                await s.setSaveLikes(on, tracks: nil)
+            } else if arg == "track", let it = e.currentItem {
+                if off.singlePinned(it.itunesId) != on { s.toggleSaveTrack(it.track) }
+            } else if arg.hasPrefix("pl:"), let pl = s.playlists.first(where: { $0.name == String(arg.dropFirst(3)) }) {
+                await s.setSavePlaylist(pl.id, on, detail: nil)
+            } else { emit(["saveNotFound": arg]) }
+        case "waitsaved":
+            let until = Date().addingTimeInterval(num)
+            try? await Task.sleep(for: .milliseconds(500))
+            while OfflineStore.shared.syncing || OfflineStore.shared.missingCount > 0, Date() < until { try? await Task.sleep(for: .milliseconds(250)) }
+            emit(["saved": OfflineStore.shared.index.tracks.count, "missing": OfflineStore.shared.missingCount])
+        case "waitoffline", "waitonline":
+            let want = name == "waitoffline"
+            let until = Date().addingTimeInterval(num)
+            while Net.shared.offline != want, Date() < until { try? await Task.sleep(for: .milliseconds(100)) }
+            emit([name: Net.shared.offline == want])
+        case "waitoutbox":
+            let until = Date().addingTimeInterval(num)
+            while !OfflineStore.shared.outbox.records.isEmpty, Date() < until { try? await Task.sleep(for: .milliseconds(250)) }
+        case "playsaved":
+            await s.playTracks(OfflineStore.shared.savedTracks.map(\.itunesId), startAt: Int(num))
+        case "playliked":
+            let ids = Net.shared.offline ? (OfflineStore.shared.likesSnapshot ?? []).map(\.itunesId) : ((try? await APIClient.current.likes()) ?? []).map(\.itunesId)
+            await s.playTracks(ids, startAt: Int(num))
+        case "offclear": OfflineStore.shared.clearAll()
         case "recent": if let f = tapRecent { f(Int(num)) } else { emit(["recent": "none"]) }
         case "hist": if let f = tapHistory { f(Int(num)) } else { emit(["hist": "none"]) }
         case "quit":
@@ -276,6 +309,12 @@ enum E2E {
             "muted": e.muted,
             "prompt": s.prompt?.title ?? "-",
             "err": e.errorText ?? NSNull(),
+            "offline": Net.shared.offline,
+            "local": e.isLocal,
+            "streamLocal": e.loaded?.isLocal ?? NSNull(),
+            "saved": OfflineStore.shared.index.tracks.count,
+            "syncing": OfflineStore.shared.syncing,
+            "outbox": OfflineStore.shared.outbox.records.count,
         ])
     }
 

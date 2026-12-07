@@ -138,6 +138,26 @@ final class PlayerEngine {
     @ObservationIgnored private var endedWhileExtending = false
     @ObservationIgnored private var statusWatch: AnyCancellable?
 
+    // MARK: 오프라인 듣기 (Core/Offline.swift)
+    /// 서버에 못 닿음: 큐를 이 기기에 저장한 곡만으로 (기기 큐 = QueueState.isLocal)
+    private(set) var offline = false
+    /// 기기 큐로 듣는 중
+    var isLocal: Bool { latest?.isLocal == true }
+    /// 기기 큐로 바꾸기 전 서버 큐 / 기기 큐로 듣는 동안 서버가 준 큐 (다시 연결된 뒤 큐를 고치면 기기 큐를 서버 큐로 넘긴다)
+    @ObservationIgnored private(set) var serverLatest: QueueState?
+    /// 이 기기에 저장한 이 곡의 파일 (없으면 nil)
+    @ObservationIgnored var localFile: ((QueueItem) -> URL?)?
+    /// 지금 큐·자리를 디스크에 (오프라인으로 켜면 여기서 이어 듣는다)
+    @ObservationIgnored var onSession: ((QueueState) -> Void)?
+    /// 재생 기록 남기기 (오프라인이면 모아 뒀다가 보낸다). 없으면 바로 서버로
+    @ObservationIgnored var recordPlay: ((PlayReport, Int?) -> Void)?
+    /// 기기 큐 버전 (음수, 새로 만들 때마다 -1)
+    @ObservationIgnored private var localVersion = -1
+    /// 오프라인인데 저장 안 된 곡을 듣는 중: 받아 둔 만큼 듣고 끊기거나 끝나면 다음 저장 곡으로
+    @ObservationIgnored private var fallbackPending = false
+    @ObservationIgnored private var lastStallCheck = Date.distantPast
+    @ObservationIgnored private var lastSavedServer: QueueState?
+
     init() {
         player.automaticallyWaitsToMinimizeStalling = true
         applyVolume()
@@ -187,6 +207,9 @@ final class PlayerEngine {
         shownItem = nil
         indexHint = -1
         errorText = nil
+        serverLatest = nil
+        fallbackPending = false
+        lastSavedServer = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         refreshPlaybackState()
         startPolling()
@@ -216,8 +239,11 @@ final class PlayerEngine {
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                await self.refresh()
-                await self.maybeAutofillNow()
+                // 오프라인이면 묻지 않는다 (다시 닿으면 Net이 알리고 AppStore가 새로 받는다)
+                if !self.offline {
+                    await self.refresh()
+                    await self.maybeAutofillNow()
+                }
                 let pending = self.latest?.hasPending ?? false
                 try? await Task.sleep(for: .seconds(pending ? 2 : 10))
             }
@@ -232,11 +258,22 @@ final class PlayerEngine {
         } catch let e as APIError where e.status == 401 {
             errorText = nil // 로그인이 풀림: 앱이 로그인 화면으로 바꾼다 (오류로 띄우지 않음)
         } catch {
-            errorText = error.localizedDescription
+            // 서버에 못 닿음: 오프라인 듣기로 넘어간다 (오류로 띄우지 않음)
+            errorText = Net.isOfflineError(error) ? nil : error.localizedDescription
         }
     }
 
     private func apply(_ state: QueueState) {
+        // 기기 큐로 듣는 중: 서버 큐는 들고만 있는다 (다시 연결된 뒤 큐를 고치면 그때 기기 큐를 넘긴다)
+        if !state.isLocal, isLocal || loaded?.isLocal == true {
+            serverLatest = state
+            return
+        }
+        // 오프라인으로 켤 때 이어 들을 마지막 서버 큐
+        if !state.isLocal, state != lastSavedServer {
+            lastSavedServer = state
+            onSession?(state)
+        }
         let first = latest == nil
         latest = state
         guard let loaded else {
@@ -299,6 +336,11 @@ final class PlayerEngine {
 
     func play() {
         wantPlay = true
+        // 오프라인인데 서버 큐: 저장한 곡만으로 바꿔서
+        if offline, let q = latest, !q.isLocal {
+            if !toLocal(play: true) { wantPlay = false }
+            return refreshPlaybackState()
+        }
         if loaded != nil {
             if startingItem == nil { player.play() } // 준비 중이면 준비되는 대로 재생된다
         } else if let latest, !latest.items.isEmpty {
@@ -327,6 +369,7 @@ final class PlayerEngine {
 
     /// 다음 곡. 한 곡 반복 중에도 넘긴다
     func next() {
+        if offline, let q = latest, !q.isLocal { return offlineFallback(.next) }
         guard let loaded else {
             // 켜자마자(멈춤) 다음 곡을 눌러도 넘어가야 한다
             guard let latest, let cur = idleIndex(latest) else { return }
@@ -346,6 +389,7 @@ final class PlayerEngine {
     }
 
     func prev() {
+        if offline, let q = latest, !q.isLocal { return offlineFallback(.prev) }
         guard let tl = loaded?.timeline, let cur = tl[safe: pos] else {
             // 스트림 없이 멈춰 있을 때: 3초 넘게 들었으면 처음부터, 아니면 앞 곡
             guard let latest, let i = idleIndex(latest) else { return }
@@ -367,6 +411,10 @@ final class PlayerEngine {
     /// 큐의 i번째 곡으로. 아직 준비 안 된 곡이면 커서를 옮겨 서버가 받게 하고 준비되면 재생
     func jumpTo(_ i: Int) {
         guard let latest, latest.items.indices.contains(i) else { return }
+        if offline, !latest.isLocal {
+            toLocal(at: i, play: true)
+            return refreshPlaybackState()
+        }
         wantPlay = true
         if let loaded, loaded.version == latest.version, let lp = loaded.streamPos(i) {
             seekStream(loaded.timeline[lp].start)
@@ -382,6 +430,13 @@ final class PlayerEngine {
     // MARK: - 내부
 
     private func waitFor(_ qi: Int, _ state: QueueState) {
+        // 기기 큐: 기다릴 게 없다. 그 곡 한 칸짜리 스트림(파일)으로 바로
+        if state.isLocal {
+            guard state.items.indices.contains(qi) else { return }
+            let w = state.windowed(on: qi)
+            latest = w
+            return load(w, pos: 0, offset: 0, play: wantPlay)
+        }
         waitingFor = qi
         extendPending = false
         pendingIndex = -1
@@ -401,6 +456,7 @@ final class PlayerEngine {
 
     private func load(_ state: QueueState, pos p: Int, offset: Double, play: Bool) {
         guard let path = state.playlistUrl, let entry = state.timeline[safe: p] else { return }
+        if state.isLocal { errorText = nil }
         loaded = state
         pos = p
         extendPending = false
@@ -409,9 +465,19 @@ final class PlayerEngine {
         waiting = false
         wantPlay = play
         let target = entry.start + offset
-        // 스트림도 로그인한 사람만: 플레이리스트·세그먼트 요청에 세션 쿠키를 붙인다
-        let api = APIClient.current
-        let item = AVPlayerItem(asset: AVURLAsset(url: api.url(path), options: [AVURLAssetHTTPCookiesKey: api.playerCookies]))
+        let item: AVPlayerItem
+        if state.isLocal {
+            // 기기 큐: 이 기기에 저장한 m4a 파일
+            guard let it = state.items[safe: entry.index], let file = localFile?(it) else {
+                errorText = "이 기기에 저장한 파일을 찾지 못했어요"
+                return refreshPlaybackState()
+            }
+            item = AVPlayerItem(url: file)
+        } else {
+            // 스트림도 로그인한 사람만: 플레이리스트·세그먼트 요청에 세션 쿠키를 붙인다
+            let api = APIClient.current
+            item = AVPlayerItem(asset: AVURLAsset(url: api.url(path), options: [AVURLAssetHTTPCookiesKey: api.playerCookies]))
+        }
         startingItem = item
         player.pause() // 재생 중에 갈아 끼우면 새 스트림이 맨 앞(첫 곡)부터 잠깐 나온다
         player.replaceCurrentItem(with: item)
@@ -450,6 +516,8 @@ final class PlayerEngine {
             itemWatch = nil
             startingItem = nil
             seekTarget = nil
+            if offline, loaded?.isLocal == false { return offlineFallback() }
+            if loaded?.isLocal == false, Net.isOfflineError(item.error ?? URLError(.unknown)) { Net.shared.check() }
             errorText = item.error?.localizedDescription ?? "스트림을 열 수 없어요"
             refreshPlaybackState()
         default:
@@ -523,6 +591,11 @@ final class PlayerEngine {
     }
 
     private func onEnded() {
+        // 오프라인에서 저장 안 된 곡을 끝까지 들음: 다음 저장 곡으로
+        if offline, loaded?.isLocal == false {
+            if current != nil { current!.lastPos = current!.duration }
+            return offlineFallback(.next)
+        }
         if let latest, let loaded, let last = loaded.timeline.indices.last {
             if current != nil { current!.lastPos = current!.duration } // 끝까지 들음
             if repeatMode == .one {
@@ -551,6 +624,14 @@ final class PlayerEngine {
     /// 곡이 바뀔 때 미리 붙여 두지만 그 요청이 실패했거나 자동 재생을 나중에 켰으면 여기서 받아 온다.
     /// 붙은 게 없으면(자동 재생 끔·반복 중·요청 실패): 다 들은 거면 멈추고, 다음 곡을 누른 거면 지금 곡을 그대로 둔다
     private func continueAtEnd(after qi: Int, ended: Bool) {
+        // 기기 큐(오프라인): 추천곡을 받을 수 없다. 다 들었으면 멈춘다
+        if isLocal || offline {
+            if ended {
+                wantPlay = false
+                setCurrent(nil)
+            }
+            return refreshPlaybackState()
+        }
         guard !extendingAtEnd else {
             if ended { endedWhileExtending = true }
             return
@@ -654,6 +735,10 @@ final class PlayerEngine {
                 return reloadKeepingPosition() // 탐색으로 건너뜀: 그 곡 위치 그대로 새 스트림에서
             }
             emitTrack(position: max(0, t - loaded.timeline[i].start))
+            // 오프라인인데 받아 둔 서버 스트림이 저장한 곡으로 넘어옴: 끊기기 전에 그 자리에서 파일로
+            if offline, !loaded.isLocal, let it = shownItem, localFile?(it) != nil {
+                Task { @MainActor [weak self] in self?.offlineFallback(.stall) }
+            }
         } else {
             let entry = loaded.timeline[i]
             // 곡이 거의 끝남: 한 곡 반복이면 처음으로, 큐가 바뀌어 있으면 경계를 넘기 전에 새 큐로 (옛 순서의 다음 곡이 잠깐 들리지 않게)
@@ -703,6 +788,7 @@ final class PlayerEngine {
         guard prev.completed || prev.listenedSec >= 30 else { return }
         let prevTrackId = lastRecorded != prev.trackId ? lastRecorded : nil
         lastRecorded = prev.trackId
+        if let recordPlay { return recordPlay(prev, prevTrackId) }
         Task { [weak self] in
             if (try? await APIClient.current.postPlay(prev, prevTrackId: prevTrackId)) == true { self?.onPlayRecorded?() }
         }
@@ -727,6 +813,8 @@ final class PlayerEngine {
 
     private func putCursor(trackId: Int, hint: Int, position p: Double, retry: Bool = true) async {
         guard let q = latest, let idx = q.queueIndexOf(trackId: trackId, hint: hint) else { return }
+        onSession?(q.with(cursor: idx, sec: p))
+        if q.isLocal || offline { return }
         let ok = (try? await APIClient.current.putCursor(version: q.version, index: idx, position: p)) ?? true
         if !ok && retry {
             // 그새 큐가 바뀜(웹·자동 재생) → 새 버전 받아서 한 번만 다시
@@ -736,7 +824,7 @@ final class PlayerEngine {
     }
 
     private func maybeAutofill(trackId: Int, hint: Int) async {
-        guard let q = latest, let idx = q.queueIndexOf(trackId: trackId, hint: hint), q.items.count - 1 - idx < 3 else { return }
+        guard let q = latest, !q.isLocal, !offline, let idx = q.queueIndexOf(trackId: trackId, hint: hint), q.items.count - 1 - idx < 3 else { return }
         let key = "\(q.id):\(q.version):\(idx)"
         guard key != autofilledKey else { return }
         autofilledKey = key
@@ -754,6 +842,162 @@ final class PlayerEngine {
         await maybeAutofill(trackId: c.trackId, hint: c.index)
     }
 
+    // MARK: - 오프라인 듣기
+
+    /// 서버에 닿는지 바뀜 (Net → AppStore). 끊기면 큐를 저장한 곡만으로:
+    /// 지금 곡이 저장돼 있으면 같은 자리에서 파일로 이어 듣고, 저장 안 된 곡을 듣는 중이면 받아 둔 만큼 듣고 넘어간다.
+    /// 다시 닿아도 기기 큐는 그대로 (끊지 않는다): 새로 재생하거나 큐를 고칠 때 서버 큐로 넘어간다
+    func setOffline(_ on: Bool) {
+        guard on != offline else { return }
+        offline = on
+        guard on else { return }
+        errorText = nil
+        guard let q = latest, !q.isLocal else { return }
+        let playing = isPlaying || wantPlay
+        let cur = currentIndex
+        let curSaved = q.items[safe: cur].map { localFile?($0) != nil } ?? false
+        if playing, !curSaved, loaded != nil {
+            fallbackPending = true
+            return
+        }
+        toLocal(play: playing)
+    }
+
+    /// 지금 서버 큐를 이 기기에 저장한 곡만으로 (기기 큐). at: 이 곡부터(없으면 지금 곡). 그 곡이 저장 안 돼 있으면 그 뒤 첫 저장 곡.
+    /// 저장한 곡이 하나도 없으면 false
+    @discardableResult
+    private func toLocal(at target: Int? = nil, play: Bool) -> Bool {
+        guard let q = latest, !q.isLocal, !q.items.isEmpty else { return false }
+        let cur = target ?? (currentIndex >= 0 ? currentIndex : min(q.cursorIndex, q.items.count - 1))
+        let saved = q.items.filter { localFile?($0) != nil }
+        guard !saved.isEmpty else {
+            errorText = "오프라인이에요. 이 큐에는 이 기기에 저장한 곡이 없어요"
+            return false
+        }
+        let exact = saved.firstIndex { $0.index == cur }
+        let start = exact ?? saved.firstIndex { $0.index > cur } ?? 0
+        // 같은 곡이면 듣던 자리에서
+        let sec = exact != nil && target == nil ? position : 0
+        playLocal(saved, start: start, sec: sec, play: play, shuffle: q.isShuffled)
+        return true
+    }
+
+    private enum Fallback { case stall, next, prev }
+
+    /// 오프라인인데 아직 서버 스트림: 끊김·실패(stall)면 지금 곡이 저장돼 있으면 그 자리에서 파일로(받아 둔 만큼 듣다가
+    /// 저장한 곡으로 넘어온 경우), 아니면 그 뒤 첫 저장 곡으로. 다음 곡·끝까지 들음(next)은 뒤 곡, 이전 곡(prev)은 앞쪽 저장 곡
+    private func offlineFallback(_ why: Fallback = .stall) {
+        guard offline, let q = latest, !q.isLocal else { return }
+        fallbackPending = false
+        let cur = currentIndex >= 0 ? currentIndex : q.cursorIndex
+        let saved = { (i: Int) in q.items[safe: i].map { self.localFile?($0) != nil } ?? false }
+        let ok: Bool
+        switch why {
+        case .stall:
+            ok = saved(cur) ? toLocal(play: true) : toLocal(at: cur + 1, play: true)
+        case .next:
+            ok = toLocal(at: cur + 1, play: true)
+        case .prev:
+            if saved(cur), position > 3 {
+                ok = toLocal(at: cur, play: true) // 처음부터
+            } else if let p = q.items.prefix(max(cur, 0)).last(where: { localFile?($0) != nil }) {
+                ok = toLocal(at: p.index, play: true)
+            } else {
+                ok = toLocal(at: cur, play: true)
+            }
+        }
+        if !ok {
+            wantPlay = false
+            player.pause()
+            refreshPlaybackState()
+        }
+    }
+
+    /// 이 기기에 저장한 곡들로 재생 (오프라인에서 목록·플레이리스트를 눌렀을 때). start 곡 sec초부터
+    func playLocal(_ items: [QueueItem], start: Int, sec: Double = 0, play: Bool = true, shuffle: Bool = false) {
+        guard !items.isEmpty else { return }
+        if let q = latest, !q.isLocal { serverLatest = q }
+        localVersion -= 1
+        let st = QueueState.local(items, version: localVersion, at: start, sec: sec, shuffle: shuffle)
+        latest = st
+        fallbackPending = false
+        errorText = nil
+        if play {
+            load(st, pos: 0, offset: sec, play: true)
+        } else {
+            wantPlay = false
+            dropStream()
+            showCursor(st)
+        }
+        refreshPlaybackState()
+        onSession?(st)
+    }
+
+    /// 기기 큐 고치기 (오프라인에서 다음에 재생·빼기·순서·셔플·비우기). 서버 큐가 바뀔 때와 같은 규칙: 지금 곡은 끊지 않는다
+    func editLocal(shuffle: Bool? = nil, _ change: (inout [QueueItem]) -> Void) {
+        guard let q = latest, q.isLocal else { return }
+        let cur = currentIndex >= 0 ? currentIndex : q.cursorIndex
+        var items = q.items
+        change(&items)
+        guard !items.isEmpty else { return }
+        // 지금 곡의 새 자리 (빠졌으면 그 자리에 온 곡)
+        let at = items.firstIndex { $0.index == cur } ?? min(cur, items.count - 1)
+        localVersion -= 1
+        let nq = QueueState.local(items, version: localVersion, at: at, sec: loaded == nil ? position : 0, shuffle: shuffle ?? q.isShuffled)
+        apply(nq)
+        onSession?(nq.with(cursor: nq.cursorIndex, sec: position))
+    }
+
+    /// 기기 큐 → 서버 큐로 넘김 (다시 연결된 뒤 큐를 고칠 때 AppStore가 기기 큐를 서버에 'replace'로 보낸 결과).
+    /// 같은 곡 같은 자리에서 서버 스트림으로 이어 간다 (곡이 서버에서 아직 준비 중이면 준비되는 대로)
+    func adopt(_ state: QueueState, offset: Double) {
+        let play = isPlaying || wantPlay
+        serverLatest = nil
+        latest = state
+        guard !state.items.isEmpty else {
+            dropStream()
+            return apply(state)
+        }
+        let qi = min(max(state.cursorIndex, 0), state.items.count - 1)
+        if let p = state.streamPos(qi) {
+            load(state, pos: p, offset: offset, play: play)
+        } else {
+            wantPlay = play
+            waitFor(qi, state)
+        }
+    }
+
+    /// 오프라인으로 켰을 때: 디스크에 적어 둔 마지막 큐에서 이어 듣기 (서버 큐였으면 곧바로 저장한 곡만으로)
+    func restore(_ q: QueueState) {
+        guard latest == nil, !q.items.isEmpty else { return }
+        if q.isLocal { localVersion = min(localVersion, q.version - 1) }
+        latest = q.isLocal ? q.windowed(on: min(q.cursorIndex, q.items.count - 1), sec: q.cursorSec) : q
+        showCursor(latest!)
+        if offline, !q.isLocal { toLocal(play: false) }
+    }
+
+    /// 앱을 끌 때: 지금 자리를 디스크에 (오프라인으로 켜면 여기서 이어 듣는다. 평소엔 15초마다·곡이 바뀔 때 적는다)
+    func saveSessionNow() {
+        guard let q = latest, let item = shownItem, let idx = q.queueIndexOf(trackId: item.trackId, hint: indexHint) else { return }
+        onSession?(q.with(cursor: idx, sec: position))
+    }
+
+    /// 재생 중인 스트림을 내려놓는다 (멈춘 채로 다른 큐를 보여줄 때)
+    private func dropStream() {
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        startingItem = nil
+        itemWatch = nil
+        loaded = nil
+        pos = -1
+        extendPending = false
+        pendingIndex = -1
+        waitingFor = nil
+        waiting = false
+        seekTarget = nil
+        seekDoneAt = nil
+    }
+
     // MARK: - 제어 센터 / 미디어 키
 
     private func emitTrack(position p: Double) {
@@ -767,7 +1011,8 @@ final class PlayerEngine {
         updateNowPlaying()
         if let urlString = shownItem?.artworkUrl, artwork?.url != urlString, let url = URL(string: urlString) {
             Task { [weak self] in
-                guard let (data, _) = try? await URLSession.shared.data(from: url), let image = NSImage(data: data) else { return }
+                let src = OfflineArt.local(url) ?? url // 오프라인이면 저장해 둔 그림
+                guard let (data, _) = try? await URLSession.shared.data(from: src), let image = NSImage(data: data) else { return }
                 let art = makeArtwork(image)
                 self?.artwork = (urlString, art)
                 self?.updateNowPlaying()
@@ -776,6 +1021,15 @@ final class PlayerEngine {
     }
 
     private func refreshPlaybackState() {
+        // 서버 스트림이 끊겨 기다리는 중: 오프라인이면 저장 곡으로, 아니면 정말 끊겼는지 확인 (5초에 한 번)
+        if loaded?.isLocal == false, startingItem == nil, wantPlay, player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+            if offline {
+                Task { @MainActor [weak self] in self?.offlineFallback() }
+            } else if Date().timeIntervalSince(lastStallCheck) > 5 {
+                lastStallCheck = Date()
+                Net.shared.check()
+            }
+        }
         let starting = startingItem != nil && wantPlay
         buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || starting
         let playing = player.timeControlStatus != .paused || starting

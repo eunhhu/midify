@@ -71,6 +71,7 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) { ToastHost().padding(.bottom, 100) }
+        .overlay(alignment: .top) { OfflinePill().padding(.top, 8).animation(.easeOut(duration: 0.2), value: Net.shared.offline) }
         .background { EscapeKey() }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: store.showNow)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: store.panel)
