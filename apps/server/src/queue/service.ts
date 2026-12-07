@@ -17,6 +17,11 @@ export interface QueueItem extends TrackSummary {
   error: string | null
   /** 세그먼트 캐시 버전 (재인제스트마다 +1) */
   rev: number
+  /**
+   * 음량 평준화: YouTube가 매긴 이 음원의 라우드니스 (dB, -14 LUFS 기준 상대값. +7이면 기준보다 7dB 큼).
+   * null = 아직 모름 (예전에 받은 곡은 서버가 천천히 채운다). 클라이언트 게인 = clamp(-loudnessDb, -12, 0) dB
+   */
+  loudnessDb: number | null
 }
 
 export interface QueueState {
@@ -121,7 +126,7 @@ async function snapshotOf(q: QueueRow): Promise<QueueSnapshot> {
   const summaries = await summariesByTrackIds(q.trackIds)
   const meta = q.trackIds.length
     ? await db
-        .select({ trackId: assets.trackId, rev: assets.rev, error: assets.error })
+        .select({ trackId: assets.trackId, rev: assets.rev, error: assets.error, loudnessDb: assets.loudnessDb })
         .from(assets)
         .where(inArray(assets.trackId, [...new Set(q.trackIds)]))
     : []
@@ -138,6 +143,7 @@ async function snapshotOf(q: QueueRow): Promise<QueueSnapshot> {
       status: s.status ?? 'pending',
       error: byId.get(s.trackId!)?.error ?? null,
       rev: byId.get(s.trackId!)?.rev ?? 0,
+      loudnessDb: byId.get(s.trackId!)?.loudnessDb ?? null,
     })),
   }
 }

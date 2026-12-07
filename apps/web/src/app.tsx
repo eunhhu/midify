@@ -23,7 +23,7 @@ import { installNowSheet, openNow } from './lib/nowSheet.ts'
 import { buildPeek, goTab, installTabs, isTab, neighborTab } from './lib/tabs.ts'
 import { announce, announcement, panel, setPanel } from './lib/ui.ts'
 import { installVolume } from './lib/volume.ts'
-import { engine } from './player/store.ts'
+import { engine, fx as soundFx } from './player/store.ts'
 import { AdminPage } from './routes/Admin.tsx'
 import { AlbumPage, ArtistPage } from './routes/Catalog.tsx'
 import { HomePage } from './routes/Home.tsx'
@@ -285,6 +285,7 @@ installShortcuts({
 })
 
 engine() // <audio> 생성 + Media Session 핸들러 등록
+soundFx() // 소리 처리: 음량 평준화·EQ·크로스페이드·gapless (lib/sound.ts 설정)
 installVolume() // 이 기기에서 맞춰 둔 음량
 // 반복 설정은 서버(사용자 설정)에 있고, 곡 끝에서 반복하는 건 엔진
 createRoot(() => createEffect(() => engine().setRepeat(me()?.settings.repeat ?? 'off')))

@@ -18,6 +18,8 @@ export interface OfflineTrack extends TrackSummary {
   /** 음원 버전 (다시 받으면 +1). 기기에 받아 둔 것과 다르면 다시 받는다 */
   rev: number
   error: string | null
+  /** 음량 평준화용 (QueueItem.loudnessDb와 같음): 기기에 저장해 두고 오프라인 재생에서도 쓴다 */
+  loudnessDb: number | null
 }
 
 /**
@@ -28,11 +30,14 @@ export async function offlineTracks(keys: number[], ingest: boolean): Promise<Of
   const ids = [...new Set((await resolveTracks(keys)).filter((id): id is number => id !== undefined))]
   if (ids.length === 0) return []
   if (ingest) await enqueueIngest(ids, PRIORITY.offline)
-  const meta = await db.select({ trackId: assets.trackId, rev: assets.rev, error: assets.error }).from(assets).where(inArray(assets.trackId, ids))
+  const meta = await db
+    .select({ trackId: assets.trackId, rev: assets.rev, error: assets.error, loudnessDb: assets.loudnessDb })
+    .from(assets)
+    .where(inArray(assets.trackId, ids))
   const byId = new Map(meta.map((m) => [m.trackId, m]))
   return (await summariesByTrackIds(ids)).map((s) => {
     const m = byId.get(s.trackId!)
-    return { ...s, trackId: s.trackId!, status: s.status ?? 'pending', rev: m?.rev ?? 0, error: m?.error ?? null }
+    return { ...s, trackId: s.trackId!, status: s.status ?? 'pending', rev: m?.rev ?? 0, error: m?.error ?? null, loudnessDb: m?.loudnessDb ?? null }
   })
 }
 

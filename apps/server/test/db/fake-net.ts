@@ -255,6 +255,17 @@ export const fakeVideoId = (itunesId: number) => `vid${String(itunesId).padStart
 export const youtubeMissing = new Set<number>()
 export const downloads: string[] = []
 
+/** 가짜 라우드니스 (음량 평준화): 영상 id마다 정해진 값. LOUDNESS에 넣으면 그 값(null = 응답에 없음) */
+export const LOUDNESS = new Map<string, number | null>()
+/** 이 영상은 물으면 실패한다 (지워진 영상 등) */
+export const loudnessFails = new Set<string>()
+export const loudnessCalls: string[] = []
+export function fakeLoudness(videoId: string): number | null {
+  loudnessCalls.push(videoId)
+  if (loudnessFails.has(videoId)) throw new Error('This video is unavailable')
+  return LOUDNESS.has(videoId) ? LOUDNESS.get(videoId)! : 7.5
+}
+
 /**
  * YouTube Music '관련 항목'의 비슷한 아티스트 (영상 id → 이름, YouTube Music 표기 그대로).
  * 추천 테스트가 쓴다: 시드 본인('아이유')·장르가 다른 아티스트('The Weeknd')가 섞여 있다

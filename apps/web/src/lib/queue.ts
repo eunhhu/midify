@@ -254,6 +254,7 @@ const asItem = (t: SavedTrack, index: number): QueueItem => ({
   status: 'ready',
   error: null,
   rev: t.rev,
+  loudnessDb: t.loudnessDb ?? null,
 })
 
 function shuffledList<T>(a: T[]): T[] {

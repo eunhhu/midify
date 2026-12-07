@@ -124,6 +124,7 @@ async function process(job: Job) {
     sourceCodec: dl.mime,
     durationSec: hls.duration,
     sizeBytes,
+    loudnessDb: dl.loudnessDb,
     rev: sql`${assets.rev} + 1`,
     lastAccessAt: new Date(),
     error: null,

@@ -1,0 +1,1 @@
+ALTER TABLE "assets" ADD COLUMN "loudness_db" real;

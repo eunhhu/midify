@@ -180,7 +180,7 @@ async function step(forceLists: boolean) {
 
 type Got = 'ok' | 'pending' | 'quota'
 
-async function download(s: TrackSummary & { trackId: number; rev: number }): Promise<Got> {
+async function download(s: TrackSummary & { trackId: number; rev: number; loudnessDb?: number | null }): Promise<Got> {
   const r = await fetch(`/api/offline/tracks/${s.trackId}/file`, { cache: 'no-store', credentials: 'same-origin' })
   if (r.status === 404) return 'pending' // 그새 서버 캐시 정리로 지워짐 → 다시 준비
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
@@ -200,7 +200,14 @@ async function download(s: TrackSummary & { trackId: number; rev: number }): Pro
   if (old && old.trackId !== s.trackId) await deleteAudio(old.trackId)
   await saveArt(s.artworkUrl)
   update((x) => {
-    x.tracks[s.itunesId] = { ...lite({ ...s, trackId: s.trackId }), trackId: s.trackId, rev, bytes: blob.size, savedAt: old?.savedAt ?? Date.now() }
+    x.tracks[s.itunesId] = {
+      ...lite({ ...s, trackId: s.trackId }),
+      trackId: s.trackId,
+      rev,
+      bytes: blob.size,
+      savedAt: old?.savedAt ?? Date.now(),
+      loudnessDb: s.loudnessDb ?? null,
+    }
     delete x.failed[s.itunesId]
   })
   return 'ok'

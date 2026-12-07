@@ -18,6 +18,8 @@ import type Hls from 'hls.js'
 import { detectOS } from '../lib/platform.ts'
 import { locate } from './timeline.ts'
 
+type TimelineEntry = QueueState['timeline'][number]
+
 export type PlaybackMode = 'native' | 'hlsjs'
 /** 반복: 끔 / 큐 전체 / 한 곡 (사용자 설정. 셔플은 서버가 큐 순서로 처리) */
 export type RepeatMode = 'off' | 'all' | 'one'
@@ -397,29 +399,83 @@ export class PlayerEngine {
     this.#seekStream(cur.start + Math.min(Math.max(sec, 0), Math.max(cur.duration - 0.25, 0)))
   }
 
-  /** 최신 큐의 i번째 곡으로. 아직 준비 안 된 곡이면 준비되는 대로 재생 */
-  jumpTo(i: number) {
+  /** 최신 큐의 i번째 곡으로 (offset초부터). 아직 준비 안 된 곡이면 준비되는 대로 재생 */
+  jumpTo(i: number, offset = 0) {
     const l = this.#local
     if (l) {
       if (i < 0 || i >= l.items.length) return
       this.#wantPlay = true
-      return this.#localLoad(i, 0, true)
+      return this.#localLoad(i, offset, true)
     }
     const latest = this.#latest
     if (!latest || i < 0 || i >= latest.items.length) return
     this.#wantPlay = true
-    if (this.#offline && this.#localFromQueue(latest, i, 0, true)) return
+    if (this.#offline && this.#localFromQueue(latest, i, offset, true)) return
     const loaded = this.#loaded
     // 지금 스트림 안에 있으면 그냥 이동 (같은 버전일 때만: 위치가 같은 곡을 가리킴)
     const lp = loaded && loaded.version === latest.version ? streamPos(loaded, i) : -1
     if (lp >= 0) {
-      this.#seekStream(loaded!.timeline[lp]!.start)
+      this.#seekStream(loaded!.timeline[lp]!.start + offset)
       void this.audio.play().catch(() => {})
       return
     }
     const p = streamPos(latest, i)
-    if (p >= 0) this.#load(latest, p, 0, true)
+    if (p >= 0) this.#load(latest, p, offset, true)
     else this.#waitFor(i, latest) // 아직 준비 안 됐거나 지금 구간 밖 → 커서를 옮겨 서버가 받게 하고 기다림
+  }
+
+  // ------------------------------------------------------------------ 소리 처리(fx.ts)용: 읽기 둘 + 넘기기 하나
+
+  /** 지금 곡이 스트림(<audio> 시각) 안에서 차지하는 구간. 기기 큐(오프라인)면 곡 파일 하나가 통째로 (start 0) */
+  get currentEntry(): (TimelineEntry & { item: QueueItem | null }) | null {
+    const l = this.#local
+    if (l) {
+      const it = l.items[l.index]
+      return it ? { index: l.index, trackId: it.trackId, start: 0, duration: this.#localDuration(), item: it } : null
+    }
+    const e = this.#loaded?.timeline[this.#pos]
+    return e ? { ...e, item: this.#loaded!.items[e.index] ?? null } : null
+  }
+
+  /**
+   * 지금 곡을 끝까지 들으면 이어질 곡: 최신 큐 기준, 그 곡이 든 스트림 URL과 그 안의 구간(start·duration).
+   * inStream = 지금 스트림에서 그대로 이어진다 (아니면 곡 경계에서 스트림을 다시 부른다).
+   * prevStart = 그 스트림에서 지금 곡이 바로 앞에 붙어 있으면 지금 곡의 시작 (아니면 null).
+   * 한 곡 반복·큐 끝(자동 재생은 엔진이 따로 받아 옴)·아직 준비 안 된 곡이면 null: 엔진이 평소대로 한다
+   */
+  upcoming(): {
+    index: number
+    item: QueueItem
+    url: string
+    start: number
+    duration: number
+    inStream: boolean
+    prevStart: number | null
+  } | null {
+    const loaded = this.#loaded
+    const latest = this.#latest
+    if (!loaded || !latest?.playlistUrl || this.#pos < 0 || this.#repeat === 'one') return null
+    const qi = this.#queueIndex(latest, this.#pos)
+    if (qi < 0) return null
+    let next = qi + 1
+    if (next >= latest.items.length) {
+      if (this.#repeat !== 'all') return null
+      next = 0
+    }
+    const p = streamPos(latest, next)
+    const e = latest.timeline[p]
+    const item = latest.items[next]
+    if (!e || !item) return null
+    const inStream = !this.#extendPending && loaded.playlistUrl === latest.playlistUrl && loaded.timeline[this.#pos + 1]?.index === next
+    const prev = latest.timeline[p - 1]
+    const prevStart = prev && prev.index === qi && prev.trackId === loaded.timeline[this.#pos]?.trackId ? prev.start : null
+    return { index: next, item, url: latest.playlistUrl, start: e.start, duration: e.duration, inStream, prevStart }
+  }
+
+  /** 지금 곡을 끝까지 들은 것으로 치고 큐의 index 곡 offset초부터 (크로스페이드·무음 건너뛰기가 곡 끝을 조금 앞당길 때) */
+  advance(index: number, offset: number) {
+    if (this.#current) this.#current.lastPos = this.#current.duration
+    this.jumpTo(index, offset)
   }
 
   /** 지금 곡 (큐 기준). 아직 스트림에 없으면 대기 중인 곡 */

@@ -14,6 +14,7 @@ import { OfflineSettings } from '../components/Offline.tsx'
 import { forgetUser } from '../lib/offline/store.ts'
 import { QueueView } from '../components/QueueView.tsx'
 import { YoutubeBadge } from '../components/SourceBadge.tsx'
+import { SoundSettings } from '../components/SoundSettings.tsx'
 import { player } from '../player/store.ts'
 
 const DEV_COOKIE = 'midify_dev_user'
@@ -194,6 +195,8 @@ export function SettingsPage() {
             data-testid="youtube-source-toggle"
           />
         </label>
+
+        <SoundSettings row={row} />
 
         <div class={row}>
           <div>

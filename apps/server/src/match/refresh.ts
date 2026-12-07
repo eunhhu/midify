@@ -105,7 +105,7 @@ async function refreshSource(src: Source, status: string | null): Promise<Refres
       await tx.update(sources).set(next).where(eq(sources.trackId, src.trackId))
       await tx
         .update(assets)
-        .set({ sourceCodec: dl.mime, durationSec: hls.duration, sizeBytes, rev: sql`${assets.rev} + 1`, updatedAt: new Date(), error: null })
+        .set({ sourceCodec: dl.mime, durationSec: hls.duration, sizeBytes, loudnessDb: dl.loudnessDb, rev: sql`${assets.rev} + 1`, updatedAt: new Date(), error: null })
         .where(eq(assets.trackId, src.trackId))
     })
   } else {

@@ -8,7 +8,10 @@ import { copyFile, mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { startLocalPostgres } from '../../src/db/embedded.ts'
-import { downloads, fakeRelated, fakeSearchVideos, installFakeNet } from './fake-net.ts'
+import { downloads, fakeLoudness, fakeRelated, fakeSearchVideos, installFakeNet, LOUDNESS } from './fake-net.ts'
+
+/** 받을 때 응답에 실린 값 (채우기용 fakeLoudness와 달리 실패·호출 기록 없음) */
+const LOUDNESS_AT_DOWNLOAD = (videoId: string) => (LOUDNESS.has(videoId) ? LOUDNESS.get(videoId)! : 7.5)
 
 const root = await mkdtemp(join(tmpdir(), 'midify-dbtest-'))
 const probe = Bun.serve({ port: 0, fetch: () => new Response() })
@@ -35,8 +38,10 @@ mock.module(youtube, () => ({
   downloadAudio: async (videoId: string, outFile: string) => {
     downloads.push(videoId)
     await copyFile(FIXTURE, outFile)
-    return { client: 'FAKE', bytes: (await stat(outFile)).size, mime: 'audio/mp4; codecs="mp4a.40.2"', title: videoId, author: 'fake' }
+    return { client: 'FAKE', bytes: (await stat(outFile)).size, mime: 'audio/mp4; codecs="mp4a.40.2"', title: videoId, author: 'fake', loudnessDb: LOUDNESS_AT_DOWNLOAD(videoId) }
   },
+  // 음량 평준화 값 채우기(ingest/loudness.ts)용: 음원 없이 값만
+  fetchLoudness: async (videoId: string) => fakeLoudness(videoId),
 }))
 
 const { runMigrations, pg } = await import('../../src/db/client.ts')

@@ -102,6 +102,39 @@ export interface Downloaded {
   mime: string
   title: string | null
   author: string | null
+  /** 음량 평준화용 라우드니스 (dB, -14 LUFS 기준 상대값). 응답에 없으면 null */
+  loudnessDb: number | null
+}
+
+type BasicInfo = Awaited<ReturnType<Innertube['getBasicInfo']>>
+type Format = ReturnType<BasicInfo['chooseFormat']>
+
+/**
+ * YouTube가 음원에 매긴 라우드니스 (dB, -14 LUFS 기준: +7.7이면 기준보다 7.7dB 큼).
+ * 형식별 값이 정확하다 (2026-12: VISIONOS는 player_config엔 없고 형식에만 있다). 없으면 절대값(LKFS)에서 계산
+ */
+export function loudnessOf(info: BasicInfo, format: Format | undefined): number | null {
+  const v = format?.loudness_db ?? info.player_config?.audio_config?.loudness_db
+  if (typeof v === 'number' && Number.isFinite(v)) return Math.round(v * 100) / 100
+  const lkfs = format?.track_absolute_loudness_lkfs ?? info.player_config?.audio_config?.perceptual_loudness_db
+  return typeof lkfs === 'number' && Number.isFinite(lkfs) ? Math.round((lkfs + 14) * 100) / 100 : null
+}
+
+/** 이미 받아 둔 곡의 라우드니스만 (음원은 안 받는다): 예전에 받은 곡 채우기용 (ingest/loudness.ts) */
+export async function fetchLoudness(videoId: string): Promise<number | null> {
+  if (!VIDEO_ID.test(videoId)) throw new Error(`invalid video id: ${videoId}`)
+  const client = await yt()
+  let last: unknown = null
+  for (const c of CLIENTS) {
+    try {
+      const info = await client.getBasicInfo(videoId, { client: c })
+      const format = info.streaming_data?.adaptive_formats.find((f) => f.itag === AUDIO_ITAG)
+      return loudnessOf(info, format)
+    } catch (e) {
+      last = e
+    }
+  }
+  throw last instanceof Error ? last : new Error('all clients failed')
 }
 
 const CHUNK = 4 * 1024 * 1024
@@ -148,6 +181,7 @@ export async function downloadAudio(videoId: string, outFile: string): Promise<D
         mime: format.mime_type,
         title: info.basic_info.title ?? null,
         author: info.basic_info.author ?? null,
+        loudnessDb: loudnessOf(info, format),
       }
     } catch (e) {
       errors.push(`${c}: ${e instanceof Error ? e.message : e}`)

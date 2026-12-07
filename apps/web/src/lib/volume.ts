@@ -3,7 +3,7 @@
  * 기기마다 기억한다 (localStorage).
  */
 import { createSignal } from 'solid-js'
-import { engine } from '../player/store.ts'
+import { fx } from '../player/store.ts'
 
 const KEY = 'midify.volume'
 const clamp = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 1))
@@ -22,9 +22,8 @@ const [muted, setMuted] = createSignal(saved.muted)
 export { muted, volume }
 
 function apply() {
-  const a = engine().audio
-  a.volume = volume()
-  a.muted = muted()
+  // 음량 평준화·소리 처리와 한곳에서 합친다 (player/fx.ts)
+  fx().setOutputVolume(volume(), muted())
   try {
     localStorage.setItem(KEY, JSON.stringify({ level: volume(), muted: muted() }))
   } catch {

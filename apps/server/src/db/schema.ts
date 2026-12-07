@@ -154,6 +154,11 @@ export const assets = pgTable(
     sourceCodec: text('source_codec'),
     durationSec: real('duration_sec'),
     sizeBytes: integer('size_bytes'),
+    /**
+     * 음량 평준화용: YouTube가 이 음원에 매긴 라우드니스(dB, -14 LUFS 기준. +7이면 기준보다 7dB 큼).
+     * 받을 때 같이 저장하고, 예전에 받은 곡은 서버가 천천히 채운다 (ingest/loudness.ts). null = 아직 모름
+     */
+    loudnessDb: real('loudness_db'),
     /** 마지막 재생/요청 시각: 디스크 캐시 LRU 정리 기준 */
     lastAccessAt: timestamp('last_access_at', { withTimezone: true }).defaultNow().notNull(),
     error: text('error'),

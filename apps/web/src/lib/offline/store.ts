@@ -28,6 +28,8 @@ export interface SavedTrack extends TrackLite {
   rev: number
   bytes: number
   savedAt: number
+  /** 음량 평준화용 (받을 때 서버가 준 값). 이 값이 생기기 전에 저장한 곡엔 없다 */
+  loudnessDb?: number | null
 }
 
 /** 저장하기로 한 목록의 사본 (오프라인에서도 목록을 보여 주려고) */
