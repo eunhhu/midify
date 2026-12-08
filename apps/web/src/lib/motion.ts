@@ -217,6 +217,20 @@ export function revealOnLoad(img: HTMLImageElement) {
   })
 }
 
+/** 곡이 바뀔 때 바꿔 끼우는 움직임을 할지: 움직임 줄이기거나 화면이 안 보이면(잠금 화면) 그냥 바꾼다 */
+export const swapMotion = () => !reduced() && !document.hidden
+
+/**
+ * 겹쳐 둔 옛 모습(ghost)을 사라지게 하고 치운다. 화면이 가려져 움직임이 멈춰도 늦어도 정해진 시각엔 치운다
+ */
+export function fadeAway(ghost: Element, keyframes: MotionKeyframesDefinition, o: AnimationOptionsWithOverrides) {
+  const done = () => ghost.remove()
+  const a = play(ghost, keyframes, o)
+  if (!a) return done()
+  void a.finished.then(done, done)
+  setTimeout(done, ((Number(o.duration) || DUR.base) + 0.3) * 1000)
+}
+
 /**
  * 따로 들고 나는 여러 요소 (토스트). 자식은 요소로 그려지는 것이어야 한다 (<For>로 그린 div 등).
  * 빠지는 요소는 제자리에 남아 사라진 뒤 빠진다 (그동안 클릭 안 됨)

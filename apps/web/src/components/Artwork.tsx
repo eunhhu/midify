@@ -1,6 +1,6 @@
 import Disc3 from 'lucide-solid/icons/disc-3'
-import { createEffect, createSignal, For, Show } from 'solid-js'
-import { revealOnLoad } from '../lib/motion.ts'
+import { batch, createEffect, createSignal, For, on, Show } from 'solid-js'
+import { EASE, fadeAway, play, revealOnLoad, swapMotion } from '../lib/motion.ts'
 import { offline } from '../lib/net.ts'
 
 /** YouTube 곡의 아트 = 영상 썸네일 (서버 sources/youtube-song.ts). 작은 자리엔 320x180(mqdefault)이면 충분 */
@@ -28,24 +28,91 @@ export function warmArt(urls: (string | null | undefined)[], size: number) {
   }
 }
 
-export function Artwork(p: { url: string | null | undefined; class?: string; rounded?: string; size?: number }) {
+/**
+ * fade: 그림이 바뀌면(곡이 바뀜) 새 그림을 다 받아 풀어 둔 뒤 옛 그림 한 장을 위에 겹쳐 투명하게 한다.
+ * 움직이는 건 그 한 장의 opacity뿐이고 새 그림은 밑에 이미 다 그려져 있다 (둘 다 반투명해지는 순간 어두워지지 않게)
+ */
+export function Artwork(p: { url: string | null | undefined; class?: string; rounded?: string; size?: number; fade?: boolean }) {
   const [failed, setFailed] = createSignal(false)
-  const src = () => {
+  const want = () => {
     const u = p.url
     if (!u) return null
     return artUrl(u, p.size)
   }
+  const [shown, setShown] = createSignal(want())
+  let box: HTMLDivElement | undefined
+  let img: HTMLImageElement | undefined
+  let seq = 0
+
+  const swapTo = (next: string | null) => {
+    const cur = img
+    if (box && cur?.isConnected && cur.complete && cur.naturalWidth > 0 && swapMotion()) {
+      box.querySelector('[data-art-ghost]')?.remove()
+      const g = cur.cloneNode() as HTMLImageElement
+      g.dataset.artGhost = ''
+      g.removeAttribute('loading')
+      g.removeAttribute('decoding') // 이미 풀어 둔 옛 그림: 한 프레임도 늦지 않게 바로 그린다
+      g.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none'
+      box.appendChild(g)
+      fadeAway(g, { opacity: [1, 0] }, { duration: 0.45, easing: EASE.move })
+    }
+    batch(() => {
+      setFailed(false)
+      setShown(next)
+    })
+    // 기다리다 그냥 바꾼 경우(느린 망): 새 그림이 오면 살짝 또렷해지게
+    const el = img
+    if (el && next && !el.complete) {
+      el.style.opacity = '0'
+      el.addEventListener('load', () => (play(el, { opacity: [0, 1] }) ? undefined : (el.style.opacity = '')), { once: true })
+    }
+  }
+
+  createEffect(
+    on(
+      want,
+      (next) => {
+        const n = ++seq
+        if (!p.fade) {
+          return batch(() => {
+            setFailed(false)
+            setShown(next)
+          })
+        }
+        if (!next) return swapTo(null) // 새 곡엔 아트가 없음: 옛 그림만 걷어 낸다
+        const pre = new Image()
+        pre.decoding = 'async'
+        pre.src = next
+        // 늦어도 이만큼만 기다린다: 느린 망에서 옛 곡 아트가 오래 남지 않게
+        const go = () => n === seq && swapTo(next)
+        void Promise.race([pre.decode(), new Promise((r) => setTimeout(r, 1500))]).then(go, go)
+      },
+      { defer: true },
+    ),
+  )
+
   return (
-    <div class={`relative shrink-0 overflow-hidden bg-raise ${p.rounded ?? 'rounded-md'} ${p.class ?? 'size-12'}`}>
+    <div ref={box} class={`relative shrink-0 overflow-hidden bg-raise ${p.rounded ?? 'rounded-md'} ${p.class ?? 'size-12'}`}>
       <Show
-        when={src() && !failed()}
+        when={shown() && !failed()}
         fallback={
           <div class="flex size-full items-center justify-center text-faint">
             <Disc3 class="size-1/2 max-h-10 max-w-10" stroke-width={1.5} />
           </div>
         }
       >
-        <img ref={revealOnLoad} src={src()!} alt="" class="size-full object-cover" loading="lazy" decoding="async" onError={() => setFailed(true)} />
+        <img
+          ref={(el) => {
+            img = el
+            revealOnLoad(el)
+          }}
+          src={shown()!}
+          alt=""
+          class="size-full object-cover"
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed(true)}
+        />
       </Show>
     </div>
   )
@@ -113,15 +180,40 @@ export function warmBlurredArt(url: string | null | undefined) {
   if (url) blurredOf(url, () => {})
 }
 
+/**
+ * 곡이 바뀌면 두 장을 번갈아 쓴다: 뒤 장에 새 그림을 그리고 위로 올려 또렷해지게 (opacity만). class는 감싸는 상자에
+ */
 export function BlurredArt(p: { url: string | null | undefined; class?: string }) {
-  let canvas: HTMLCanvasElement | undefined
+  const layers: HTMLCanvasElement[] = []
+  let front: HTMLCanvasElement | null = null
   createEffect(() => {
     const u = p.url
     if (!u) return
     blurredOf(u, (src) => {
-      if (p.url !== u || !canvas) return
-      canvas.getContext('2d')?.drawImage(src, 0, 0)
+      if (p.url !== u || layers.length < 2) return
+      const back = front === layers[0] ? layers[1]! : layers[0]!
+      back.getContext('2d')?.drawImage(src, 0, 0)
+      const old = front
+      front = back
+      back.style.zIndex = '1'
+      if (old) old.style.zIndex = '0'
+      const show = () => {
+        back.style.opacity = '1'
+        if (old && front === back) old.style.opacity = '0'
+      }
+      if (!old || !swapMotion()) return show()
+      const a = play(back, { opacity: [0, 1] }, { duration: 0.6, easing: EASE.move })
+      if (!a) return show()
+      void a.finished.then(() => front === back && show(), () => {})
     })
   })
-  return <canvas ref={canvas} width={BLUR_PX} height={BLUR_PX} aria-hidden="true" class={p.class} />
+  const canvas = () => (
+    <canvas ref={(el) => layers.push(el)} width={BLUR_PX} height={BLUR_PX} class="absolute inset-0 size-full object-cover" style={{ opacity: 0 }} />
+  )
+  return (
+    <div aria-hidden="true" class={p.class}>
+      {canvas()}
+      {canvas()}
+    </div>
+  )
 }

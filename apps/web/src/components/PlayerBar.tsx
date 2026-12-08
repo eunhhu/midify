@@ -13,7 +13,7 @@ import SkipForward from 'lucide-solid/icons/skip-forward'
 import Volume1 from 'lucide-solid/icons/volume-1'
 import Volume2 from 'lucide-solid/icons/volume-2'
 import VolumeX from 'lucide-solid/icons/volume-x'
-import { batch, createSignal, type JSX, onCleanup, Show } from 'solid-js'
+import { batch, createEffect, createSignal, type JSX, onCleanup, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { Motion } from 'solid-motionone'
 import { openArtist } from '../lib/catalog.ts'
@@ -22,12 +22,13 @@ import { swipe } from '../lib/gestures.ts'
 import { me, setRepeat } from '../lib/library.ts'
 import { createGlide, fx } from '../lib/motion.ts'
 import { grabMini, openNow } from '../lib/nowSheet.ts'
-import { queue, setShuffle, shuffleOn, starting } from '../lib/queue.ts'
+import { nextItem, queue, setShuffle, shuffleOn, starting } from '../lib/queue.ts'
 import { panel, togglePanel } from '../lib/ui.ts'
 import { canSetVolume, muted, setVolume, toggleMute, volume } from '../lib/volume.ts'
 import { setScrubTarget, snapToLines, visibleLyricTimes } from '../player/scrub.ts'
 import { engine, player } from '../player/store.ts'
-import { Artwork } from './Artwork.tsx'
+import { Artwork, warmArt } from './Artwork.tsx'
+import { Crossfade } from './Crossfade.tsx'
 import { fromYoutube, YoutubeBadge } from './SourceBadge.tsx'
 import { LikeButton } from './TrackRow.tsx'
 
@@ -354,8 +355,13 @@ function VolumeControl() {
   )
 }
 
+/** 데스크톱 배치(md 이상)인지: 미니 플레이어와 하단 바 중 보이는 쪽만 다음 곡 아트를 미리 받는다 */
+const wide = typeof matchMedia === 'function' ? matchMedia('(min-width: 768px)') : { matches: true }
+
 /** 데스크톱: 하단 전체 플레이어 바 */
 export function PlayerBar(p: { inert?: boolean }) {
+  // 다음 곡 아트를 미리: 곡이 바뀌는 순간 새 그림이 이미 받아져 있어 바로 겹쳐 바뀐다 (보이는 쪽 크기만)
+  createEffect(() => wide.matches && warmArt([nextItem()?.artworkUrl], 200))
   const iconBtn = (on: boolean) =>
     `grid size-8 place-items-center rounded-full transition-colors hover:bg-white/10 ${on ? 'text-accent' : 'text-dim hover:text-fg'}`
   return (
@@ -368,9 +374,9 @@ export function PlayerBar(p: { inert?: boolean }) {
           {(item) => (
             <>
               <button class="shrink-0" onClick={openNow} aria-label="재생 화면 열기">
-                <Artwork url={item().artworkUrl} class="size-14" size={200} />
+                <Artwork url={item().artworkUrl} class="size-14" size={200} fade />
               </button>
-              <div class="min-w-0">
+              <Crossfade key={item().trackId} class="min-w-0">
                 <Link
                   to="/now"
                   class="block truncate text-sm font-medium hover:underline"
@@ -384,7 +390,7 @@ export function PlayerBar(p: { inert?: boolean }) {
                   {item().title}
                 </Link>
                 <Subline link />
-              </div>
+              </Crossfade>
               <LikeButton itunesId={item().itunesId} />
             </>
           )}
@@ -418,6 +424,7 @@ export function PlayerBar(p: { inert?: boolean }) {
  */
 export function MiniPlayer(p: { covered?: boolean }) {
   const pct = () => (player.duration ? Math.min(100, (player.position / player.duration) * 100) : 0)
+  createEffect(() => !wide.matches && warmArt([nextItem()?.artworkUrl], 120))
   return (
     <Show when={player.item}>
       {(item) => (
@@ -436,11 +443,11 @@ export function MiniPlayer(p: { covered?: boolean }) {
             data-mini-card
             data-testid="mini-player"
           >
-            <Artwork url={item().artworkUrl} class="size-10" size={120} />
-            <div class="min-w-0 flex-1">
+            <Artwork url={item().artworkUrl} class="size-10" size={120} fade />
+            <Crossfade key={item().trackId} class="min-w-0 flex-1">
               <div class="truncate text-sm font-medium">{item().title}</div>
               <Subline class="text-xs" />
-            </div>
+            </Crossfade>
             {/* 보이는 원은 그대로, 손가락으로 누르는 자리만 44px (tap-y / after) → 카드 높이는 그대로 */}
             <div class="flex shrink-0 items-center gap-1">
               <LikeButton itunesId={item().itunesId} class="tap-y size-10" />

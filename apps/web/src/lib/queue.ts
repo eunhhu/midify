@@ -512,3 +512,10 @@ export function currentIndex(): number {
   const hint = player.index >= 0 ? player.index : q.cursorIndex
   return q.items[hint]?.trackId === id ? hint : q.items.findIndex((i) => i.trackId === id)
 }
+
+/** 큐에서 지금 곡 다음 곡 (반응형). 곡이 바뀔 때 그림이 바로 뜨게 아트를 미리 받아 두는 데 */
+export function nextItem() {
+  const q = queue()
+  const i = currentIndex()
+  return q && i >= 0 ? (q.items[i + 1] ?? null) : null
+}
