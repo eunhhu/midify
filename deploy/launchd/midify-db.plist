@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- midify 내장 Postgres (127.0.0.1:15432, 데이터: ~/work/midify/data/pg). 포트·비밀번호는 apps/server/.env.
-     deploy/mini.sh가 __HOME__을 바꿔 ~/Library/LaunchAgents에 넣는다. 로그인한 동안만 돈다 (사용자 에이전트) -->
+<!-- midify 내장 Postgres (데이터: ~/work/midify/data/pg). 포트·비밀번호는 apps/server/.env.
+     deploy/mini.sh가 __HOME__·__LABEL__을 바꿔 ~/Library/LaunchAgents에 넣는다. 로그인한 동안만 돈다 (사용자 에이전트) -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.qucord.midify-db</string>
+  <string>__LABEL__.midify-db</string>
   <key>ProgramArguments</key>
   <array>
     <string>/opt/homebrew/bin/bun</string>

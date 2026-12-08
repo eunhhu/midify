@@ -1,20 +1,23 @@
 #!/bin/sh
-# 맥 앱을 배포용으로 빌드해 dmg로 묶어 서버(mini)에 올린다 → 맥에서 첫 화면을 열면 'Mac 앱 받기' 버튼이 뜬다 (GET /api/download/mac).
+# 맥 앱을 배포용으로 빌드해 dmg로 묶어 서버에 올린다 → 맥에서 첫 화면을 열면 'Mac 앱 받기' 버튼이 뜬다 (GET /api/download/mac).
 # dmg를 열면 배경 그림 위에 midify와 응용 프로그램 폴더가 나란히 있고, 끌어다 놓으면 설치 끝.
 # 개발자 계정이 없어 ad-hoc 서명이다: 받은 사람은 처음 한 번 시스템 설정 › 개인정보 보호 및 보안 › '그래도 열기'.
 # 자동 업데이트: 빌드 번호(UTC 시각 yyyymmddHHMM)를 박고, 앱 묶음(midify-mac.aar)을 서명해 같이 올린다.
 #   이미 깔린 앱이 빌드 번호를 비교해 받아서 확인(sha256 + Ed25519 서명) 뒤 끌 때 바꿔 끼운다 (macos/Midify/Core/Updater.swift).
 #   서명 키: MIDIFY_UPDATE_KEY_FILE (기본 ~/.config/midify/update-signing.key, 처음 한 번 만든다. 이 맥 밖으로 내보내지 않는다)
-#   ./deploy/mac.sh            빌드 → dmg → data/downloads → mini(ssh mini)의 ~/work/midify/data/downloads
+#   ./deploy/mac.sh            빌드 → dmg → data/downloads → 서버(DEPLOY_HOST)의 ~/work/midify/data/downloads
 #   ./deploy/mac.sh --local    서버에 올리지 않고 이 컴퓨터의 data/downloads에만 (로컬 서버로 확인할 때)
-# 앱에 박히는 기본 서버 주소: MIDIFY_SERVER (기본 https://midify.qucord.com). 올릴 곳: DEPLOY_HOST (기본 mini)
+# 앱에 박히는 기본 서버 주소: MIDIFY_SERVER (https://…). 올릴 곳: DEPLOY_HOST (ssh 호스트, --local이면 필요 없음).
+#   둘 다 deploy/local.env에 적어 두면 매번 안 줘도 된다 (deploy/local.env.example)
 # 창 배치(아이콘 위치·배경)는 Finder에 AppleScript로 시킨다. 처음 한 번 '자동화' 허용을 물을 수 있고,
 # 거절하면 배치 없이 평범한 창으로 만든다 (설치는 똑같이 된다).
 set -eu
-SERVER=${MIDIFY_SERVER:-https://midify.qucord.com}
-HOST=${DEPLOY_HOST:-mini}
-KEY=${MIDIFY_UPDATE_KEY_FILE:-$HOME/.config/midify/update-signing.key}
 cd "$(dirname "$0")/.."
+if [ -f deploy/local.env ]; then . ./deploy/local.env; fi
+SERVER=${MIDIFY_SERVER:?'앱에 박을 서버 주소를 MIDIFY_SERVER로 (deploy/local.env.example 참고)'}
+HOST=${DEPLOY_HOST:-}
+[ "${1:-}" = "--local" ] || : "${HOST:?'올릴 서버(ssh 호스트)를 DEPLOY_HOST로 (--local이면 필요 없음)'}"
+KEY=${MIDIFY_UPDATE_KEY_FILE:-$HOME/.config/midify/update-signing.key}
 ROOT=$(pwd)
 OUT="$ROOT/data/downloads"
 DMG="$OUT/midify-mac.dmg"

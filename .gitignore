@@ -20,3 +20,9 @@ windows/src-tauri/gen/
 
 # Claude Code 개인 설정
 .claude/settings.local.json
+
+# 개인 메모 (운영 환경·확인 기록)
+*.local.md
+
+# 배포 스크립트의 내 환경 값 (deploy/local.env.example)
+deploy/local.env

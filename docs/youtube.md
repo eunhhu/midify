@@ -1,9 +1,9 @@
 # YouTube 음원 받기: 운영·유지보수
 
-midify는 처음 듣는 곡을 YouTube에서 받아 Pi에 HLS로 저장한다 (`apps/server/src/sources/youtube.ts`, youtubei.js).
+midify는 처음 듣는 곡을 YouTube에서 받아 서버에 HLS로 저장한다 (`apps/server/src/sources/youtube.ts`, youtubei.js).
 공식 API가 아니라 YouTube 앱인 척하는 방식이라 **YouTube가 막으면 막힌다.** 막혀도:
 
-- 이미 받은 곡은 Pi(`data/media`)에 있어 계속 재생된다. 곡 용량 상한(`MEDIA_MAX_GB`)을 안 걸어 두면 지워지지도 않는다
+- 이미 받은 곡은 서버(`data/media`)에 있어 계속 재생된다. 곡 용량 상한(`MEDIA_MAX_GB`, 기본 20GB)을 넘기 전엔 지워지지도 않는다
 - 검색·차트·앨범 정보는 Apple(iTunes) 데이터라 영향 없다. 단 설정 'YouTube 소스 사용'을 켠 사람의 검색에 섞이는 YouTube 결과는 빠진다 (iTunes 결과만 나온다. 6초 넘게 걸려도 그렇다: `apps/server/src/library/search.ts`)
 - 안 되는 건 **처음 듣는 곡을 새로 받는 것** 하나 (앱에선 그 곡이 '실패'로 뜬다)
 
@@ -13,16 +13,18 @@ midify는 처음 듣는 곡을 YouTube에서 받아 Pi에 HLS로 저장한다 (`
 
 ## 평소 (일주일에 한 번, 1분)
 
-1. 실패 기록 확인. 0이면 정상
+1. 서버 로그에서 실패 기록 확인. 0이면 정상 (서버에서, 저장소 폴더 기준)
 
    ```bash
-   ssh rpi 'journalctl --user-unit midify --since "-7 days" | grep -c "ingest.*failed"'
+   journalctl --user-unit midify --since "-7 days" | grep -c "ingest.*failed"   # 리눅스 (deploy/linux.sh, systemd)
+   grep -c "ingest.*failed" data/logs/midify.log                              # 맥 (deploy/mini.sh, launchd)
    ```
 
    0이 아니면 내용을 본다 (클라이언트별로 왜 실패했는지 한 줄에 나온다)
 
    ```bash
-   ssh rpi 'journalctl --user-unit midify --since "-7 days" | grep "ingest.*failed" | tail -5'
+   journalctl --user-unit midify --since "-7 days" | grep "ingest.*failed" | tail -5
+   grep "ingest.*failed" data/logs/midify.log | tail -5
    ```
 
    형식: `[ingest] track 123 attempt 3 failed: all clients failed — VISIONOS: … | ANDROID_VR: … | IOS: …`
@@ -38,15 +40,17 @@ midify는 처음 듣는 곡을 YouTube에서 받아 Pi에 HLS로 저장한다 (`
 |---|---|---|
 | `googlevideo 403 at …` (받다가 중간에 끊김) | 그 클라이언트에 PO 토큰(진짜 앱인지 확인하는 값)이 필요해짐 | 아래 ① 클라이언트 순서 → ② 라이브러리 업데이트 → ③ PO 토큰 |
 | `Failed to extract signature decipher algorithm`, `nFunction is not a function`, `No valid URL to decipher` | YouTube 플레이어 코드가 바뀌어 다운로드 주소 해독이 깨짐 | ② 라이브러리 업데이트. 수정판이 늦으면 옛 플레이어 버전 고정(`Innertube.create({ player_id: '…' })`, 코드 수정. 몇 주 못 간다) |
-| `LOGIN_REQUIRED`, `Sign in to confirm you're not a bot`, `/player … 403`, 구글 "Sorry…" 페이지 | IP가 로봇으로 찍힘 | Pi가 VPN을 타는지 확인, `INGEST_CONCURRENCY=1`로 줄이고 하루이틀 기다리기. 데이터센터·클라우드 IP로 옮기지 말 것 |
+| `LOGIN_REQUIRED`, `Sign in to confirm you're not a bot`, `/player … 403`, 구글 "Sorry…" 페이지 | IP가 로봇으로 찍힘 | 서버가 VPN을 타는지 확인, `INGEST_CONCURRENCY=1`로 줄이고 하루이틀 기다리기. 데이터센터·클라우드 IP로 옮기지 말 것 |
 | 검색 결과가 비거나 파서 경고가 쏟아짐 | 응답 형식이 바뀜 | ② 라이브러리 업데이트, 필요하면 `fromLockup`(검색 결과 읽기) 수정 |
 
 ### ① 클라이언트 순서만 바꾸기 (배포 없이)
 
-Pi의 설정에 시도 순서를 적고 서버만 다시 시작한다 (기본: `VISIONOS,ANDROID_VR,IOS`).
+서버의 `apps/server/.env`에 시도 순서를 적고 서버만 다시 시작한다 (기본: `VISIONOS,ANDROID_VR,IOS`).
 
 ```bash
-ssh rpi 'cd ~/work/midify/apps/server && echo "YT_CLIENTS=VISIONOS,TV,WEB_EMBEDDED,ANDROID_VR,IOS" >> .env && systemctl --user restart midify'
+echo "YT_CLIENTS=VISIONOS,TV,WEB_EMBEDDED,ANDROID_VR,IOS" >> apps/server/.env
+systemctl --user restart midify                                   # 리눅스
+launchctl kickstart -k gui/$(id -u)/<LABEL>.midify                 # 맥 (deploy/mini.sh의 MIDIFY_LABEL)
 ```
 
 youtubei.js 18.3.0이 아는 클라이언트: `IOS` `WEB` `MWEB` `ANDROID` `ANDROID_VR` `VISIONOS` `TV` `TV_SIMPLY` `TV_EMBEDDED` `WEB_EMBEDDED` `WEB_CREATOR` `YTMUSIC` `YTMUSIC_ANDROID` `YTSTUDIO_ANDROID` `YTKIDS`.
@@ -67,10 +71,10 @@ youtubei.js 18.3.0이 아는 클라이언트: `IOS` `WEB` `MWEB` `ANDROID` `ANDR
    ```
 
 2. 로컬 서버로 **처음 듣는 곡** 하나가 받아지는지 확인 (`bun run db`, `bun run dev:server`, `bun run dev:web` → 새 곡 재생)
-3. 배포. Pi는 잠금 파일 그대로 설치(`--frozen-lockfile`)하므로 로컬의 `bun.lock`이 함께 가야 한다 (커밋도)
+3. 배포. 배포 스크립트는 잠금 파일 그대로 설치(`--frozen-lockfile`)하므로 로컬의 `bun.lock`이 함께 가야 한다 (커밋도)
 
    ```bash
-   ./deploy/rpi.sh
+   ./deploy/mini.sh    # 또는 ./deploy/linux.sh
    ```
 
 4. 실패했던 곡은 앱의 재생 목록(큐)에서 그 곡을 누르거나 메뉴의 **다시 가져오기**
@@ -85,15 +89,15 @@ VISIONOS까지 막히고 라이브러리 수정이 늦어지면, [BgUtils](https
 
 - **yt-dlp로 갈아타기**: 2025-11부터 Python에 더해 Deno 같은 외부 JS 실행기가 필수 → 외부 프로그램 없이 돌린다는 원칙에 어긋난다
 - **유튜브 계정 쿠키로 로그인**: 그 계정이 정지될 수 있다
-- **클라우드·호스팅 서버로 이전**: 데이터센터 IP는 지금 가장 먼저 막힌다 (집 회선의 Pi가 유리하다)
+- **클라우드·호스팅 서버로 이전**: 데이터센터 IP는 지금 가장 먼저 막힌다 (집 회선이 유리하다)
 
 ---
 
-## 지금 상태 (2026-12-03 확인)
+## 확인 시점 상태 (2026-12-03)
 
 - youtubei.js **18.3.0** (나와 있는 최신, 2026-10-23). 그 뒤로 수정 릴리스 없음
 - 곡 전체를 받을 수 있는 클라이언트는 **VISIONOS 하나**. ANDROID_VR·IOS는 PO 토큰 없이 처음 ~1MB 이후 403
-- Pi: 최근 7일 112곡 받음, 실패 0. `YT_CLIENTS`·`MEDIA_MAX_GB` 미설정 (기본 순서, 자동 삭제 없음). 곡 348MB(곡당 ~3MB), 디스크 90GB 남음
+- 곡 하나는 ~3MB (AAC 128k)
 
 ## 지금까지 막히고 뚫린 기록
 

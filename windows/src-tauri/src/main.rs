@@ -94,7 +94,7 @@ fn main() {
                     .permission("allow-desktop-app"),
             )?;
 
-            // 메인 창이 없으면 할 수 있는 게 없다. 나머지는 하나가 안 돼도 로그만 남기고 계속 (친구 PC에서 원인을 보려고)
+            // 메인 창이 없으면 할 수 있는 게 없다. 나머지는 하나가 안 돼도 로그만 남기고 계속 (실제 PC에서 원인을 보려고)
             let main = shell::create(&handle, prefs.native_media).inspect_err(|e| log!("setup: 메인 창 실패 {e}"))?;
             if let Err(e) = flyout::create(&handle, prefs.native_media) {
                 log!("setup: 미니 플레이어 창 실패 {e}");

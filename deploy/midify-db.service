@@ -1,4 +1,4 @@
-# midify 내장 Postgres (127.0.0.1:15432, 데이터: ~/work/midify/data/pg). 포트·비밀번호는 apps/server/.env
+# midify 내장 Postgres (데이터: ~/work/midify/data/pg). 포트·비밀번호는 apps/server/.env
 [Unit]
 Description=midify Postgres (embedded)
 After=network.target

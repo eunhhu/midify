@@ -126,8 +126,8 @@ struct LoginView: View {
             Spacer()
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 HStack(spacing: 6) {
-                    Mono("Seoul").foregroundStyle(Brand.cream.opacity(0.55))
-                    Mono(Self.seoul.string(from: ctx.date)).foregroundStyle(Brand.cream.opacity(0.85))
+                    Mono(Self.city).foregroundStyle(Brand.cream.opacity(0.55))
+                    Mono(Self.clock.string(from: ctx.date)).foregroundStyle(Brand.cream.opacity(0.85))
                 }
             }
         }
@@ -135,10 +135,11 @@ struct LoginView: View {
         .padding(.leading, 56)
     }
 
-    private static let seoul: DateFormatter = {
+    /// 오른쪽 위 시계: 이 맥의 시간대와 그 도시 이름 ('Asia/Seoul' → 'Seoul')
+    private static let city = TimeZone.current.identifier.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? "Local"
+    private static let clock: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_GB")
-        f.timeZone = TimeZone(identifier: "Asia/Seoul")
         f.dateFormat = "HH:mm"
         return f
     }()

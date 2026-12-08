@@ -13,14 +13,15 @@ import { fetchDesktopApp, fmtMB, WINDOWS_HOWTO, type DesktopApp } from '../lib/p
 import './landing.css'
 
 const INTRO_KEY = 'midify.introSeen'
-/** 쓰고 싶은 사람은 메일로 계정을 요청한다 (가입 없음) */
-const CONTACT = 'midify@qucord.com'
+/** 쓰고 싶은 사람은 메일로 계정을 요청한다 (가입 없음). 주소는 빌드할 때 VITE_CONTACT_EMAIL (deploy/mini.sh가 MIDIFY_CONTACT로 넘긴다). 없으면 관리자에게 받으라고만 */
+const CONTACT = (import.meta.env.VITE_CONTACT_EMAIL ?? '').trim()
 const CONTACT_HREF = `mailto:${CONTACT}?subject=${encodeURIComponent('midify 초대 요청')}`
 /** 아래 흐르는 띠. 영어만: 한글은 Instrument Serif에 글자가 없어 다른 글꼴로 섞여 보인다 */
 const MOODS = ['late-night drive', '2 a.m.', 'on repeat', 'rainy window', 'after hours', 'morning commute', 'side A', 'listen together', 'slow dance', 'river walk', 'sunday afternoon']
 
-const seoulTime = () =>
-  new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date())
+/** 오른쪽 위 시계: 보는 사람의 시간대와 그 도시 이름 ('Asia/Seoul' → 'Seoul') */
+const CITY = (Intl.DateTimeFormat().resolvedOptions().timeZone ?? '').split('/').pop()?.replace(/_/g, ' ') || 'Local'
+const localTime = () => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date())
 
 function firstVisit() {
   try {
@@ -38,7 +39,7 @@ function LoginPage(props: { notice?: string }) {
   const [busy, setBusy] = createSignal(false)
   const [shake, setShake] = createSignal(false)
   const [leaving, setLeaving] = createSignal(false)
-  const [clock, setClock] = createSignal(seoulTime())
+  const [clock, setClock] = createSignal(localTime())
   const [desktop, setDesktop] = createSignal<(DesktopApp & { os: 'mac' | 'windows' }) | null>(null)
   const play = firstVisit()
   let root!: HTMLDivElement
@@ -48,7 +49,7 @@ function LoginPage(props: { notice?: string }) {
 
   onMount(() => {
     dot = root.querySelector('.wordmark .brand-dot')
-    const t = setInterval(() => setClock(seoulTime()), 15_000)
+    const t = setInterval(() => setClock(localTime()), 15_000)
     onCleanup(() => clearInterval(t))
 
     // 마우스를 따라 빛과 판이 살짝 움직인다 (터치 기기는 없음)
@@ -150,7 +151,7 @@ function LoginPage(props: { notice?: string }) {
             Private listening club
           </span>
           <span class="mono text-cream/55">
-            Seoul <span class="tabular text-cream/85">{clock()}</span>
+            {CITY} <span class="tabular text-cream/85">{clock()}</span>
           </span>
         </header>
 
@@ -238,11 +239,13 @@ function LoginPage(props: { notice?: string }) {
                 </span>
               </button>
               <p class="mt-4 text-[12.5px] leading-relaxed text-cream/50">
-                쓰고 싶다면{' '}
-                <a href={CONTACT_HREF} class="mail">
-                  {CONTACT}
-                </a>
-                으로 메일 주세요. 계정을 만들어 드려요.
+                <Show when={CONTACT} fallback="계정은 이 서버의 관리자에게 받아 주세요.">
+                  쓰고 싶다면{' '}
+                  <a href={CONTACT_HREF} class="mail">
+                    {CONTACT}
+                  </a>
+                  으로 메일 주세요. 계정을 만들어 드려요.
+                </Show>
               </p>
             </form>
 

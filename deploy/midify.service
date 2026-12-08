@@ -1,4 +1,4 @@
-# midify 서버 (127.0.0.1:18780 ← cloudflared midify.qucord.com). 설정은 apps/server/.env
+# midify 서버 (127.0.0.1의 apps/server/.env PORT ← cloudflared). 설정은 apps/server/.env
 [Unit]
 Description=midify server
 Wants=midify-db.service network-online.target

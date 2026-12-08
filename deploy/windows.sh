@@ -1,13 +1,14 @@
 #!/bin/sh
-# Windows 앱을 이 맥에서 교차 빌드해(cargo-xwin + NSIS) 설치 파일을 서버(mini)에 올린다 → Windows에서 첫 화면을 열면 'Windows 앱 받기' (GET /api/download/windows).
+# Windows 앱을 이 맥에서 교차 빌드해(cargo-xwin + NSIS) 설치 파일을 서버에 올린다 → Windows에서 첫 화면을 열면 'Windows 앱 받기' (GET /api/download/windows).
 # 코드 서명 인증서가 없어 서명 안 된 설치 파일이다: 받은 사람은 처음 한 번 SmartScreen 'Windows의 PC 보호' › '추가 정보' › '실행'.
 # 사용자 단위 설치(%LOCALAPPDATA%\midify)라 관리자 권한은 필요 없다. WebView2가 없는 PC면 설치 중에 받아 깐다.
 # 자동 업데이트: 빌드 번호(UTC 시각 yyyymmddHHMM)를 박고, 설치 파일의 sha256을 맥 앱과 같은 키로 서명해(sign-windows) 같이 올린다.
 #   깔린 앱이 빌드 번호를 비교해 받아서 확인(sha256 + Ed25519 서명) 뒤 끌 때 조용히 설치한다 (windows/src-tauri/src/updater.rs).
 #   서명 키: MIDIFY_UPDATE_KEY_FILE (기본 ~/.config/midify/update-signing.key, 맥 앱과 같은 키. 이 맥 밖으로 내보내지 않는다)
-#   ./deploy/windows.sh            빌드 → data/downloads → mini(ssh mini)의 ~/work/midify/data/downloads
+#   ./deploy/windows.sh            빌드 → data/downloads → 서버(DEPLOY_HOST)의 ~/work/midify/data/downloads
 #   ./deploy/windows.sh --local    서버에 올리지 않고 이 컴퓨터의 data/downloads에만
-# 앱에 박히는 서버 주소: MIDIFY_SERVER (기본 https://midify.qucord.com). 올릴 곳: DEPLOY_HOST (기본 mini)
+# 앱에 박히는 서버 주소: MIDIFY_SERVER (https://…). 올릴 곳: DEPLOY_HOST (ssh 호스트, --local이면 필요 없음).
+#   둘 다 deploy/local.env에 적어 두면 매번 안 줘도 된다 (deploy/local.env.example)
 # 버전 글자는 windows/src-tauri/tauri.conf.json의 version (업데이트 판단은 빌드 번호로 한다).
 #   친구들이 보는 '새 버전 v…' 글자가 달라 보이게, 올릴 때마다 version도 올려 둔다 (같은 버전 위에 설치하는 것도 된다)
 #
@@ -16,11 +17,13 @@
 #   rustup target add x86_64-pc-windows-msvc
 #   cargo install --locked cargo-xwin        (처음 빌드할 때 MSVC CRT·Windows SDK를 받아 ~/Library/Caches/cargo-xwin에 둔다)
 set -eu
-SERVER=${MIDIFY_SERVER:-https://midify.qucord.com}
-HOST=${DEPLOY_HOST:-mini}
+cd "$(dirname "$0")/.."
+if [ -f deploy/local.env ]; then . ./deploy/local.env; fi
+SERVER=${MIDIFY_SERVER:?'앱에 박을 서버 주소를 MIDIFY_SERVER로 (deploy/local.env.example 참고)'}
+HOST=${DEPLOY_HOST:-}
+[ "${1:-}" = "--local" ] || : "${HOST:?'올릴 서버(ssh 호스트)를 DEPLOY_HOST로 (--local이면 필요 없음)'}"
 KEY=${MIDIFY_UPDATE_KEY_FILE:-$HOME/.config/midify/update-signing.key}
 TARGET=x86_64-pc-windows-msvc
-cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 OUT="$ROOT/data/downloads"
 EXE="$OUT/midify-windows-setup.exe"

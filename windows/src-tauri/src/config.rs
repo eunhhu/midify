@@ -6,10 +6,10 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-/// 앱에 박히는 기본 서버 (배포: https://midify.qucord.com). 개발·점검 땐 실행 환경의 MIDIFY_SERVER가 이긴다
+/// 앱에 박히는 기본 서버 (배포 빌드는 deploy/windows.sh가 MIDIFY_SERVER로 넘긴다. 없으면 로컬 개발 서버). 개발·점검 땐 실행 환경의 MIDIFY_SERVER가 이긴다
 const DEFAULT_SERVER: &str = match option_env!("MIDIFY_SERVER") {
     Some(s) => s,
-    None => "https://midify.qucord.com",
+    None => "http://127.0.0.1:3000",
 };
 
 /// 늘 커지는 빌드 번호 (UTC yyyymmddHHMM, 맥과 같은 방식). 개발 빌드는 0
@@ -26,7 +26,7 @@ pub fn version(app: &AppHandle) -> String {
     app.package_info().version.to_string()
 }
 
-/// 서버 주소 (끝 / 없이). 'https://midify.qucord.com'
+/// 서버 주소 (끝 / 없이). 'https://music.example.com'
 pub fn server() -> &'static str {
     static SERVER: OnceLock<String> = OnceLock::new();
     SERVER.get_or_init(|| {

@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- midify 전용 cloudflared 터널 (midify-mini: midify.qucord.com → 127.0.0.1:18780).
-     설정·인증 파일은 mini의 ~/work/midify/data/cloudflared/ (저장소에 없음, README '배포' 참고).
-     deploy/mini.sh가 __HOME__을 바꿔 ~/Library/LaunchAgents에 넣는다. 로그인한 동안만 돈다 (사용자 에이전트) -->
+<!-- midify 전용 cloudflared 터널 (내 도메인 → 127.0.0.1의 서버 포트).
+     설정·인증 파일은 서버의 ~/work/midify/data/cloudflared/config.yml (저장소에 없음). 없으면 deploy/mini.sh가 터널은 건너뛴다.
+     deploy/mini.sh가 __HOME__·__LABEL__을 바꿔 ~/Library/LaunchAgents에 넣는다. 로그인한 동안만 돈다 (사용자 에이전트) -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.qucord.midify-tunnel</string>
+  <string>__LABEL__.midify-tunnel</string>
   <key>ProgramArguments</key>
   <array>
     <string>/opt/homebrew/bin/cloudflared</string>

@@ -1,5 +1,5 @@
 //! 진단 로그: %LOCALAPPDATA%\dev.midify.windows\logs\midify.log (1MB를 넘으면 midify.old.log로 한 번 밀어 둔다).
-//! 친구 PC에서 확인할 때 이 파일을 받아 본다 (트레이 › 문제 해결 › 로그 폴더 열기).
+//! 실제 Windows PC에서 확인할 때 이 파일을 본다 (트레이 › 문제 해결 › 로그 폴더 열기).
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
