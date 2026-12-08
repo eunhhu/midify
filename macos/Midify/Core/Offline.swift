@@ -287,6 +287,8 @@ final class OfflineStore {
         let rev: Int
         let bytes: Int
         let savedAt: Date
+        /// 음량 평준화 (서버 loudnessDb). 예전에 저장한 곡엔 없다 → 음원 버전을 확인할 때 채운다
+        var loudnessDb: Double? = nil
 
         var track: Track {
             Track(trackId: trackId, itunesId: itunesId, source: source, title: title, artist: artist, album: album, durationMs: durationMs,
@@ -295,7 +297,7 @@ final class OfflineStore {
 
         func item(_ i: Int) -> QueueItem {
             QueueItem(index: i, trackId: trackId, itunesId: itunesId, source: source, title: title, artist: artist, album: album,
-                      artworkUrl: artworkUrl, durationMs: durationMs, status: "ready", error: nil)
+                      artworkUrl: artworkUrl, durationMs: durationMs, status: "ready", error: nil, rev: rev, loudnessDb: loudnessDb)
         }
     }
 
@@ -666,7 +668,13 @@ final class OfflineStore {
             let part = Array(ids[start..<min(start + 50, ids.count)])
             guard let infos = try? await APIClient.current.offlineTracks(part, ingest: false), uid == u else { return }
             for t in infos where t.status == "ready" {
-                if let s = index.tracks[t.itunesId], s.rev != t.rev { guard await download(t, user: u) else { return } }
+                guard var s = index.tracks[t.itunesId] else { continue }
+                if s.rev != t.rev {
+                    guard await download(t, user: u) else { return }
+                } else if s.loudnessDb == nil, let l = t.loudnessDb {
+                    s.loudnessDb = l // 평준화 값이 생기기 전에 저장한 곡
+                    index.tracks[t.itunesId] = s
+                }
             }
         }
         index.revAt = .now
@@ -715,7 +723,7 @@ final class OfflineStore {
         }
         index.tracks[t.itunesId] = Saved(itunesId: t.itunesId, trackId: t.trackId, source: t.source, title: t.title, artist: t.artist,
                                          album: t.album, artworkUrl: t.artworkUrl, durationMs: secs.map { Int($0 * 1000) } ?? t.durationMs,
-                                         rev: got.rev ?? t.rev, bytes: size, savedAt: .now)
+                                         rev: got.rev ?? t.rev, bytes: size, savedAt: .now, loudnessDb: t.loudnessDb)
         index.failed[t.itunesId] = nil
         save()
         await saveArt(t.artworkUrl)

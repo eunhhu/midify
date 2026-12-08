@@ -41,17 +41,39 @@ export async function offlineTracks(keys: number[], ingest: boolean): Promise<Of
   })
 }
 
+type OfflineFile = { bytes: Uint8Array<ArrayBuffer>; rev: number }
+
+/**
+ * 최근에 만든 파일 몇 개를 들고 있는다 (곡당 3~5MB). 맥 앱은 곡을 이 파일로 스트리밍해서
+ * 한 곡에 바이트 범위 요청이 여러 번 온다: 요청마다 조각을 다시 읽어 붙이지 않게
+ */
+const BUILT_MAX = 8
+const built = new Map<number, OfflineFile>()
+
 /** 받아 둔 HLS 조각을 이어 m4a 하나로. 아직 없으면(준비 전·캐시 정리로 지워짐) null */
-export async function offlineFile(trackId: number): Promise<{ bytes: Uint8Array<ArrayBuffer>; rev: number } | null> {
+export async function offlineFile(trackId: number): Promise<OfflineFile | null> {
   const [asset] = await db.select({ status: assets.status, rev: assets.rev }).from(assets).where(eq(assets.trackId, trackId))
   if (asset?.status !== 'ready') return null
+  const hit = built.get(trackId)
+  if (hit?.rev === asset.rev) {
+    built.delete(trackId) // 가장 최근 것으로
+    built.set(trackId, hit)
+    return hit
+  }
   const pl = await readTrackPlaylist(trackId)
   if (!pl) return null
   const dir = trackDir(trackId)
   try {
     const init = await Bun.file(join(dir, pl.init)).bytes()
     const segments = await Promise.all(pl.segments.map((s) => Bun.file(join(dir, s.uri)).bytes()))
-    return { bytes: toM4a(init, segments), rev: asset.rev }
+    const f = { bytes: toM4a(init, segments), rev: asset.rev }
+    built.delete(trackId)
+    built.set(trackId, f)
+    for (const old of built.keys()) {
+      if (built.size <= BUILT_MAX) break
+      built.delete(old)
+    }
+    return f
   } catch (e) {
     // 읽는 사이 캐시 정리로 지워짐 → 다시 준비부터
     if ((e as { code?: string }).code === 'ENOENT') return null

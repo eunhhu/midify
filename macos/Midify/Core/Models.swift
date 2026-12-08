@@ -86,6 +86,10 @@ struct QueueItem: Codable, Equatable, Identifiable, Sendable {
     let durationMs: Int?
     let status: String
     let error: String?
+    /// 음원 버전 (서버가 다시 받을 때마다 +1). 곡 앞뒤 무음 길이를 이 버전마다 기억한다 (Core/Silence.swift)
+    var rev: Int? = nil
+    /// 음량 평준화: YouTube 라우드니스 (dB, -14 LUFS 기준. +7이면 기준보다 7dB 큼). nil = 모름 (Core/Sound.swift)
+    var loudnessDb: Double? = nil
 
     var id: Int { index }
     var isYoutube: Bool { source == "youtube" || itunesId < 0 }
@@ -128,6 +132,20 @@ extension QueueState {
                           playlistUrl: "local:\(version):\(qi)", cursorIndex: qi, cursorSec: sec, shuffle: shuffle)
     }
 
+    /// 서버 큐의 qi 곡 한 칸 (소리 처리를 하려고 곡 파일로 틀 때: AVPlayer는 HLS엔 탭을 못 끼운다).
+    /// 주소 = 그 곡의 m4a (서버가 바이트 범위로 내준다). 길이는 서버 스트림의 실제 길이가 있으면 그걸로
+    func trackWindow(on qi: Int) -> QueueState {
+        guard let it = items[safe: qi] else { return self }
+        let dur = timeline.first { $0.index == qi }?.duration ?? it.seconds
+        return QueueState(id: id, version: version, items: items,
+                          timeline: [TimelineEntry(index: qi, trackId: it.trackId, start: 0, duration: dur)],
+                          streamStart: qi, playableCount: playableCount, totalDuration: totalDuration,
+                          playlistUrl: "/api/offline/tracks/\(it.trackId)/file?r=\(it.rev ?? 0)", cursorIndex: qi, cursorSec: 0, shuffle: shuffle)
+    }
+
+    /// 곡 파일 한 칸 (서버 곡을 곡 파일로 듣는 중)
+    var isTrackWindow: Bool { !isLocal && playlistUrl?.hasPrefix("/api/offline/tracks/") == true }
+
     /// 이어 듣기 자리만 바꾼 사본 (디스크에 적는 마지막 큐)
     func with(cursor: Int, sec: Double) -> QueueState {
         QueueState(id: id, version: version, items: items, timeline: timeline, streamStart: streamStart, playableCount: playableCount,
@@ -142,7 +160,7 @@ extension QueueItem {
     /// 다른 자리의 같은 곡
     func at(_ i: Int) -> QueueItem {
         QueueItem(index: i, trackId: trackId, itunesId: itunesId, source: source, title: title, artist: artist, album: album,
-                  artworkUrl: artworkUrl, durationMs: durationMs, status: status, error: error)
+                  artworkUrl: artworkUrl, durationMs: durationMs, status: status, error: error, rev: rev, loudnessDb: loudnessDb)
     }
 }
 

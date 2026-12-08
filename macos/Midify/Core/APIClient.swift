@@ -399,6 +399,26 @@ struct APIClient: Sendable {
         try await call("POST", "/api/offline/tracks", OfflineAsk(itunesIds: itunesIds, ingest: ingest))
     }
 
+    /// 로그인이 필요한 파일 그대로 (HLS 플레이리스트·조각: 곡 앞뒤 무음 재기, Core/Silence.swift)
+    func bytes(_ path: String) async throws -> Data {
+        let (data, resp) = try await URLSession.shared.data(for: try request(path))
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+            throw APIError(status: (resp as? HTTPURLResponse)?.statusCode ?? 0, message: "파일을 받지 못했어요")
+        }
+        return data
+    }
+
+    /// 바이트 범위 요청(앞 2바이트)에 서버가 답한 상태 코드: 206 = 범위를 안다 · 200 = 모르는 예전 서버. 못 닿으면 nil.
+    /// 응답 머리만 보고 끊는다 (200이면 몸통이 곡 전체라서)
+    func rangeStatus(_ path: String) async -> Int? {
+        guard var r = try? request(path) else { return nil }
+        r.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+        r.timeoutInterval = 15
+        guard let (bytes, resp) = try? await URLSession.shared.bytes(for: r) else { return nil }
+        bytes.task.cancel()
+        return (resp as? HTTPURLResponse)?.statusCode
+    }
+
     /// 곡 파일(m4a 하나)을 임시 파일로 받는다. 준비 전(404)·게이트웨이 오류 페이지는 곡으로 남기지 않게 상태·형식을 확인한다
     func downloadOffline(_ trackId: Int) async throws -> (file: URL, rev: Int?) {
         var r = try request("/api/offline/tracks/\(trackId)/file")
@@ -433,4 +453,5 @@ struct OfflineTrack: Decodable, Sendable {
     let status: String
     let rev: Int
     let error: String?
+    var loudnessDb: Double? = nil
 }

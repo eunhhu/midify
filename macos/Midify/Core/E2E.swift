@@ -11,6 +11,7 @@ import MediaPlayer
 ///           shuffle:on|off · repeat:off|all|one · autoplay:on|off · youtube:on|off(YouTube 소스 사용) · waitnext:초(지금 곡이 바뀔 때까지)
 ///     화면: nav:home|search|trending|library|liked|settings|queue|now|playlist:ID · panel:queue|lyrics|none · shot:이름
 ///     동작: search:검색어 · playresult:N(검색 결과 N번째) · playall:N(검색 결과 전체를 큐로, N번째부터) · playids:iTunesID;iTunesID… · like · mkpl:이름(지금 곡으로) · addpl:이름 · playpl:이름 · next+:N(검색 결과 N번째를 다음에)
+///           sound:normalize|gapless=on|off · sound:crossfade=초 · sound:eq=프리셋 · tapgain:초(지금 덱 탭이 바꾼 소리 크기 dB)
 ///           qmove:from;to(큐 인덱스) · rmq:N(큐에서 빼기) · clearq · undo(편집 › 실행 취소) · undotoast(알림의 되돌리기) · volume:0~1 · mute
 ///           artistof:N · albumof:N(지금 큐 N번째 곡의 아티스트·앨범 화면) · plmove:이름;from;to · rmpl:이름;N
 ///           artist:ID · album:ID(그 화면으로) · back · scroll:Y(본문 세로) · shelf:제목;X(선반 가로) · expand(아티스트 '모두 보기')
@@ -121,6 +122,34 @@ enum E2E {
             if let a = s.toasts.last(where: { $0.action != nil })?.action { a.run() } else { emit(["undotoast": "none"]) }
         case "volume": e.setVolume(num)
         case "mute": e.toggleMute()
+        case "sound":
+            // sound:normalize=on · gapless=off · crossfade=5 · eq=bass (설치본 설정엔 안 남는다)
+            let kv = arg.split(separator: "=", maxSplits: 1).map(String.init)
+            let snd = SoundStore.shared
+            switch (kv.first ?? "", kv.count > 1 ? kv[1] : "") {
+            case ("normalize", let v): snd.setNormalize(v == "on")
+            case ("gapless", let v): snd.setGapless(v == "on")
+            case ("crossfade", let v): snd.setCrossfade(Int(v) ?? 0)
+            case ("eq", let v): snd.setEqPreset(v)
+            default: emit(["soundUnknown": arg])
+            }
+            emit(["sound": arg, "trackPlayback": snd.settings.needsTrackPlayback])
+        case "meters": emit(["meters": e.meterDebug])
+        case "settingsscroll":
+            // 설정 창 본문을 Y pt만큼 내린다 (소리 섹션 찍기)
+            let main = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" })
+            if let w = NSApp.orderedWindows.first(where: { $0.isVisible && $0 !== main && $0.frame.width > 300 }), let root = w.contentView,
+               let sv = allSubviews(root).compactMap({ $0 as? NSScrollView }).max(by: { $0.frame.height < $1.frame.height }) {
+                sv.contentView.scroll(to: NSPoint(x: 0, y: num))
+                sv.reflectScrolledClipView(sv.contentView)
+            } else { emit(["settingsscroll": "noScrollView"]) }
+        case "windows":
+            emit(["windows": NSApp.windows.map { "\($0.title)|\($0.identifier?.rawValue ?? "-")|\(Int($0.frame.width))x\(Int($0.frame.height))|\($0.isVisible ? "visible" : "hidden")" }])
+        case "tapgain":
+            // 지금 덱 탭이 바꾼 소리 크기 (num초 동안 잰다)
+            _ = e.takeTapGainDb()
+            try? await Task.sleep(for: .seconds(max(num, 1)))
+            emit(["tapGainDb": e.takeTapGainDb().map { (($0 * 100).rounded() / 100) } as Any])
         case "artistof":
             if let it = e.latest?.items[safe: Int(num)] { await s.openArtist(it.itunesId) }
         case "albumof":
@@ -248,8 +277,14 @@ enum E2E {
     }
 
     /// 창 내용을 PNG로 (화면 녹화 권한 없이)
+    private static func allSubviews(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(allSubviews) }
+
     private static func shot(_ name: String) {
-        guard let win = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 600 && !($0 is IslandPanel) }),
+        // shot:settings-이름 = 설정 창 (nav:settings로 연 뒤: 맨 앞 창)
+        let settings = name.hasPrefix("settings")
+        let main = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 600 && !($0 is IslandPanel) })
+        let front = NSApp.orderedWindows.first(where: { $0.isVisible && $0.contentView != nil && !($0 is IslandPanel) && $0 !== main })
+        guard let win = settings ? front : main,
               let view = win.contentView
         else { return emit(["shotFailed": name]) }
         capture(view, name)
@@ -286,6 +321,8 @@ enum E2E {
             "pending": e.switchPending,
             "pos": (e.position * 10).rounded() / 10,
             "dur": (e.duration * 10).rounded() / 10,
+            "deckVolume": (Double(e.deckVolume) * 1000).rounded() / 1000, // 사용자 음량 × 평준화
+            "transport": e.transport,
             "playing": e.isPlaying,
             "waiting": e.waiting,
             "stream": e.loaded?.playlistUrl ?? NSNull(),

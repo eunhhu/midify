@@ -87,6 +87,8 @@ struct SettingsView: View {
                 }
             }
 
+            SoundSettingsSection()
+
             Section("검색") {
                 Toggle(isOn: Binding(get: { store.youtubeSource }, set: { v in Task { await store.setYoutubeSource(v) } })) {
                     Text("YouTube 소스 사용")

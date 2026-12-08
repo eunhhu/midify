@@ -4,6 +4,22 @@ import Combine
 import MediaPlayer
 import Observation
 
+/// 재생기 하나 = AVPlayer + 소리 처리 탭 (Core/AudioTap.swift). 엔진은 둘을 두고, 곡 파일로 틀 땐 번갈아 써서 곡 사이를 잇는다
+@MainActor
+final class Deck {
+    let player = AVPlayer()
+    let fx = DeckFx()
+    /// 이 덱에 걸린 곡 (평준화 게인). 큐 HLS 스트림이면 지금 들리는 곡
+    var item: QueueItem?
+    /// 사용자 음량 × 평준화 (자동 점검에선 실제 음량은 0)
+    var volume: Float = 1
+
+    init() {
+        player.automaticallyWaitsToMinimizeStalling = true
+        fx.setMeter(E2E.enabled)
+    }
+}
+
 /// 웹 엔진(apps/web/src/player/engine.ts)과 같은 모델:
 /// - 큐 = HLS 스트림 하나(커서 곡을 포함하는 준비된 구간), 다음/이전 곡 = 스트림 안 seek, 곡 정보 = timeline으로 판정.
 /// - `pos`는 스트림(timeline) 안 위치, 큐 인덱스는 `timeline[pos].index`. 둘은 다를 수 있다.
@@ -11,6 +27,9 @@ import Observation
 /// - 큐가 바뀌면(셔플·다음에 재생·빼기·새로 준비된 곡) 지금 곡은 끊지 않고, 그 곡이 끝나는 순간 새 큐의 다음 곡으로 갈아탄다.
 ///   멈춰 있거나 지금 곡이 큐에서 빠졌을 때만 바로 다시 부른다.
 /// - 반복(끔·전체·한 곡)은 사용자 설정이고 여기서 실행한다. 셔플은 서버가 큐 순서로 처리한다.
+/// - 소리 처리(이퀄라이저 · 곡 사이 공백 없애기 · 크로스페이드, Core/Sound.swift)를 켜면 큐 스트림 대신 곡 파일을 한 곡씩 튼다 (`trackWindow`):
+///   AVPlayer는 HLS엔 탭을 끼울 수 없어서. 곡 사이는 다음 곡을 다른 덱에 미리 걸어 두고 정확한 시각에 이어 튼다 (아래 '곡 넘김').
+///   평준화만 켰으면 큐 스트림 그대로 (덱 음량, 곡 경계마다)
 @MainActor
 @Observable
 final class PlayerEngine {
@@ -86,10 +105,25 @@ final class PlayerEngine {
     }
 
     private func applyVolume() {
-        player.volume = Float(volume)
-        player.isMuted = muted || E2E.enabled // 자동 점검은 소리 없이
+        for d in decks { applyDeckVolume(d) }
         // 자동 점검은 저장하지 않는다 (같은 앱 설정을 쓰는 설치본의 음량을 바꾸지 않게)
         if !E2E.enabled { UserDefaults.standard.set(["level": volume, "muted": muted], forKey: Self.volumeKey) }
+    }
+
+    /// 덱 음량 = 사용자 음량 × 그 덱 곡의 평준화 게인
+    private func applyDeckVolume(_ d: Deck) {
+        let norm = SoundStore.shared.settings.normalize ? Sound.dbToGain(Sound.normGainDb(d.item?.loudnessDb)) : 1
+        d.volume = Float(volume * norm)
+        // 자동 점검은 소리 없이: 음소거(isMuted)가 아니라 음량 0으로. 음소거한 AVPlayer는 몇 초 뒤 디코딩을 멈춰서
+        // 탭에 0만 온다 (2026-12 확인) → 소리를 잴 수 없다
+        d.player.volume = E2E.enabled ? 0 : d.volume
+        d.player.isMuted = muted && !E2E.enabled
+    }
+
+    private func setDeckItem(_ d: Deck, _ item: QueueItem?) {
+        guard d.item != item else { return }
+        d.item = item
+        applyDeckVolume(d)
     }
     var hasItem: Bool { shownItem != nil }
 
@@ -107,7 +141,13 @@ final class PlayerEngine {
     /// 곡이 이만큼 남았을 때 다음 곡(새 큐 순서)으로 갈아탄다 / 한 곡 반복이면 처음으로. tickInterval보다 길어야 경계를 넘기 전에 잡힌다
     private static let switchLead = 0.35
 
-    @ObservationIgnored private let player = AVPlayer()
+    @ObservationIgnored private let decks = [Deck(), Deck()]
+    @ObservationIgnored private var activeDeck = 0
+    /// 지금 재생기 (엔진·화면·제어 센터가 보는 것)
+    private var deck: Deck { decks[activeDeck] }
+    /// 다음 곡을 미리 거는 재생기 (곡 넘김) · 앞 곡의 꼬리를 마저 트는 재생기
+    private var otherDeck: Deck { decks[1 - activeDeck] }
+    private var player: AVPlayer { deck.player }
     @ObservationIgnored private var wantPlay = false
     /// 재생을 원하는데 곡이 아직 준비 안 됨: 준비되면 이 큐 인덱스부터 시작
     @ObservationIgnored private var waitingFor: Int?
@@ -136,7 +176,14 @@ final class PlayerEngine {
     @ObservationIgnored private var extendingAtEnd = false
     /// 다음 곡을 눌러 추천곡을 받는 사이 지금 곡이 끝남: 받아 와서 붙은 게 없으면 멈춘다
     @ObservationIgnored private var endedWhileExtending = false
-    @ObservationIgnored private var statusWatch: AnyCancellable?
+    @ObservationIgnored private var statusWatches: [AnyCancellable] = []
+    /// 곡 파일을 못 열어 큐 스트림으로 듣는 중. 서버가 바이트 범위를 모르거나 연달아 실패하면 이번 실행(사용자) 내내
+    @ObservationIgnored private var trackFilesUnavailable = false
+    /// 곡 파일을 연달아 못 연 횟수 (열리면 0), 마지막으로 못 연 곡: 그 곡에선 곡 파일로 돌아가지 않는다 (같은 곡에서 실패 → 되돌아감을 되풀이하지 않게)
+    @ObservationIgnored private var trackFileFailures = 0
+    @ObservationIgnored private var trackFileFailedId: Int?
+    /// 큐 HLS 스트림의 곡 경계마다 평준화 게인을 바꾼다 (그 순간에)
+    @ObservationIgnored private var boundaryWatch: (player: AVPlayer, token: Any)?
 
     // MARK: 오프라인 듣기 (Core/Offline.swift)
     /// 서버에 못 닿음: 큐를 이 기기에 저장한 곡만으로 (기기 큐 = QueueState.isLocal)
@@ -159,22 +206,42 @@ final class PlayerEngine {
     @ObservationIgnored private var lastSavedServer: QueueState?
 
     init() {
-        player.automaticallyWaitsToMinimizeStalling = true
+        let sound = SoundStore.shared
+        for d in decks { d.fx.setGains(sound.settings.eq.gains) }
         applyVolume()
-        _ = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: Self.tickInterval, preferredTimescale: 600), queue: .main
-        ) { [weak self] time in
-            MainActor.assumeIsolated { self?.tick(time.seconds) }
+        // 시각·상태는 지금 덱 것만 (다른 덱은 다음 곡을 미리 걸어 두거나 앞 곡 꼬리를 트는 중)
+        for d in decks {
+            let p = d.player
+            _ = p.addPeriodicTimeObserver(
+                forInterval: CMTime(seconds: Self.tickInterval, preferredTimescale: 600), queue: .main
+            ) { [weak self, weak p] time in
+                MainActor.assumeIsolated {
+                    guard let self, p === self.player else { return }
+                    self.tick(time.seconds)
+                }
+            }
+            // 재생/버퍼링 상태가 바뀔 때마다 (메인 큐로 받아서 메인 액터에서 처리)
+            statusWatches.append(p.publisher(for: \.timeControlStatus)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self, weak p] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, p === self.player else { return }
+                        self.refreshPlaybackState()
+                        self.activeStatusChanged()
+                    }
+                })
         }
         NotificationCenter.default.addObserver(
             forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.onEnded() }
+        ) { [weak self] note in
+            // 지금 덱의 곡이 끝났을 때만 (다른 덱 = 앞 곡 꼬리·미리 걸어 둔 다음 곡)
+            let ended = (note.object as AnyObject?).map(ObjectIdentifier.init)
+            MainActor.assumeIsolated {
+                guard let self, let ended, ended == self.player.currentItem.map(ObjectIdentifier.init) else { return }
+                self.onEnded()
+            }
         }
-        // 재생/버퍼링 상태가 바뀔 때마다 (메인 큐로 받아서 메인 액터에서 처리)
-        statusWatch = player.publisher(for: \.timeControlStatus)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.refreshPlaybackState() } }
+        sound.onChange = { [weak self] old, new in self?.soundChanged(old, new) }
         // 자동 점검 앱은 미디어 키를 가져가지 않는다 (같이 켜 둔 진짜 앱의 재생을 멈추게 했다)
         if !E2E.enabled { setupRemoteCommands() }
         startPolling()
@@ -182,8 +249,18 @@ final class PlayerEngine {
 
     /// 사용자를 바꿀 때: 재생·기록 상태를 모두 버리고 새로 (다른 사람 큐에 커서·기록이 섞이지 않게)
     func reset() {
-        player.pause()
-        player.replaceCurrentItem(with: nil)
+        trackFilesUnavailable = false
+        trackFileFailures = 0
+        trackFileFailedId = nil
+        cancelTransition()
+        stopTail()
+        clearBoundaryWatch()
+        for d in decks {
+            d.player.pause()
+            d.player.replaceCurrentItem(with: nil)
+            d.item = nil
+            d.fx.setFade(nil)
+        }
         wantPlay = false
         waitingFor = nil
         extendPending = false
@@ -287,11 +364,23 @@ final class PlayerEngine {
             if first || (!wantPlay && waitingFor == nil) { showCursor(state) }
             return
         }
+        if loaded.isTrackWindow { return reconcileTrack(state) }
         if state.playlistUrl == loaded.playlistUrl {
             self.loaded = state // 상태 표시(인제스트 진행 등)만 갱신
             return
         }
         reconcile(state)
+    }
+
+    /// 곡 파일로 듣는 중에 큐가 바뀜: 큐 스트림 주소와는 상관없다 (곡마다 따로 연다).
+    /// 지금 곡이 새 큐에 있으면 그대로 두고 자리만 고친다 (다음 곡은 곡 넘김이 새 큐에서 고른다). 빠졌으면 그 자리의 곡으로
+    private func reconcileTrack(_ state: QueueState) {
+        guard let qi = queueIndex(in: state, pos: pos), let e = loaded?.timeline[safe: pos] else { return reloadKeepingPosition() }
+        let moved = qi != e.index || state.version != loaded?.version
+        loaded = state.trackWindow(on: qi)
+        guard moved else { return }
+        indexHint = qi
+        setCurrent((trackId: e.trackId, index: qi, version: state.version))
     }
 
     /// 큐(스트림)가 바뀜. 지금 곡이 새 스트림에 그대로 있고 소리가 나는 중이면 끊지 않고 곡 경계에서 갈아탄다
@@ -320,6 +409,21 @@ final class PlayerEngine {
 
     /// 자동 점검용: 큐가 바뀌어 곡 경계에서 갈아탈 예정
     var switchPending: Bool { extendPending }
+    /// 자동 점검용: 지금 덱 음량 (사용자 음량 × 평준화)
+    var deckVolume: Float { muted ? 0 : deck.volume }
+    /// 자동 점검용: 두 덱의 탭 측정 (아이템 시각·소리 크기). JSON에 바로 넣을 수 있는 값만
+    var meterDebug: [[String: Any]] {
+        decks.enumerated().map { i, d in
+            let m = d.fx.readMeter()
+            // NaN(곡이 안 걸린 덱의 시각)은 JSON에 못 넣는다 (JSONSerialization이 예외로 앱을 죽인다)
+            let r3 = { (v: Double?) -> Any in v.flatMap { $0.isFinite ? ($0 * 1000).rounded() / 1000 : nil } ?? NSNull() }
+            return ["deck": i, "active": i == activeDeck, "t": r3(d.player.currentTime().seconds), "rate": Double(d.player.rate),
+                    "first": r3(m.firstLoud), "last": r3(m.lastLoud), "inE": (m.inEnergy * 10).rounded() / 10,
+                    "calls": m.calls, "errors": m.errors, "prepares": m.prepares, "format": m.format]
+        }
+    }
+    /// 자동 점검용: 어떻게 틀고 있나 (hls · track · local)
+    var transport: String { loaded.map { $0.isLocal ? "local" : $0.isTrackWindow ? "track" : "hls" } ?? "-" }
 
     private func showCursor(_ state: QueueState) {
         guard !state.items.isEmpty else { shownItem = nil; return }
@@ -354,6 +458,8 @@ final class PlayerEngine {
 
     func pause() {
         wantPlay = false
+        cancelTransition()
+        stopTail()
         player.pause()
         if loaded == nil { waiting = false } // 기다리던 곡은 기억해 두고(waitingFor) 다시 누르면 그 곡부터
         refreshPlaybackState()
@@ -440,7 +546,10 @@ final class PlayerEngine {
         waitingFor = qi
         extendPending = false
         pendingIndex = -1
+        cancelTransition()
+        clearBoundaryWatch()
         player.replaceCurrentItem(with: nil)
+        setDeckItem(deck, nil)
         loaded = nil
         pos = -1
         waiting = true
@@ -455,7 +564,14 @@ final class PlayerEngine {
     }
 
     private func load(_ state: QueueState, pos p: Int, offset: Double, play: Bool) {
+        guard let first = state.timeline[safe: p] else { return }
+        // 소리 처리가 필요하면 큐 스트림 대신 그 곡 파일 한 칸으로 (AVPlayer는 HLS엔 탭을 못 끼운다)
+        let trackFiles = !state.isLocal && SoundStore.shared.settings.needsTrackPlayback && !trackFilesUnavailable
+        let (state, p) = trackFiles ? (state.trackWindow(on: first.index), 0) : (state, p)
         guard let path = state.playlistUrl, let entry = state.timeline[safe: p] else { return }
+        cancelTransition()
+        stopTail()
+        clearBoundaryWatch()
         if state.isLocal { errorText = nil }
         loaded = state
         pos = p
@@ -480,7 +596,10 @@ final class PlayerEngine {
         }
         startingItem = item
         player.pause() // 재생 중에 갈아 끼우면 새 스트림이 맨 앞(첫 곡)부터 잠깐 나온다
+        deck.fx.setFade(nil)
+        setDeckItem(deck, state.items[safe: entry.index])
         player.replaceCurrentItem(with: item)
+        if !state.isLocal && !state.isTrackWindow { watchBoundaries(state) }
         seekTarget = target
         seekDoneAt = nil
         lastTime = -1
@@ -498,6 +617,9 @@ final class PlayerEngine {
         switch status {
         case .readyToPlay:
             itemWatch = nil
+            // 곡 파일이면 소리 처리 탭을 단다 (재생 전에: 첫소리부터). HLS는 탭이 안 불려서 달지 않는다
+            if loaded?.isLocal == true || loaded?.isTrackWindow == true { deck.fx.attach(to: item) }
+            if loaded?.isTrackWindow == true { trackFileFailures = 0 }
             let target = seekTarget ?? 0 // 기다리는 동안 다른 곳으로 옮겼으면 그곳으로
             Task { [weak self, player] in
                 _ = await player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
@@ -515,6 +637,24 @@ final class PlayerEngine {
         case .failed:
             itemWatch = nil
             startingItem = nil
+            // 곡 파일을 못 엶: 이 곡은 큐 스트림으로 (소리 처리 없이라도 듣게). 열려던 자리(seekTarget)는 그대로 넘긴다.
+            // 서버가 바이트 범위를 모르는 예전 버전이면 이번 실행 내내 그대로, 그 밖(잠깐 끊김·캐시 정리)이면 다음 곡 시작에서 곡 파일로 돌아간다
+            if loaded?.isTrackWindow == true, !offline, !Net.isOfflineError(item.error ?? URLError(.unknown)) {
+                trackFilesUnavailable = true
+                trackFileFailures += 1
+                trackFileFailedId = loaded?.timeline.first?.trackId
+                transition("곡 파일을 못 열어 큐 스트림으로: \(item.error?.localizedDescription ?? "")")
+                if let path = loaded?.playlistUrl {
+                    Task { [weak self] in
+                        let code = await APIClient.current.rangeStatus(path)
+                        guard let self else { return }
+                        if code == 200 { return self.transition("서버가 바이트 범위를 몰라 이번 실행 동안 큐 스트림으로") }
+                        if self.trackFileFailures >= 3 { return self.transition("곡 파일을 연달아 못 열어 이번 실행 동안 큐 스트림으로") }
+                        self.trackFilesUnavailable = false
+                    }
+                }
+                return reloadKeepingPosition()
+            }
             seekTarget = nil
             if offline, loaded?.isLocal == false { return offlineFallback() }
             if loaded?.isLocal == false, Net.isOfflineError(item.error ?? URLError(.unknown)) { Net.shared.check() }
@@ -591,6 +731,8 @@ final class PlayerEngine {
     }
 
     private func onEnded() {
+        // 다음 곡을 이미 걸어 둠 (곡 파일 끝 = 넘김 시각): 그 덱으로 넘어간다
+        if tphase == .armed, let plan { return handoff(plan) }
         // 오프라인에서 저장 안 된 곡을 끝까지 들음: 다음 저장 곡으로
         if offline, loaded?.isLocal == false {
             if current != nil { current!.lastPos = current!.duration }
@@ -682,6 +824,8 @@ final class PlayerEngine {
     }
 
     private func seek(_ t: Double) {
+        cancelTransition()
+        stopTail()
         seekTarget = t
         seekDoneAt = nil
         lastTime = -1
@@ -749,6 +893,8 @@ final class PlayerEngine {
             position = max(0, t - entry.start)
             current?.lastPos = position
             reportProgress(force: false)
+            // 곡 파일로 듣는 중: 다음 곡을 미리 걸어 두고 곡 끝에서 이어 튼다
+            if !force, playing, seekTarget == nil, startingItem == nil, loaded.isLocal || loaded.isTrackWindow { updateTransition(t) }
         }
         refreshPlaybackState()
     }
@@ -984,8 +1130,12 @@ final class PlayerEngine {
 
     /// 재생 중인 스트림을 내려놓는다 (멈춘 채로 다른 큐를 보여줄 때)
     private func dropStream() {
+        cancelTransition()
+        stopTail()
+        clearBoundaryWatch()
         player.pause()
         player.replaceCurrentItem(with: nil)
+        setDeckItem(deck, nil)
         startingItem = nil
         itemWatch = nil
         loaded = nil
@@ -998,6 +1148,351 @@ final class PlayerEngine {
         seekDoneAt = nil
     }
 
+    // MARK: - 소리 설정 (Core/Sound.swift)
+
+    private func soundChanged(_ old: SoundSettings, _ new: SoundSettings) {
+        if old.eq.gains != new.eq.gains { for d in decks { d.fx.setGains(new.eq.gains) } }
+        if old.normalize != new.normalize { applyVolume() }
+        if old.gapless != new.gapless || old.crossfade != new.crossfade { cancelTransition() }
+        // 곡 파일 ↔ 큐 스트림: 같은 자리에서 다시 연다
+        if old.needsTrackPlayback != new.needsTrackPlayback, let loaded, !loaded.isLocal { reloadKeepingPosition() }
+    }
+
+    /// 큐 HLS 스트림: 곡이 바뀌는 순간마다 그 곡의 평준화 게인으로 (0.25초 간격 시각 콜백보다 정확하게)
+    private func watchBoundaries(_ state: QueueState) {
+        let times = state.timeline.dropFirst().map { NSValue(time: CMTime(seconds: $0.start, preferredTimescale: 600)) }
+        guard !times.isEmpty else { return }
+        let p = player
+        let token = p.addBoundaryTimeObserver(forTimes: times, queue: .main) { [weak self, weak p] in
+            MainActor.assumeIsolated {
+                guard let self, let p, p === self.player, let loaded = self.loaded, !loaded.isLocal, !loaded.isTrackWindow,
+                      let e = loaded.timeline[safe: locate(loaded.timeline, p.currentTime().seconds)] else { return }
+                self.setDeckItem(self.deck, loaded.items[safe: e.index])
+                // 곡 파일을 잠깐 못 열어 큐 스트림으로 왔던 것: 새 곡 시작에서 곡 파일로 돌아간다 (경계 처리(기록·화면)를 먼저 마치고)
+                guard SoundStore.shared.settings.needsTrackPlayback, !self.trackFilesUnavailable, e.trackId != self.trackFileFailedId,
+                      self.seekTarget == nil, self.startingItem == nil else { return }
+                let i = locate(loaded.timeline, p.currentTime().seconds)
+                self.tick(p.currentTime().seconds)
+                guard self.loaded == loaded, self.pos == i else { return }
+                self.transition("곡 파일로 돌아감: \(loaded.items[safe: e.index]?.title ?? "")")
+                self.reloadKeepingPosition()
+            }
+        }
+        boundaryWatch = (p, token)
+    }
+
+    private func clearBoundaryWatch() {
+        if let w = boundaryWatch { w.player.removeTimeObserver(w.token) }
+        boundaryWatch = nil
+    }
+
+    // MARK: - 곡 넘김 (곡 파일로 들을 때)
+    //
+    // 다음 곡을 다른 덱에 미리 걸어 두고(15초 전), 1.5초 전에 '지금 덱이 넘김 시각에 닿는 호스트 시각'에 다음 덱이 시작하도록 예약한다
+    // (AVPlayer.setRate(_:time:atHostTime:) — 두 재생기 시작 어긋남 0.05ms 아래, 2026-12 잼). 그 시각에 엔진이 다음 덱을 지금 덱으로 삼고,
+    // 앞 덱은 페이드가 끝날 때까지 꼬리를 마저 튼다 (화면·기록은 그 순간 다음 곡으로).
+    //   - 공백 없애기: 지금 곡 끝 무음 직전(at)에 다음 곡 첫소리 직전(target)부터. 둘 다 무음 자리라 짧게 끊어도 안 들린다
+    //   - 크로스페이드: at부터 X초 동안 앞 곡은 줄고(cos) 다음 곡은 커진다(sin). 탭이 아이템 시각으로 표본마다 건다
+    //   - 둘 다 꺼도(이퀄라이저만) 곡 파일 끝에서 바로 이어 튼다 (곡 파일을 새로 여는 틈이 없게)
+    // 사용자가 멈추거나 옮기거나 큐가 바뀌면 걸어 둔 걸 거두고 평소대로 (곡 끝에서 다음 곡을 연다)
+
+    private struct Plan: Equatable {
+        let key: String
+        /// 다음 곡 (최신 큐 인덱스)
+        let nextIndex: Int
+        let next: QueueItem
+        /// 지금 덱 아이템 시각: 넘김 시작
+        let at: Double
+        /// 크로스페이드 길이 (0 = 컷)
+        let fade: Double
+        /// 다음 덱 아이템 시각: at 순간 있어야 할 자리 (다음 곡 앞 무음 뒤)
+        let target: Double
+    }
+
+    private enum TransitionPhase { case idle, preparing, ready, armed }
+
+    private static let prepareAhead = 15.0
+    private static let armAhead = 1.5
+    private static let cutLength = 0.008
+
+    @ObservationIgnored private var plan: Plan?
+    @ObservationIgnored private var tphase: TransitionPhase = .idle
+    @ObservationIgnored private var preparedTarget: Double?
+    @ObservationIgnored private var prepTask: Task<Void, Never>?
+    @ObservationIgnored private var prepWatch: AnyCancellable?
+    @ObservationIgnored private var handoffTask: Task<Void, Never>?
+    /// 못 연 다음 곡: 같은 계획이면 다시 시도하지 않는다 (곡 끝에서 평소대로)
+    @ObservationIgnored private var failedPlan: String?
+    @ObservationIgnored private var tailDeck: Deck?
+    @ObservationIgnored private var tailTask: Task<Void, Never>?
+    /// 점검용: 최근 넘김 기록
+    @ObservationIgnored private(set) var transitionLog: [String] = []
+
+    private func updateTransition(_ t: Double) {
+        guard let p = makePlan(), p.key != failedPlan else { return cancelTransition() }
+        if let cur = plan, cur.key != p.key {
+            if tphase == .armed { return } // 1.5초 안: 걸어 둔 대로
+            if cur.next.trackId == p.next.trackId, cur.nextIndex == p.nextIndex, tphase != .idle {
+                // 같은 다음 곡인데 자리만 바뀜 (무음을 늦게 잼): 걸어 둔 덱을 그 자리로
+                plan = p
+                if tphase == .ready, preparedTarget != p.target { seekAndPreroll(p) }
+            } else {
+                cancelTransition()
+                plan = p
+            }
+        } else if plan == nil {
+            plan = p
+        }
+        guard t < p.at - 0.05 else { return } // 이미 지남 (곡 끝으로 탐색 등): 평소대로 곡 끝에서
+        if tphase == .idle, t >= p.at - Self.prepareAhead { prepareNext(p) }
+        if tphase == .ready, t >= p.at - Self.armAhead { arm(p) }
+    }
+
+    /// 지금 곡 → 다음 곡을 언제·어떻게 잇는지 (웹 player/transition.ts와 같은 계산, 다만 다음 곡은 늘 따로 연 곡 파일)
+    private func makePlan() -> Plan? {
+        guard repeatMode != .one, let loaded, let latest, let entry = loaded.timeline[safe: pos],
+              let cur = loaded.items[safe: entry.index], let qi = queueIndex(in: latest, pos: pos) else { return nil }
+        if offline && !latest.isLocal { return nil }
+        var ni = qi + 1
+        if ni >= latest.items.count {
+            guard repeatMode == .all else { return nil }
+            ni = 0
+        }
+        guard let next = latest.items[safe: ni] else { return nil }
+        let nextFile = localFile?(next)
+        if latest.isLocal ? nextFile == nil : next.status != "ready" { return nil }
+        let s = SoundStore.shared.settings
+        let itemDur = player.currentItem?.duration.seconds ?? .nan
+        let curDur = itemDur.isFinite && itemDur > 0 ? itemDur : entry.duration
+        let nextDur = latest.timeline.first { $0.index == ni }?.duration ?? next.seconds
+        if s.gapless {
+            Silence.measure(cur, file: localFile?(cur))
+            Silence.measure(next, file: nextFile)
+        }
+        let trail = s.gapless ? Silence.known(cur)?.trail ?? 0 : 0
+        let lead = s.gapless ? Silence.known(next)?.lead ?? 0 : 0
+        // 짧은 곡에서 크로스페이드가 곡을 다 먹지 않게
+        let fade = max(0, min(Double(s.crossfade), (curDur - trail) / 3, nextDur > 0 ? (nextDur - lead) / 3 : .infinity))
+        let fadeLen = fade >= 0.05 ? fade : 0
+        let at = curDur - trail - fadeLen
+        guard at > 1 else { return nil }
+        let key = "\(entry.trackId)@\(entry.index)>\(next.trackId)@\(ni)|" + String(format: "%.2f|%.2f|%.3f", at, fadeLen, lead)
+        return Plan(key: key, nextIndex: ni, next: next, at: at, fade: fadeLen, target: lead)
+    }
+
+    /// 다음 곡을 다른 덱에 연다 (멈춘 채, 소리 처리 탭을 달고, target 자리에 미리 받아 둔다)
+    private func prepareNext(_ p: Plan) {
+        let b = otherDeck
+        if tailDeck === b { stopTail() }
+        let item: AVPlayerItem
+        if latest?.isLocal == true {
+            guard let file = localFile?(p.next) else { return }
+            item = AVPlayerItem(url: file)
+        } else {
+            let api = APIClient.current
+            let path = "/api/offline/tracks/\(p.next.trackId)/file?r=\(p.next.rev ?? 0)"
+            item = AVPlayerItem(asset: AVURLAsset(url: api.url(path), options: [AVURLAssetHTTPCookiesKey: api.playerCookies]))
+        }
+        tphase = .preparing
+        preparedTarget = nil
+        b.player.pause()
+        b.player.automaticallyWaitsToMinimizeStalling = false // 정해 둔 호스트 시각에 바로 시작하려면
+        b.fx.setFade(p.fade > 0 ? Fade(start: p.target, length: p.fade, rising: true, equalPower: true) : nil)
+        b.fx.resetMeter()
+        setDeckItem(b, p.next)
+        b.player.replaceCurrentItem(with: item)
+        prepWatch = item.publisher(for: \.status)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak item] status in
+                MainActor.assumeIsolated {
+                    guard let self, let item, self.tphase == .preparing, self.otherDeck.player.currentItem === item else { return }
+                    switch status {
+                    case .readyToPlay:
+                        self.prepWatch = nil
+                        self.otherDeck.fx.attach(to: item)
+                        if let plan = self.plan { self.seekAndPreroll(plan) }
+                    case .failed:
+                        self.prepWatch = nil
+                        self.transition("다음 곡을 못 열었어요 (곡 끝에서 평소대로): \(item.error?.localizedDescription ?? "")")
+                        self.failedPlan = self.plan?.key
+                        self.cancelTransition()
+                    default:
+                        break
+                    }
+                }
+            }
+    }
+
+    private func seekAndPreroll(_ p: Plan) {
+        let b = otherDeck
+        tphase = .preparing
+        b.fx.resetMeter()
+        prepTask?.cancel()
+        prepTask = Task { [weak self] in
+            let ok = await b.player.seek(to: CMTime(seconds: p.target, preferredTimescale: 44100), toleranceBefore: .zero, toleranceAfter: .zero)
+            guard ok, !Task.isCancelled else { return }
+            _ = await b.player.preroll(atRate: 1)
+            guard let self, !Task.isCancelled, self.tphase == .preparing, let cur = self.plan, cur.next.trackId == p.next.trackId else { return }
+            if cur.target != p.target { return self.seekAndPreroll(cur) } // 그새 자리가 바뀜
+            self.prepTask = nil
+            self.tphase = .ready
+            self.preparedTarget = p.target
+            self.transition("준비: \(p.next.title) \(String(format: "%.2f", p.target))초부터")
+        }
+    }
+
+    /// 다음 덱이 '지금 덱이 at에 닿는 호스트 시각'에 target에서 시작하도록 예약하고, 지금 덱엔 줄어드는 페이드를 건다
+    private func arm(_ p: Plan) {
+        let a = deck, b = otherDeck
+        guard player.timeControlStatus == .playing, let tb = a.player.currentItem?.timebase else { return }
+        let host = CMClockGetHostTimeClock()
+        let hostAt = CMSyncConvertTime(CMTime(seconds: p.at, preferredTimescale: 44100), from: tb, to: host)
+        let wait = CMTimeGetSeconds(CMTimeSubtract(hostAt, CMClockGetTime(host)))
+        guard wait > 0.05 else { return }
+        b.player.setRate(1, time: CMTime(seconds: p.target, preferredTimescale: 44100), atHostTime: hostAt)
+        let end = a.player.currentItem?.duration.seconds ?? .infinity
+        if p.fade > 0 {
+            a.fx.setFade(Fade(start: p.at, length: p.fade, rising: false, equalPower: true))
+        } else if p.at < end - 0.001 {
+            a.fx.setFade(Fade(start: p.at, length: Self.cutLength, rising: false, equalPower: false))
+        }
+        tphase = .armed
+        transition(String(format: "예약: %.2f초 뒤 %@ (%@ %.1f초)", wait, p.next.title, p.fade > 0 ? "크로스페이드" : "이어서", p.fade))
+        handoffTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait + 0.02))
+            guard let self, !Task.isCancelled, self.tphase == .armed, self.plan?.key == p.key else { return }
+            self.handoff(p)
+        }
+    }
+
+    /// 지금 덱의 재생 상태가 바뀜: 넘김을 예약해 둔 채 끊기면(버퍼링) 예약 시각이 틀어진다 → 다시 준비
+    private func activeStatusChanged() {
+        guard tphase == .armed, let plan, player.timeControlStatus != .playing else { return }
+        // 이미 넘김 자리에 닿음 (곡 파일 끝에서 멈춤): 넘긴다
+        if player.currentTime().seconds >= plan.at - 0.1 { return handoff(plan) }
+        handoffTask?.cancel()
+        handoffTask = nil
+        otherDeck.player.pause()
+        deck.fx.setFade(nil)
+        transition("넘김 전에 끊김: 다시 준비")
+        seekAndPreroll(plan)
+    }
+
+    /// 다음 덱이 소리를 내기 시작함: 그 덱을 지금 덱으로 (곡·화면·기록이 다음 곡으로), 앞 덱은 꼬리만 마저
+    private func handoff(_ p: Plan) {
+        guard tphase == .armed else { return }
+        handoffTask?.cancel()
+        handoffTask = nil
+        guard let latest, let ni = latest.queueIndexOf(trackId: p.next.trackId, hint: p.nextIndex) else {
+            transition("넘기려던 곡이 큐에서 빠짐")
+            return cancelTransition()
+        }
+        let old = deck
+        // 지금 곡은 끝까지 들은 것으로 (뒤 무음·크로스페이드 구간은 건너뛰어도)
+        if current != nil { current!.lastPos = current!.duration }
+        if p.next.trackId == current?.trackId { recordLoop() } // 한 곡짜리 큐의 전체 반복
+        activeDeck = 1 - activeDeck
+        player.automaticallyWaitsToMinimizeStalling = true
+        tphase = .idle
+        plan = nil
+        preparedTarget = nil
+        let w = latest.isLocal ? latest.windowed(on: ni) : latest.trackWindow(on: ni)
+        if latest.isLocal { self.latest = w }
+        loaded = w
+        pos = 0
+        startingItem = nil
+        itemWatch = nil
+        seekTarget = nil
+        seekDoneAt = nil
+        lastTime = -1
+        extendPending = false
+        pendingIndex = -1
+        waitingFor = nil
+        waiting = false
+        emitTrack(position: max(0, player.currentTime().seconds))
+        refreshPlaybackState()
+        startTail(old, until: p.at + max(p.fade, Self.cutLength) + 0.05)
+        transition("넘김: \(p.next.title)")
+        if E2E.enabled { measureHandoff(p, old: old, new: deck) }
+    }
+
+    /// 앞 덱: 페이드가 끝날 때까지 마저 틀고 내려놓는다
+    private func startTail(_ d: Deck, until t: Double) {
+        stopTail()
+        tailDeck = d
+        tailTask = Task { [weak self] in
+            while !Task.isCancelled, d.player.timeControlStatus != .paused, d.player.currentItem != nil, d.player.currentTime().seconds < t {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard !Task.isCancelled, let self, self.tailDeck === d else { return }
+            self.stopTail()
+        }
+    }
+
+    private func stopTail() {
+        tailTask?.cancel()
+        tailTask = nil
+        guard let d = tailDeck else { return }
+        tailDeck = nil
+        d.player.pause()
+        d.player.replaceCurrentItem(with: nil)
+        d.fx.setFade(nil)
+        d.item = nil
+    }
+
+    /// 걸어 둔 넘김을 거둔다 (언제 불러도 안전). 지금 덱 소리는 그대로
+    private func cancelTransition() {
+        prepTask?.cancel()
+        prepTask = nil
+        prepWatch = nil
+        handoffTask?.cancel()
+        handoffTask = nil
+        if tphase != .idle {
+            let b = otherDeck
+            if tailDeck !== b {
+                b.player.pause()
+                b.player.replaceCurrentItem(with: nil)
+                b.fx.setFade(nil)
+                b.item = nil
+            }
+            deck.fx.setFade(nil)
+            if tphase == .armed { transition("넘김 취소") }
+        }
+        tphase = .idle
+        plan = nil
+        preparedTarget = nil
+    }
+
+    private func transition(_ line: String) {
+        transitionLog.append(line)
+        if transitionLog.count > 50 { transitionLog.removeFirst() }
+        if E2E.enabled { E2E.emit(["fx": line]) }
+    }
+
+    /// 자동 점검: 넘김 자리에서 들리는 공백(+)·겹침(−)을 잰다. 두 덱은 예약한 호스트 시각에 맞춰 시작하므로
+    /// 앞 덱의 at · 다음 덱의 target이 같은 순간이다 → 각 덱 탭이 잰 마지막/첫 소리 시각의 차이
+    private func measureHandoff(_ p: Plan, old: Deck, new: Deck) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(3, p.fade + 2)))
+            guard let self else { return }
+            let a = old.fx.readMeter(), b = new.fx.readMeter()
+            guard let last = a.lastLoud, let first = b.firstLoud else { return self.transition("측정 못 함") }
+            let gap = (first - p.target) - (last - p.at)
+            let eqDb = b.inEnergy > 0 && b.outEnergy > 0 ? 10 * log10(b.outEnergy / b.inEnergy) : 0
+            self.transition(String(format: "측정: 공백 %+.0fms (앞 곡 마지막 소리 %.3f / 넘김 %.3f, 다음 곡 첫소리 %.3f / 시작 %.3f) · 탭 게인 %+.2fdB",
+                                   gap * 1000, last, p.at, first, p.target, eqDb))
+            old.fx.resetMeter()
+        }
+    }
+
+    /// 점검용: 지금 덱 탭이 지금까지 바꾼 소리 크기 (dB, 들어온 것 대비) + 다시 재기 시작
+    func takeTapGainDb() -> Double? {
+        let m = deck.fx.readMeter()
+        deck.fx.resetMeter()
+        guard m.inEnergy > 0, m.outEnergy > 0 else { return nil }
+        return 10 * log10(m.outEnergy / m.inEnergy)
+    }
+
     // MARK: - 제어 센터 / 미디어 키
 
     private func emitTrack(position p: Double) {
@@ -1008,6 +1503,7 @@ final class PlayerEngine {
         indexHint = entry.index
         setCurrent((trackId: entry.trackId, index: entry.index, version: loaded.version), duration: entry.duration, position: p)
         current?.lastPos = p
+        setDeckItem(deck, shownItem)
         updateNowPlaying()
         if let urlString = shownItem?.artworkUrl, artwork?.url != urlString, let url = URL(string: urlString) {
             Task { [weak self] in
