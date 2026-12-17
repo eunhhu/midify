@@ -377,3 +377,10 @@ input[type='range'].vol::-moz-range-thumb {
   background: var(--color-raise);
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
 }
+
+/* WebKitGTK (Linux 앱, main.tsx의 data-os): 선택칸은 GTK의 흰 바탕에 우리 흰 글자가 얹혀 안 보인다 */
+[data-os='webkitgtk'] select {
+  appearance: none;
+  padding-right: 2rem;
+  background: var(--color-raise) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23aaa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 0.6rem center / 1rem;
+}

@@ -1,7 +1,7 @@
 /** 로그인·관리자 (운영 모드): 관리자가 발급한 아이디·비밀번호로만 들어오고, 재발급·삭제하면 바로 끊긴다 */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { app } from '../../src/app.ts'
-import { generatePassword, resetLoginFailures, setPassword } from '../../src/auth.ts'
+import { generatePassword, hashPassword, resetLoginFailures, setPassword } from '../../src/auth.ts'
 import { and, eq, inArray } from 'drizzle-orm'
 import { db } from '../../src/db/client.ts'
 import { jobs, loginLinks, users } from '../../src/db/schema.ts'
@@ -168,6 +168,12 @@ describe('관리자', () => {
     expect((await friend.get('/api/me')).status).toBe(401) // 캐시에 남아 있지 않다
     expect((await client().login(`reset-${suffix}`, made.data.password)).status).toBe(401)
     expect((await client().login(`reset-${suffix}`, r.data.password)).status).toBe(200)
+
+    // 서버가 떠 있는 동안 `bun run admin`(다른 프로세스)이 바꿔도 바로: 서버가 기억해 둔 사용자로 확인하지 않는다
+    const fresh = generatePassword()
+    await db.update(users).set({ passwordHash: await hashPassword(fresh) }).where(eq(users.id, made.data.user.id))
+    expect((await client().login(`reset-${suffix}`, r.data.password)).status).toBe(401)
+    expect((await client().login(`reset-${suffix}`, fresh)).status).toBe(200)
   })
 
   test('계정 삭제: 그 사람은 바로 끊기고 다시 못 들어온다. 내 계정은 못 지운다', async () => {
@@ -393,6 +399,8 @@ describe('모든 경로', () => {
       'GET /api/download/mac-update',
       'GET /api/app/windows',
       'GET /api/download/windows',
+      'GET /api/app/linux',
+      'GET /api/download/linux',
     ])
     const holes: string[] = []
     let checked = 0

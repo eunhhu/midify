@@ -1,5 +1,5 @@
 /**
- * Windows 앱(windows/, Tauri) 안에서 열렸을 때만 쓰는 다리.
+ * Windows·Linux 앱(windows/, Tauri) 안에서 열렸을 때만 쓰는 다리.
  * - 지금 곡·재생 상태·큐를 앱에 알린다 → 트레이 미니 플레이어, 트레이 글자, (켜 두면) Windows 미디어 컨트롤
  * - 앱(미니 플레이어·트레이·미디어 키)이 보내는 조작을 받는다: window.__midifyDesktop.run(명령, 인자)
  * - 앱의 업데이트 상태를 설정 화면에 보여 준다
@@ -13,7 +13,7 @@ import { muted, setVolume, volume } from './volume.ts'
 import { lang } from './i18n.ts'
 
 /** 앱이 페이지마다 먼저 넣어 두는 정보 (windows/src-tauri/src/shell.rs) */
-export type DesktopInfo = { platform: 'windows'; version: string; build: number; server: string }
+export type DesktopInfo = { platform: 'windows' | 'linux'; version: string; build: number; server: string }
 export const desktopInfo = (): DesktopInfo | null => (window as { __MIDIFY_DESKTOP__?: DesktopInfo }).__MIDIFY_DESKTOP__ ?? null
 
 export type DesktopUpdate = {
@@ -33,8 +33,8 @@ const [update, setUpdate] = createSignal<DesktopUpdate | null>(null)
 /** 앱 업데이트 상태 (앱 안이 아니면 null) */
 export const desktopUpdate = update
 
-/** 설정 화면: 'check' 지금 확인 · 'install' 받아 둔 새 버전으로 다시 시작 · 'island:on/off' 화면 위 오버레이 */
-export function desktopApp(action: 'status' | 'check' | 'install' | 'island:on' | 'island:off') {
+/** 설정 화면: 'check' 지금 확인 · 'install' 받아 둔 새 버전으로 다시 시작 · 'download' 브라우저로 설치 파일 받기 · 'island:on/off' 화면 위 오버레이 */
+export function desktopApp(action: 'status' | 'check' | 'install' | 'download' | 'island:on' | 'island:off') {
   const ipc = internals()
   if (!ipc || !desktopInfo()) return
   ipc.invoke('desktop_app', { action }).then(

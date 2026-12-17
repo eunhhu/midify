@@ -7,7 +7,7 @@ use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::window::Color;
 use tauri::{AppHandle, Manager, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
-use crate::{config, flyout, i18n, log};
+use crate::{config, i18n, log};
 
 pub const MAIN: &str = "main";
 
@@ -17,7 +17,7 @@ const BG: Color = Color(10, 10, 12, 255);
 /// 모든 페이지가 뜨기 전에 도는 스크립트: 앱 정보 + 브라우저 티 나는 것 끄기
 fn init_script(app: &AppHandle) -> String {
     let info = serde_json::json!({
-        "platform": "windows",
+        "platform": config::OS,
         "version": config::version(app),
         "build": config::build(),
         "server": config::server(),
@@ -109,8 +109,13 @@ pub fn create(app: &AppHandle, native_media: bool) -> tauri::Result<WebviewWindo
     let handle = app.clone();
     w.on_window_event(move |e| {
         if let WindowEvent::CloseRequested { api, .. } = e {
-            // 닫기 = 숨기기. 음악은 계속, 끄는 건 트레이의 '종료'
+            // 닫기 = 숨기기. 음악은 계속, 끄는 건 트레이의 '종료' (트레이가 없는 Linux에선 닫기 = 종료)
             api.prevent_close();
+            #[cfg(target_os = "linux")]
+            if !crate::linux::has_tray() {
+                log!("window: close (트레이가 없어 종료)");
+                return crate::quit(&handle);
+            }
             hide_main(&handle);
         }
     });
@@ -131,11 +136,14 @@ pub fn hide_main(app: &AppHandle) {
         let _ = w.hide();
         log!("window: hide (재생은 계속)");
     }
-    // 처음 한 번만: 트레이 미니 플레이어를 잠깐 띄워 '여기서 계속 재생돼요'를 알려 준다
+    // 처음 한 번만: 트레이 미니 플레이어를 잠깐 띄워 '여기서 계속 재생돼요'를 알려 준다 (Linux는 알림으로)
     let mut prefs = config::load_prefs(app);
     if !prefs.close_hint_shown {
         prefs.close_hint_shown = true;
         config::save_prefs(app, &prefs);
-        flyout::show_hint(app);
+        #[cfg(target_os = "linux")]
+        crate::linux::notify(i18n::STILL_PLAYING.t());
+        #[cfg(not(target_os = "linux"))]
+        crate::flyout::show_hint(app);
     }
 }

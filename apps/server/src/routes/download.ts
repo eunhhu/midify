@@ -1,12 +1,13 @@
 /**
- * 데스크톱 앱 받기 (맥·Windows). 로그인 전 첫 화면에서 받으므로 공개다 → 정해진 파일만 내보내고 경로를 입력으로 받지 않는다.
- * 파일은 deploy/mac.sh · deploy/windows.sh가 DOWNLOADS_DIR(기본 data/downloads)에 올린다. 없으면 404 (첫 화면은 버튼을 숨김).
+ * 데스크톱 앱 받기 (맥·Windows·Linux). 로그인 전 첫 화면에서 받으므로 공개다 → 정해진 파일만 내보내고 경로를 입력으로 받지 않는다.
+ * 파일은 deploy/mac.sh · deploy/windows.sh · deploy/linux-app.sh가 DOWNLOADS_DIR(기본 data/downloads)에 올린다. 없으면 404 (첫 화면은 버튼을 숨김).
  *
  * 자동 업데이트: 앱이 GET /api/app/{mac,windows}의 build를 제 빌드 번호와 비교해, 더 새로우면 update.url의 파일을
  * 받아 sha256과 서명을 확인한 뒤 스스로 바꿔 끼운다. 서명 키는 배포하는 맥에만 있고 앱엔 공개 키가 들어 있어서,
  * 이 서버(공유 Pi)의 파일이 바뀌어도 서명이 맞지 않으면 설치하지 않는다.
  *   맥: 디스크 이미지(dmg)는 처음 설치용, 업데이트는 앱 묶음(midify-mac.aar, Apple Archive)
  *   Windows: 설치 파일(NSIS setup.exe) 하나로 처음 설치도 업데이트도 (앱이 조용히 실행: /S /UPDATE)
+ *   Linux: 패키지(.deb) 설치엔 관리자 권한이 필요해 스스로 바꾸지 않는다 → 해시·서명 없이 올리고, 앱은 새 빌드를 알리기만 한다
  */
 import { join } from 'node:path'
 import { Elysia } from 'elysia'
@@ -37,6 +38,13 @@ const PLATFORMS = {
     update: null,
     meta: 'midify-windows.json',
     noun: 'Windows 앱',
+  },
+  linux: {
+    file: 'midify-linux.deb',
+    contentType: 'application/vnd.debian.binary-package',
+    update: null,
+    meta: 'midify-linux.json',
+    noun: 'Linux 앱',
   },
 } satisfies Record<string, Platform>
 

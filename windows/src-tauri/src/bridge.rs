@@ -106,7 +106,7 @@ pub fn desktop_state(app: AppHandle, window: WebviewWindow, state: Value) -> Res
     Ok(())
 }
 
-/// 웹(설정 화면) → 앱: 업데이트 상태 보기·확인·설치, 화면 위 오버레이 켜고 끄기
+/// 웹(설정 화면) → 앱: 업데이트 상태 보기·확인·설치·받기, 화면 위 오버레이 켜고 끄기
 #[tauri::command]
 pub fn desktop_app(app: AppHandle, window: WebviewWindow, action: String) -> Result<Value, String> {
     if !is_main(&window) {
@@ -115,6 +115,7 @@ pub fn desktop_app(app: AppHandle, window: WebviewWindow, action: String) -> Res
     match action.as_str() {
         "check" => updater::check_soon(&app, true),
         "install" => updater::install_now(&app),
+        "download" => updater::open_download(&app),
         "island:on" => island::set_enabled(&app, true),
         "island:off" => island::set_enabled(&app, false),
         _ => {}

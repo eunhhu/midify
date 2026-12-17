@@ -1,6 +1,6 @@
 /**
  * 설정 > 소리: 음량 평준화 · 곡 사이 공백 없애기(gapless) · 크로스페이드 · 이퀄라이저. 이 기기에만 저장 (lib/sound.ts).
- * Safari·iPhone(네이티브 HLS)은 Web Audio로 소리를 처리하지 않는다 (player/fx.ts): 못 쓰는 건 끄고 이유를 보여 준다.
+ * Safari·iPhone(네이티브 HLS)과 Linux 앱(WebKitGTK)은 Web Audio로 소리를 처리하지 않는다 (player/fx.ts): 못 쓰는 건 끄고 이유를 보여 준다.
  */
 import { For, Show } from 'solid-js'
 import {
@@ -15,6 +15,7 @@ import {
   setNormalize,
   sound,
 } from '../lib/sound.ts'
+import { isWebKitGTK } from '../lib/platform.ts'
 import { fx } from '../player/store.ts'
 import { tr } from '../lib/i18n.ts'
 
@@ -34,7 +35,7 @@ export function SoundSettings(p: { row: string }) {
   const web = f.webAudio
   const normOk = web || f.elementVolume
   const check = 'size-5 shrink-0 accent-[var(--color-accent-strong)] disabled:opacity-40'
-  const unsupported = () => tr('sound.noSafari')
+  const unsupported = () => tr(isWebKitGTK() ? 'sound.noLinux' : 'sound.noSafari')
 
   return (
     <>
@@ -111,7 +112,7 @@ export function SoundSettings(p: { row: string }) {
                   <span class="text-xs tabular-nums text-dim">{fmtDb(sound.eq.gains[i()] ?? 0)}</span>
                   <input
                     type="range"
-                    class="h-32 w-8 accent-[var(--color-accent-strong)]"
+                    class="eq h-32 w-8 accent-[var(--color-accent-strong)]"
                     style={{ 'writing-mode': 'vertical-lr', direction: 'rtl' }}
                     min={-EQ_MAX_DB}
                     max={EQ_MAX_DB}

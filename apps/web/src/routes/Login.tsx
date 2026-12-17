@@ -9,7 +9,7 @@ import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { Wordmark } from '../components/Brand.tsx'
 import { api } from '../lib/api.ts'
-import { fetchDesktopApp, fmtMB, type DesktopApp } from '../lib/platform.ts'
+import { fetchDesktopApp, fmtMB, type DesktopDownload } from '../lib/platform.ts'
 import './landing.css'
 import { byLang, serverMessage, tr } from '../lib/i18n.ts'
 
@@ -47,7 +47,7 @@ function LoginPage(props: { notice?: string }) {
   const [shake, setShake] = createSignal(false)
   const [leaving, setLeaving] = createSignal(false)
   const [clock, setClock] = createSignal(localTime())
-  const [desktop, setDesktop] = createSignal<(DesktopApp & { os: 'mac' | 'windows' }) | null>(null)
+  const [desktop, setDesktop] = createSignal<DesktopDownload | null>(null)
   const play = firstVisit()
   let root!: HTMLDivElement
   let dot: HTMLElement | null = null
@@ -261,23 +261,21 @@ function LoginPage(props: { notice?: string }) {
                 <div class="r-rise mt-4 flex flex-col gap-2 px-1" style={{ '--d': '1.45s' }}>
                   <a
                     href={m().url}
-                    download={m().os === 'mac' ? 'midify-mac.dmg' : 'midify-windows-setup.exe'}
+                    download={m().file}
                     class="pill flex h-12 items-center gap-3 rounded-full px-5 text-[14px] font-semibold"
                   >
                     <svg viewBox="0 0 24 24" class="size-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
                       <rect x="4" y="5" width="16" height="11" rx="1.5" />
                       <path d="M2 19h20" />
                     </svg>
-                    {m().os === 'mac' ? tr('login.getMac') : tr('login.getWindows')}
+                    {tr(({ mac: 'login.getMac', windows: 'login.getWindows', linux: 'login.getLinux' } as const)[m().os])}
                     <span class="mono ml-auto !tracking-[0.08em] !normal-case opacity-60">
                       {m().version ? `v${m().version} · ` : ''}
                       {fmtMB(m().size)}
                     </span>
                   </a>
                   <p class="px-1 text-[11.5px] leading-relaxed text-cream/40">
-                    {m().os === 'mac'
-                      ? tr('login.macHowto')
-                      : tr('set.windowsHowto')}
+                    {tr(({ mac: 'login.macHowto', windows: 'set.windowsHowto', linux: 'set.linuxHowto' } as const)[m().os])}
                   </p>
                 </div>
               )}

@@ -1,7 +1,7 @@
 //! 껍데기가 직접 그리는 글자의 언어 (한국어 · 영어 · 일본어)와 문구. 앱에 든 화면(ui/)의 문구는 ui/i18n.js에 있다.
 //!
 //! - 웹이 desktop_state로 알려 주는 화면 언어(lang)를 따르고, prefs.json에 적어 두었다가 다음엔 웹이 뜨기 전부터 쓴다
-//! - 받은 적이 없으면 (처음 켰거나 예전 웹) Windows 표시 언어, 셋 중에 없으면 영어
+//! - 받은 적이 없으면 (처음 켰거나 예전 웹) 시스템 언어, 셋 중에 없으면 영어
 //! - 번역된 글자를 들고 있지 않는다: 문구(Text)를 들고 있다가 보여 줄 때 지금 언어로 꺼낸다 → 언어를 바꾸면 이미 뜬 오류도 바뀐다
 //! - 로그는 언어와 상관없이 한국어 (받아 보는 사람이 같다)
 
@@ -54,7 +54,7 @@ fn system() -> Lang {
     Lang::from_langid(unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() })
 }
 
-/// 맥에서 개발할 때
+/// Linux (맥에서 개발할 때도)
 #[cfg(not(windows))]
 fn system() -> Lang {
     ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty()).and_then(|v| Lang::parse(&v)).unwrap_or(Lang::En)
@@ -134,8 +134,8 @@ impl Text {
 
 /// 한 언어라도 빠지면 컴파일되지 않는다. 자리 표시자가 서로 같은지는 아래 테스트가 본다
 macro_rules! texts {
-    ($($name:ident { ko: $ko:literal, en: $en:literal, ja: $ja:literal })*) => {
-        $(pub const $name: Text = Text { ko: $ko, en: $en, ja: $ja };)*
+    ($($(#[$attr:meta])* $name:ident { ko: $ko:literal, en: $en:literal, ja: $ja:literal })*) => {
+        $($(#[$attr])* pub const $name: Text = Text { ko: $ko, en: $en, ja: $ja };)*
         #[cfg(test)]
         const ALL: &[(&str, Text)] = &[$((stringify!($name), $name)),*];
     };
@@ -159,6 +159,14 @@ texts! {
     OPEN_LOGS { ko: "로그 폴더 열기", en: "Open log folder", ja: "ログフォルダーを開く" }
     QUIT { ko: "종료", en: "Quit", ja: "終了" }
 
+    // ---- 창을 처음 닫았을 때의 알림 (Linux. Windows는 미니 플레이어가 알려 준다)
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    STILL_PLAYING {
+        ko: "창을 닫아도 음악은 계속 나와요. 다시 열거나 끄려면 트레이 아이콘을 누르세요.",
+        en: "Music keeps playing after you close the window. Use the tray icon to open midify again or quit.",
+        ja: "ウィンドウを閉じても音楽は続きます。もう一度開くときや終了するときは、トレイアイコンを押してください。"
+    }
+
     // ---- 트레이 메뉴의 업데이트 줄
     UPDATE_CHECK { ko: "업데이트 확인", en: "Check for updates", ja: "アップデートを確認" }
     UPDATE_DISABLED { ko: "자동 업데이트 꺼짐 (개발 빌드)", en: "Automatic updates off (dev build)", ja: "自動アップデートはオフ (開発ビルド)" }
@@ -179,7 +187,7 @@ texts! {
         en: "Download the installer and install it again",
         ja: "インストーラーをダウンロードして、もう一度インストールしてください"
     }
-    NO_APP_YET { ko: "아직 올린 Windows 앱이 없어요", en: "No Windows app has been uploaded yet", ja: "Windowsアプリはまだアップロードされていません" }
+    NO_APP_YET { ko: "아직 올린 앱이 없어요", en: "No app has been uploaded yet", ja: "アプリはまだアップロードされていません" }
     NO_SERVER { ko: "서버에 닿지 못했어요", en: "Couldn't reach the server", ja: "サーバーに接続できませんでした" }
     NO_INFO { ko: "업데이트 정보를 받지 못했어요", en: "Couldn't get the update info", ja: "アップデート情報を取得できませんでした" }
     BAD_INFO { ko: "업데이트 정보를 읽지 못했어요", en: "Couldn't read the update info", ja: "アップデート情報を読み取れませんでした" }

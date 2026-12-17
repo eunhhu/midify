@@ -2213,6 +2213,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "ureq",
  "windows",
+ "zbus",
 ]
 
 [[package]]

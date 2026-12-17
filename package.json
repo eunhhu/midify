@@ -9,6 +9,8 @@
     "dev": "bun run --filter '*' dev",
     "dev:server": "bun run --filter @midify/server dev",
     "dev:web": "bun run --filter @midify/web dev",
+    "build:linux": "sh deploy/package-linux.sh",
+    "package:deb": "sh deploy/package-linux.sh --deb",
     "typecheck": "bun run --filter '*' typecheck",
     "test": "bun run test:strings && bun run --filter '*' test",
     "test:strings": "bun test ./macos/strings.test.ts ./windows/dev/i18n.test.js",

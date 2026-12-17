@@ -580,8 +580,10 @@ export const MESSAGES = {
   ),
   'set.macApp': s('Mac 앱', 'Mac app', 'Macアプリ'),
   'set.windowsApp': s('Windows 앱', 'Windows app', 'Windowsアプリ'),
+  'set.linuxApp': s('Linux 앱', 'Linux app', 'Linuxアプリ'),
   'set.macAppSub': s('메뉴바·노치에서 바로 보는 맥 전용 앱', 'A native Mac app in your menu bar and notch', 'メニューバーとノッチですぐ見られるMac専用アプリ'),
   'set.windowsAppSub': s('창을 닫아도 트레이에서 계속 듣는 Windows 앱', 'A Windows app that keeps playing from the tray after you close it', 'ウィンドウを閉じてもトレイで再生が続くWindowsアプリ'),
+  'set.linuxAppSub': s('창을 닫아도 트레이에서 계속 듣는 Linux 앱', 'A Linux app that keeps playing from the tray after you close it', 'ウィンドウを閉じてもトレイで再生が続くLinuxアプリ'),
   'set.getApp': s('받기', 'Download', 'ダウンロード'),
   'set.macHowto': s(
     '받은 dmg를 열고 midify를 응용 프로그램 폴더로 끌어다 놓으세요. 처음 열 때 막히면 시스템 설정 › 개인정보 보호 및 보안에서 ‘그래도 열기’. 서버 주소는 들어가 있어서 아이디·비밀번호만 넣으면 돼요.',
@@ -604,6 +606,11 @@ export const MESSAGES = {
     (mode: string) => `재생 방식: ${mode}`,
     (mode) => `Playback engine: ${mode}`,
     (mode) => `再生方式: ${mode}`,
+  ),
+  'set.linuxHowto': s(
+    'Ubuntu 22.04·Debian 12 이상 (64비트 PC) · 받은 폴더에서 sudo apt install ./midify-linux.deb 를 실행하세요. 서버 주소는 들어가 있어서 아이디·비밀번호만 넣으면 돼요.',
+    'Ubuntu 22.04 or Debian 12 and later (64-bit PC) · In the download folder, run sudo apt install ./midify-linux.deb. The server address is already set, so you only need your username and password.',
+    'Ubuntu 22.04・Debian 12以降 (64ビットPC) · ダウンロードしたフォルダーで sudo apt install ./midify-linux.deb を実行してください。サーバーのアドレスは設定済みなので、ユーザー名とパスワードを入力するだけです。',
   ),
   'update.build': f(
     (version: string, build: number | undefined) => `v${version}${build ? ` (빌드 ${build})` : ''}`,
@@ -631,11 +638,13 @@ export const MESSAGES = {
   'update.failed': s('업데이트하지 못했어요', "Couldn't update", 'アップデートできませんでした'),
   'update.disabled': s('개발 빌드 (자동 업데이트 꺼짐)', 'Dev build (automatic updates off)', '開発ビルド (自動アップデートはオフ)'),
   'update.auto': s('새 버전이 나오면 스스로 받아서 끌 때 바꿔요', 'New versions download by themselves and install when you quit', '新しいバージョンは自動でダウンロードされ、終了時に更新されます'),
+  'update.autoManual': s('새 버전이 나오면 여기서 알려 드려요', 'New versions are announced here', '新しいバージョンが出たらここでお知らせします'),
   'update.restart': s('다시 시작', 'Restart', '再起動'),
   'update.check': s('업데이트 확인', 'Check for updates', 'アップデートを確認'),
 
   // ---------------------------------------------------------------- 소리
   'sound.noSafari': s('Safari·iPhone에선 못 써요', "Doesn't work on Safari or iPhone", 'Safari・iPhoneでは使えません'),
+  'sound.noLinux': s('Linux 앱에선 못 써요', "Doesn't work in the Linux app", 'Linuxアプリでは使えません'),
   'sound.normalize': s('음량 평준화', 'Volume leveling', '音量の均一化'),
   'sound.normalizeSub': s('곡마다 소리 크기를 맞춰요. 유난히 큰 곡을 줄여요', 'Evens out loudness between songs by turning down the loud ones', '曲ごとの音量をそろえます。特に大きい曲を下げます'),
   'sound.normalizeNo': s(
@@ -679,6 +688,7 @@ export const MESSAGES = {
   'login.askAdmin': s('계정은 이 서버의 관리자에게 받아 주세요.', 'Ask the admin of this server for an account.', 'アカウントはこのサーバーの管理者から受け取ってください。'),
   'login.getMac': s('Mac 앱 받기', 'Get the Mac app', 'Macアプリをダウンロード'),
   'login.getWindows': s('Windows 앱 받기', 'Get the Windows app', 'Windowsアプリをダウンロード'),
+  'login.getLinux': s('Linux 앱 받기', 'Get the Linux app', 'Linuxアプリをダウンロード'),
   'login.macHowto': s(
     'macOS 15 이상 · 받은 dmg를 열고 midify를 응용 프로그램 폴더로 끌어다 놓으세요. 처음 열 때 막히면 시스템 설정 › 개인정보 보호 및 보안에서 ‘그래도 열기’. 서버 주소는 들어가 있어요.',
     'macOS 15 or later · Open the dmg and drag midify to the Applications folder. If macOS blocks it the first time, go to System Settings › Privacy & Security and choose “Open Anyway”. The server address is already set.',

@@ -1,4 +1,4 @@
-//! 빌드할 때 박는 값 (deploy/windows.sh가 환경 변수로 넘긴다) + 이 컴퓨터에 남기는 작은 설정.
+//! 빌드할 때 박는 값 (deploy/windows.sh · linux-app.sh가 환경 변수로 넘긴다) + 이 컴퓨터에 남기는 작은 설정.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -6,11 +6,14 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-/// 앱에 박히는 기본 서버 (배포 빌드는 deploy/windows.sh가 MIDIFY_SERVER로 넘긴다. 없으면 로컬 개발 서버). 개발·점검 땐 실행 환경의 MIDIFY_SERVER가 이긴다
+/// 앱에 박히는 기본 서버 (배포 빌드는 배포 스크립트가 MIDIFY_SERVER로 넘긴다. 없으면 로컬 개발 서버). 개발·점검 땐 실행 환경의 MIDIFY_SERVER가 이긴다
 const DEFAULT_SERVER: &str = match option_env!("MIDIFY_SERVER") {
     Some(s) => s,
     None => "http://127.0.0.1:3000",
 };
+
+/// 웹에 알리는 플랫폼이자 서버에 새 버전을 묻는 이름 (GET /api/app/{OS}). 맥에서 개발할 때도 windows
+pub const OS: &str = if cfg!(target_os = "linux") { "linux" } else { "windows" };
 
 /// 늘 커지는 빌드 번호 (UTC yyyymmddHHMM, 맥과 같은 방식). 개발 빌드는 0
 pub fn build() -> u64 {
@@ -22,8 +25,10 @@ pub fn update_key() -> Option<&'static str> {
     option_env!("MIDIFY_UPDATE_KEY").filter(|s| !s.is_empty())
 }
 
+/// 보여 줄 버전 '0.2.2' (Linux 패키지는 '0.2.2+빌드 번호'로 짓는다 → 뒤는 뗀다)
 pub fn version(app: &AppHandle) -> String {
-    app.package_info().version.to_string()
+    let v = &app.package_info().version;
+    format!("{}.{}.{}", v.major, v.minor, v.patch)
 }
 
 /// 서버 주소 (끝 / 없이). 'https://music.example.com'
@@ -44,7 +49,7 @@ pub fn same_origin(a: &tauri::Url, b: &tauri::Url) -> bool {
     a.scheme() == b.scheme() && a.host_str() == b.host_str() && a.port_or_known_default() == b.port_or_known_default()
 }
 
-/// %LOCALAPPDATA%\dev.midify.windows (로그·업데이트)
+/// %LOCALAPPDATA%\dev.midify.windows · ~/.local/share/dev.midify.linux (로그·업데이트)
 pub fn local_dir(app: &AppHandle) -> PathBuf {
     app.path().app_local_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("midify"))
 }

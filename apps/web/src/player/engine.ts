@@ -112,6 +112,12 @@ function isAppleWebKit(): boolean {
 }
 
 /**
+ * hls.js로 곡의 맨 앞에 갈 땐 1ms 안쪽으로. 곡 경계에 딱 맞추면 소수점 오차로 앞 곡의 마지막 조각부터 받아 버퍼가 그 자리에서 끝나는데,
+ * WebKitGTK(Linux 앱)는 버퍼 끝으로 탐색하면 그 뒤를 채워도 영영 기다린다 (재생 중으로 보이는데 소리가 없다)
+ */
+const INSIDE = 0.001
+
+/**
  * Apple(WebKit)은 네이티브 HLS가 백그라운드 재생에 가장 강하다 → 무조건 네이티브.
  * 그 외 브라우저는 canPlayType이 HLS를 'maybe'라고 해도 hls.js(MSE)를 쓴다. (동작이 검증된 쪽)
  */
@@ -605,7 +611,7 @@ export class PlayerEngine {
       void this.#HlsLib!.then((HlsCtor) => {
         if (seq !== this.#loadSeq) return // 그새 다른 스트림을 부름
         this.#hls?.destroy()
-        const hls = new HlsCtor({ startPosition: target, maxBufferLength: 60 })
+        const hls = new HlsCtor({ startPosition: target + INSIDE, maxBufferLength: 60 })
         hls.on(HlsCtor.Events.ERROR, (_e, data) => {
           if (!data.fatal) return
           if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR) hls.startLoad()
@@ -793,7 +799,7 @@ export class PlayerEngine {
 
   #seekStream(t: number) {
     if (this.#pendingSeek !== null) this.#pendingSeek = t
-    else this.audio.currentTime = t
+    else this.audio.currentTime = this.mode === 'hlsjs' ? t + INSIDE : t
     this.#lastTime = -1
     this.#tick(true)
   }

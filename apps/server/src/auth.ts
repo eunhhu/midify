@@ -8,7 +8,7 @@
 import { and, eq, gt, lt, or, sql } from 'drizzle-orm'
 import { db } from './db/client.ts'
 import { loginLinks, sessions, users } from './db/schema.ts'
-import { invalidateUser, userById, userByIdentity, type User } from './users.ts'
+import { invalidateUser, loadUserByIdentity, userById, type User } from './users.ts'
 
 export const SESSION_COOKIE = 'midify_session'
 export const SESSION_MAX_AGE = 60 * 60 * 24 * 365 // 친구들이 매번 로그인하지 않게 1년
@@ -120,7 +120,7 @@ export async function checkLogin(username: string, password: string, ip: string)
   const id = username.trim().toLowerCase()
   const wait = Math.max(blockedFor(`u:${id}`, MAX_PER_USER), blockedFor(`ip:${ip}`, MAX_PER_IP))
   if (wait > 0) throw new LoginBlockedError(wait)
-  const user = await userByIdentity(id)
+  const user = await loadUserByIdentity(id)
   const ok = user?.passwordHash ? await Bun.password.verify(password, user.passwordHash) : (await Bun.password.verify(password, await dummy()), false)
   if (!ok || !user) {
     fail(`u:${id}`)

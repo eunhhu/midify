@@ -91,9 +91,9 @@ export function SettingsPage() {
     enabled: !!me()?.dev,
   }))
   const row = 'flex items-center justify-between gap-4 border-b border-line py-4'
-  // 맥·Windows 브라우저에서 열었으면 데스크톱 앱 받기 (로그인 전 첫 화면에도 있다). Windows 앱 안에선 앱 버전·업데이트
-  const [macApp] = createResource(() => fetchDesktopApp())
-  const [macHint, setMacHint] = createSignal(false)
+  // 맥·Windows·Linux 브라우저에서 열었으면 데스크톱 앱 받기 (로그인 전 첫 화면에도 있다). 앱 안에선 앱 버전·업데이트
+  const [getApp] = createResource(() => fetchDesktopApp())
+  const [howto, setHowto] = createSignal(false)
 
   return (
     <div class="mx-auto w-full max-w-2xl pb-10">
@@ -279,34 +279,34 @@ export function SettingsPage() {
             />
           </label>
         </Show>
-        <Show when={macApp()}>
+        <Show when={getApp()}>
           {(m) => (
-            <div class={macHint() ? row.replace('border-b border-line', '') : row}>
+            <div class={howto() ? row.replace('border-b border-line', '') : row}>
               <div class="min-w-0">
-                <div class="font-medium">{m().os === 'mac' ? tr('set.macApp') : tr('set.windowsApp')}</div>
+                <div class="font-medium">{tr(APP_NAME[m().os])}</div>
                 <div class="text-sm text-faint">
-                  {m().os === 'mac' ? tr('set.macAppSub') : tr('set.windowsAppSub')} ·{' '}
+                  {tr(({ mac: 'set.macAppSub', windows: 'set.windowsAppSub', linux: 'set.linuxAppSub' } as const)[m().os])} ·{' '}
                   {m().version ? `v${m().version} · ` : ''}
                   {fmtMB(m().size)}
                 </div>
               </div>
               <a
                 href={m().url}
-                download={m().os === 'mac' ? 'midify-mac.dmg' : 'midify-windows-setup.exe'}
+                download={m().file}
                 class="shrink-0 rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]"
-                onClick={() => setMacHint(true)}
+                onClick={() => setHowto(true)}
               >
                 {tr('set.getApp')}
               </a>
             </div>
           )}
         </Show>
-        <Show when={macHint()}>
-          <p class="border-b border-line pb-4 text-sm leading-relaxed text-dim" role="status">
-            {macApp()?.os === 'windows'
-              ? tr('set.windowsHowto')
-              : tr('set.macHowto')}
-          </p>
+        <Show when={howto() && getApp()}>
+          {(m) => (
+            <p class="border-b border-line pb-4 text-sm leading-relaxed text-dim" role="status">
+              {tr(({ mac: 'set.macHowto', windows: 'set.windowsHowto', linux: 'set.linuxHowto' } as const)[m().os])}
+            </p>
+          )}
         </Show>
 
         <Show when={me()?.dev}>
@@ -353,9 +353,15 @@ export function QueuePage() {
   )
 }
 
-/** Windows 앱 안: 앱 버전 · 업데이트 (앱이 6시간마다 스스로 확인하고, 받아 두면 끌 때 설치한다) */
+const APP_NAME = { mac: 'set.macApp', windows: 'set.windowsApp', linux: 'set.linuxApp' } as const
+
+/**
+ * Windows·Linux 앱 안: 앱 버전 · 업데이트 (앱이 6시간마다 스스로 확인한다).
+ * Windows는 받아 두었다가 끌 때 설치하고, Linux(.deb)는 관리자 권한이 필요해 새 버전을 알리고 받게만 한다
+ */
 function DesktopAppRow(p: { row: string }) {
   const u = desktopUpdate
+  const linux = () => desktopInfo()?.platform === 'linux'
   const line = () => {
     const s = u()
     const info = desktopInfo()
@@ -369,7 +375,7 @@ function DesktopAppRow(p: { row: string }) {
       case 'ready':
         return `${cur} · ${tr('update.ready', s.version ?? '?')}`
       case 'manual':
-        return `${cur} · ${tr('update.manual', s.version ?? '?', s.message)}`
+        return `${cur} · ${tr('update.manual', s.version ?? '?', linux() ? undefined : s.message)}`
       case 'installing':
         return `${cur} · ${tr('update.installing')}`
       case 'upToDate':
@@ -379,22 +385,24 @@ function DesktopAppRow(p: { row: string }) {
       case 'disabled':
         return `${cur} · ${tr('update.disabled')}`
       default:
-        return `${cur} · ${tr('update.auto')}`
+        return `${cur} · ${linux() ? tr('update.autoManual') : tr('update.auto')}`
     }
   }
   const busy = () => ['checking', 'downloading', 'installing', 'disabled'].includes(u()?.phase ?? '')
+  /** 새 버전을 브라우저로 받게 한다 (이미 깔린 Windows 앱은 'download'를 모른다 → 예전처럼 다시 확인) */
+  const toGet = () => linux() && u()?.phase === 'manual'
   return (
     <div class={p.row}>
       <div class="min-w-0">
-        <div class="font-medium">{tr('set.windowsApp')}</div>
+        <div class="font-medium">{tr(APP_NAME[desktopInfo()?.platform ?? 'windows'])}</div>
         <div class="text-sm text-faint">{line()}</div>
       </div>
       <button
         class="shrink-0 rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12] disabled:opacity-40"
         disabled={busy()}
-        onClick={() => desktopApp(u()?.phase === 'ready' ? 'install' : 'check')}
+        onClick={() => desktopApp(u()?.phase === 'ready' ? 'install' : toGet() ? 'download' : 'check')}
       >
-        {u()?.phase === 'ready' ? tr('update.restart') : tr('update.check')}
+        {u()?.phase === 'ready' ? tr('update.restart') : toGet() ? tr('set.getApp') : tr('update.check')}
       </button>
     </div>
   )

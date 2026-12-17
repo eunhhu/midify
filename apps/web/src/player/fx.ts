@@ -14,10 +14,12 @@
  *
  * Apple(WebKit) 네이티브 HLS는 Web Audio에 물리면 소리가 안 나거나 잠금 화면·백그라운드에서 멈출 수 있어 그래프를 안 쓴다:
  * 평준화만 audio.volume으로 (iPhone은 웹에서 음량을 못 바꿔 그것도 못 한다). EQ·크로스페이드·gapless는 끔.
+ * WebKitGTK(Linux 앱)도 안 쓴다: 그래프에 물린 채 탐색하면 소리 없이 1초쯤 가다 멈춘 채 돌아오지 않을 때가 있다 (재생 중으로 보인다).
  * createMediaElementSource는 되돌릴 수 없다 → 컨텍스트가 실제로 돌고 있을 때만(running) A를 그래프에 붙인다.
  */
 import type Hls from 'hls.js'
 import { createEffect, createRoot, createSignal } from 'solid-js'
+import { isWebKitGTK } from '../lib/platform.ts'
 import { dbToGain, EQ_BANDS, eqActive, eqPreampDb, normGainDb, sound } from '../lib/sound.ts'
 import type { PlayerEngine } from './engine.ts'
 import { measureSilence, silenceOf } from './silence.ts'
@@ -88,7 +90,7 @@ export class AudioFx {
 
   constructor(private readonly engine: PlayerEngine) {
     this.a = engine.audio
-    this.webAudio = engine.mode === 'hlsjs' && typeof AudioContext !== 'undefined'
+    this.webAudio = engine.mode === 'hlsjs' && typeof AudioContext !== 'undefined' && !isWebKitGTK()
     this.elementVolume = !isTouchApple()
 
     const a = this.a

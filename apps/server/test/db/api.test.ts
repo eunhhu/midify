@@ -70,7 +70,7 @@ describe('계정', () => {
     }
   })
 
-  test('맥 앱 받기는 로그인 없이 열려 있고, 올린 파일이 없으면 404', async () => {
+  test('데스크톱 앱 받기는 로그인 없이 열려 있고, 올린 파일이 없으면 404', async () => {
     env.dev = false
     const dir = env.downloadsDir
     try {
@@ -111,6 +111,14 @@ describe('계정', () => {
       const archive = await alice.get('/api/download/mac-update')
       expect(archive.status).toBe(200)
       expect(archive.headers.get('content-disposition')).toContain('midify-mac.aar')
+
+      // Linux: 패키지는 앱이 스스로 못 바꾼다 → 해시·서명 없이 올리고 새 빌드 번호만 알린다
+      expect((await alice.get('/api/app/linux')).status).toBe(404)
+      await Bun.write(join(dir, 'midify-linux.deb'), new Uint8Array([1, 2, 3]))
+      await Bun.write(join(dir, 'midify-linux.json'), JSON.stringify({ version: '0.2.2', build: 202612170000 }))
+      expect((await alice.get('/api/app/linux')).data).toMatchObject({ url: '/api/download/linux', size: 3, version: '0.2.2', build: 202612170000, update: null })
+      const deb = await alice.get('/api/download/linux')
+      expect(deb.headers.get('content-disposition')).toContain('midify-linux.deb')
     } finally {
       env.dev = true
       await rm(dir, { recursive: true, force: true })

@@ -1,7 +1,7 @@
 {
   "name": "@midify/windows",
   "private": true,
-  "description": "midify Windows 앱 (Tauri). 빌드·배포는 deploy/windows.sh",
+  "description": "midify Windows·Linux 앱 (Tauri). 빌드·배포는 deploy/windows.sh · deploy/linux-app.sh",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",

@@ -1,6 +1,6 @@
 # midify
 
-여럿이 함께 쓰는 셀프호스팅 음악 스트리밍. 내 컴퓨터에 서버를 띄우고, 계정을 나눠 준 사람들과 웹·폰·맥·Windows에서 같이 듣는다.
+여럿이 함께 쓰는 셀프호스팅 음악 스트리밍. 내 컴퓨터에 서버를 띄우고, 계정을 나눠 준 사람들과 웹·폰·맥·Windows·Linux에서 같이 듣는다.
 
 - **API 키가 필요 없다**: 곡 정보는 iTunes Search API, 가사는 LRCLIB, 음원은 서버가 YouTube에서 직접 받는다
 - **외부 프로그램이 필요 없다**: ffmpeg·yt-dlp·Docker 없이 Bun 하나로 서버·DB(내장 Postgres)·변환까지
@@ -14,7 +14,7 @@
 - **기기 간 이어 듣기**: 웹에서 듣던 곡을 맥 앱에서 그 자리부터
 - **가사**: 싱크 가사 우선
 - **오프라인 듣기**: 곡·플레이리스트·좋아요를 기기에 저장해 두면 인터넷 없이
-- **소리**: 음량 평준화 · 곡 사이 공백 없애기 · 크로스페이드 · 5밴드 이퀄라이저 (아이폰·아이패드 홈 화면 앱은 빠짐)
+- **소리**: 음량 평준화 · 곡 사이 공백 없애기 · 크로스페이드 · 5밴드 이퀄라이저 (아이폰·아이패드 홈 화면 앱과 Linux 앱은 빠짐)
 - **한국어·영어·일본어**: 기기 언어를 따르고 설정에서 바꾼다 (기기마다 따로)
 - **YouTube 곡** (설정에서 켬, 기본 꺼짐): iTunes에 없는 노래도 YouTube 영상을 곡으로 검색에 섞는다
 
@@ -24,6 +24,7 @@
 - **폰·태블릿**: 홈 화면에 추가하는 앱(PWA). 잠금화면 조작, 백그라운드에서도 다음 곡으로 넘어간다. 폰 브라우저 탭으로 열면 기기·브라우저에 맞춘 설치 안내가 뜬다
 - **macOS** (15+): SwiftUI 네이티브 앱. 웹과 같은 화면에 메뉴바·노치에서 지금 곡과 조작, 자동 업데이트
 - **Windows** (10·11): 배포한 웹을 띄우는 Tauri 앱에 트레이 미니 플레이어·미디어 키·자동 업데이트 ([windows/README.md](windows/README.md))
+- **Linux** (Ubuntu 22.04·Debian 12 이상, x86_64): Windows 앱과 같은 껍데기의 `.deb`. 트레이 메뉴와 새 버전 알림
 
 ## 바로 써 보기 (내 컴퓨터에서)
 
@@ -36,6 +37,34 @@ bun run dev    # 서버 :3000 + 웹 :5173
 ```
 
 http://localhost:5173 을 열면 로그인 없이 `local` 사용자로 들어간다 (설정에서 사용자를 바꿔 여러 명을 흉내 낼 수 있다). 처음 트는 곡은 서버가 받아서 변환하는 몇 초가 걸리고, 그다음부터는 바로 나온다.
+
+## Linux 서버를 실행 파일 하나로 / Debian 패키지
+
+서버를 직접 돌리는 사람을 위한 것이다 (이미 있는 서버에 붙는 데스크톱 앱은 [아래](#맥windowslinux-앱-나눠-주기)). 서버와 웹 플레이어, DB 마이그레이션, Bun, PostgreSQL을 실행 파일 하나에 담는다. 실행할 컴퓨터에 Bun·Node.js·PostgreSQL을 따로 설치할 필요가 없다. **설치만 `sudo`로 하고, 관리자 생성과 서버 실행은 같은 일반 사용자로** 한다.
+
+```bash
+# Debian/Ubuntu 계열 (amd64 예시)
+sudo apt install ./dist/midify_0.1.0_amd64.deb
+midify admin       # 첫 관리자(admin) 생성. 다시 실행하면 비밀번호가 바뀐다
+midify             # http://127.0.0.1:3000 에서 로그인
+```
+
+- 설치 없이 쓰려면 `dist/midify`만 복사하고 `./midify admin`, `./midify`로 실행한다. 필요하면 `chmod +x ./midify`.
+- 패키지 설치 후 백그라운드 실행은 `midify` 대신 `systemctl --user daemon-reload` 후 `systemctl --user enable --now midify.service`. 로그는 `journalctl --user -u midify -f`. 로그아웃한 뒤에도 켜 두려면 `sudo loginctl enable-linger $USER`.
+- 한 데이터로 서버는 하나만 뜬다. 떠 있는 동안 `midify admin`을 실행하는 것은 괜찮다. `./deploy/linux.sh`로 올린 서버와는 유닛 이름(`midify.service`)이 같으니 한 컴퓨터에서 같이 쓰지 않는다.
+- 항상 로그인이 필요한 운영 모드다. 기본 데이터 위치는 `~/.local/share/midify/` (`XDG_DATA_HOME` 기준)로, 소스 실행 시의 `data/`와 별개다. 내장 DB는 `pg/` 아래의 사용자 전용 소켓만 쓰고 TCP 포트를 열지 않는다. 첫 실행 때 PostgreSQL 실행 파일을 `~/.cache/midify/`에 푼다.
+- 현재 디렉터리의 `.env`는 읽지 않는다. 포트는 `PORT=3100 midify`처럼 바꾼다. 기존 PostgreSQL을 쓰려면 `midify admin`과 `midify` **양쪽에 같은 `DATABASE_URL`**을 설정한다. 기존 음원 경로는 `MEDIA_DIR`로 지정한다.
+
+### 직접 빌드하기
+
+빌드할 Linux 환경(x86_64 또는 arm64)에 Bun 1.4.5, Node.js 22.12 이상, GNU tar, gzip이 필요하다. `.deb`를 만들 때만 `dpkg`가 추가로 필요하다.
+
+```bash
+bun install --frozen-lockfile
+bun run package:deb   # dist/midify + dist/midify_0.1.0_<아키텍처>.deb
+# 실행 파일만 만들 때: bun run build:linux
+# 패키지 버전 변경: DEB_VERSION=0.1.1 bun run package:deb
+```
 
 ## 내 서버로 운영하기
 
@@ -69,17 +98,19 @@ http://localhost:5173 을 열면 로그인 없이 `local` 사용자로 들어간
 | `INGEST_CONCURRENCY` | `2` | 동시에 받는 곡 수 |
 | `MATCH_REFRESH` | 켜짐 | `0`이면 매칭 방식이 바뀌어도 받아 둔 곡을 다시 맞추지 않는다 |
 
-### 맥·Windows 앱 나눠 주기
+### 맥·Windows·Linux 앱 나눠 주기
 
-로그인 전 첫 화면에 '앱 받기' 버튼이 뜬다 (맥에서 열면 dmg, Windows에서 열면 설치 파일). 서버의 `data/downloads`에 파일이 있으면 보인다.
+로그인 전 첫 화면에 '앱 받기' 버튼이 뜬다 (맥에서 열면 dmg, Windows에서 열면 설치 파일, x86_64 Linux에서 열면 deb). 서버의 `data/downloads`에 파일이 있으면 보인다.
 
 ```bash
 ./deploy/mac.sh       # MIDIFY_SERVER·DEPLOY_HOST는 deploy/local.env나 명령줄 환경 변수로
 ./deploy/windows.sh
+./deploy/linux-app.sh   # Docker 컨테이너에서 빌드 (맥에서도 된다)
 ```
 
-- 이 맥에서 빌드해 서버의 `~/work/midify/data/downloads`로 올린다. `MIDIFY_SERVER`가 앱에 박히는 서버 주소다 (맥 앱은 로그인 화면에서 바꿀 수 있고, Windows 앱은 그 주소의 웹을 띄운다). Windows 교차 빌드에 필요한 도구는 `deploy/windows.sh` 맨 위
-- 자동 업데이트: 배포할 때마다 앱 묶음을 Ed25519로 서명해 같이 올리고, 깔린 앱이 받아서 확인한 뒤 바꿔 끼운다. 서명 키는 처음 배포할 때 `~/.config/midify/update-signing.key`(`MIDIFY_UPDATE_KEY_FILE`)에 생긴다. **잃어버리면 깔린 앱이 새 업데이트를 거부**하니 백업해 둘 것
+- 이 맥에서 빌드해 서버의 `~/work/midify/data/downloads`로 올린다. `MIDIFY_SERVER`가 앱에 박히는 서버 주소다 (맥 앱은 로그인 화면에서 바꿀 수 있고, Windows·Linux 앱은 그 주소의 웹을 띄운다). Windows 교차 빌드에 필요한 도구는 `deploy/windows.sh` 맨 위
+- Linux는 받은 폴더에서 `sudo apt install ./midify-linux.deb`. 패키지 이름은 `midify-desktop`이라 위의 서버 패키지(`midify`)와 같이 깔 수 있다. 설치에 관리자 권한이 필요해 스스로 업데이트하지 않고, 새 버전이 올라오면 트레이와 설정 화면에서 알린다
+- 자동 업데이트 (맥·Windows): 배포할 때마다 앱 묶음을 Ed25519로 서명해 같이 올리고, 깔린 앱이 받아서 확인한 뒤 바꿔 끼운다. 서명 키는 처음 배포할 때 `~/.config/midify/update-signing.key`(`MIDIFY_UPDATE_KEY_FILE`)에 생긴다. **잃어버리면 깔린 앱이 새 업데이트를 거부**하니 백업해 둘 것
 - 개발자 서명이 없어서 받은 사람은 처음 한 번 '그래도 열기'(맥: 시스템 설정 › 개인정보 보호 및 보안) 또는 SmartScreen '추가 정보' › '실행'(Windows)
 
 ## 어떻게 돌아가나
@@ -88,7 +119,7 @@ http://localhost:5173 을 열면 로그인 없이 `local` 사용자로 들어간
 apps/server   Bun · Elysia · Drizzle · PostgreSQL            API, 매칭, 곡 받기·변환, HLS
 apps/web      Solid · TanStack Router/Query · Tailwind · PWA  플레이어
 macos/        SwiftUI · AVPlayer (macOS 15+)                  네이티브 앱 (bun 워크스페이스 밖)
-windows/      Tauri 2 · WebView2                              웹을 띄우는 껍데기 (bun 워크스페이스 밖)
+windows/      Tauri 2 · WebView2 / WebKitGTK                  웹을 띄우는 껍데기: Windows·Linux (bun 워크스페이스 밖)
 ```
 
 ### 큐 = HLS 스트림 하나

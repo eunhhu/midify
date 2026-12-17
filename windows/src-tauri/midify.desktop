@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=midify
+Comment=Music streaming for you and your friends
+Comment[ko]=친구들과 함께 쓰는 음악 스트리밍
+Comment[ja]=友だちと使う音楽ストリーミング
+Exec={{exec}}
+Icon={{icon}}
+StartupWMClass={{exec}}
+Categories=AudioVideo;Audio;Player;
+Terminal=false

@@ -1,6 +1,6 @@
-# midify Windows 앱
+# midify Windows·Linux 앱
 
-배포된 웹(빌드할 때 정한 `MIDIFY_SERVER` 주소)을 WebView2 창에 그대로 띄우는 Tauri 2 껍데기다. 화면과 기능은 웹 그대로라 웹을 배포하면 이 앱도 바로 같은 화면이 된다. 껍데기가 맡는 건 이것뿐이다:
+배포된 웹(빌드할 때 정한 `MIDIFY_SERVER` 주소)을 WebView2(Linux는 WebKitGTK) 창에 그대로 띄우는 Tauri 2 껍데기다. 아래는 Windows 기준이고, 다른 점은 [Linux에서](#linux에서)에 모았다. 화면과 기능은 웹 그대로라 웹을 배포하면 이 앱도 바로 같은 화면이 된다. 껍데기가 맡는 건 이것뿐이다:
 
 - **창을 닫아도 계속 재생**: 닫기(X)를 누르면 창을 숨긴다. 음악은 그대로 나오고 앱은 트레이에 남는다. 끄는 건 트레이나 미니 플레이어의 '종료'다. 처음 닫을 때 한 번 미니 플레이어를 띄워 이 사실을 알려 준다.
 - **트레이 미니 플레이어** (맥 메뉴바 팝오버의 짝): 트레이 아이콘을 왼쪽 클릭하면 열린다. 아트·제목·진행(끌어서 이동)·셔플·이전·재생·다음·반복·좋아요·재생 목록(누르면 그 곡, 못 가져온 곡은 다시 가져오기)·업데이트·창 열기·종료가 들어 있다.
@@ -15,11 +15,22 @@
   - 기본은 WebView2가 웹의 `navigator.mediaSession`을 SMTC로 넘기는 방식이다.
   - 안 되면 트레이 › 문제 해결 › '미디어 키를 앱이 직접 처리'를 켠다. 다음 실행부터 앱이 메인 창에 SMTC를 직접 붙이고, WebView2 쪽 미디어 세션은 끈다.
 - **서명된 자동 업데이트**: 맥 앱과 같은 키·방식이다 (`src-tauri/src/updater.rs`, `deploy/windows.sh`).
-- **언어** (한국어·영어·일본어): 웹 설정에서 고른 화면 언어를 트레이 메뉴·미니 플레이어·오버레이·연결 중 화면·업데이트 오류도 따른다. 웹이 상태와 같이 보내 주는 값(`lang`)을 `prefs.json`에 적어 두었다가 다음엔 웹이 뜨기 전부터 쓴다. 아직 받은 적이 없으면 Windows 표시 언어, 셋 중에 없으면 영어다.
+- **언어** (한국어·영어·일본어): 웹 설정에서 고른 화면 언어를 트레이 메뉴·미니 플레이어·오버레이·연결 중 화면·업데이트 오류도 따른다. 웹이 상태와 같이 보내 주는 값(`lang`)을 `prefs.json`에 적어 두었다가 다음엔 웹이 뜨기 전부터 쓴다. 아직 받은 적이 없으면 시스템 언어, 셋 중에 없으면 영어다.
 - **진단 로그**: `%LOCALAPPDATA%\dev.midify.windows\logs\midify.log` (트레이 › 문제 해결 › 로그 폴더 열기). 다음이 남는다:
   - 재생 상태: 곡·재생 상태가 바뀔 때, 그리고 재생 중이면 1분마다. 숨긴 창에서도 계속 도는지 보려고 남긴다.
   - SMTC 세션 목록: 어느 앱 이름으로 잡혔는지.
   - 업데이트 단계.
+
+## Linux에서
+
+같은 껍데기를 `.deb`(x86_64, Ubuntu 22.04·Debian 12 이상)로 짓는다: `./deploy/linux-app.sh`. 다른 점은 이것뿐이다 (`src-tauri/src/linux.rs`, `src-tauri/tauri.linux.conf.json`):
+
+- **트레이는 메뉴만**: 트레이 아이콘이 누름을 알려 주지 않아(AppIndicator) 미니 플레이어를 열 수 없다. 화면 위 오버레이도 없다. '로그 폴더 열기'는 하위 메뉴 없이 바로 있다.
+- **미디어 키**: WebKitGTK가 MPRIS로 받아 웹에 넘긴다 (데스크톱의 미디어 위젯에도 곡과 아트가 뜬다). 앱이 따로 하는 일은 없다.
+- **웹 화면**: 선택칸과 세로 막대를 GTK 모양으로 그려 깨지므로 웹이 이 웹뷰에서만 따로 그린다 (`apps/web/src/styles.css` 맨 아래).
+- **트레이가 없으면 닫기 = 종료**: GNOME은 확장(AppIndicator)이 없으면 트레이가 없다. 그때 창을 숨기면 끌 길이 없으므로 앱을 끝낸다. 트레이가 있으면 처음 닫을 때 한 번 데스크톱 알림으로 '계속 재생돼요'를 알려 준다.
+- **새 버전은 알리기만**: 패키지 설치엔 관리자 권한이 필요하다. 6시간마다 빌드 번호를 비교해 트레이와 웹 설정에서 알리고, 누르면 브라우저로 새 `.deb`를 받는다. 설치한 뒤 앱을 끄고(트레이 › 종료) 다시 켜면 새 버전이다.
+- **이름**: 패키지·실행 파일은 `midify-desktop`, 데이터는 `~/.local/share/dev.midify.linux` (로그는 그 안의 `logs/midify.log`). `midify`는 서버 패키지의 이름이다.
 
 ## 구조
 
@@ -33,6 +44,7 @@ src-tauri/src/tray.rs      트레이 아이콘·메뉴
 src-tauri/src/updater.rs   자동 업데이트
 src-tauri/src/i18n.rs      언어 정하기·기억하기 + 트레이·업데이트 문구
 src-tauri/src/smtc.rs      SMTC (Windows 전용): 세션 진단 + 직접 처리 모드
+src-tauri/src/linux.rs     Linux 전용: 트레이가 있는지 확인 · 데스크톱 알림
 ui/                        앱에 든 화면: index.html(연결 중) · mini.html(미니 플레이어) · island.html(오버레이) · 글꼴(Pretendard·Instrument Serif, OFL)
 ui/i18n.js                 앱에 든 화면의 문구 (세 언어를 나란히)
 dev/i18n.test.js           문구 검사: 빠진 언어·없는 키·안 쓰는 키·사전 밖에 남은 한국어 (bun run test)
@@ -58,7 +70,7 @@ cd windows && PATH="/opt/homebrew/opt/llvm/bin:$PATH" bun run check
 
 문구를 고치거나 더하면 세 언어를 같이 적고 `cd windows && bun run test`(화면)와 `cargo test`(트레이·업데이트)를 돌린다.
 
-배포는 `./deploy/windows.sh` (`--local`이면 서버에 올리지 않는다. 서버 주소·올릴 곳은 `deploy/local.env.example`).
+배포는 `./deploy/windows.sh`, Linux는 `./deploy/linux-app.sh` (`--local`이면 서버에 올리지 않는다. 서버 주소·올릴 곳은 `deploy/local.env.example`).
 
 ## Windows 실기기에서 확인할 것
 

@@ -35,6 +35,11 @@ export async function userById(id: number): Promise<User | null> {
 export async function userByIdentity(identity: string): Promise<User | null> {
   const hit = byIdentity.get(identity)
   if (hit && Date.now() - hit.at < TTL) return hit.user
+  return loadUserByIdentity(identity)
+}
+
+/** 로그인용: 기억해 둔 것을 쓰지 않는다. 비밀번호는 다른 프로세스(scripts/admin.ts)가 바꾸기도 한다 */
+export async function loadUserByIdentity(identity: string): Promise<User | null> {
   const [user] = await db.select().from(users).where(eq(users.identity, identity))
   return user ? remember(user) : null
 }

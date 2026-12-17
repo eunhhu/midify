@@ -1,6 +1,6 @@
-//! 트레이 아이콘. 왼쪽 클릭 = 미니 플레이어, 두 번 클릭 = 창 열기, 오른쪽 클릭 = 메뉴.
+//! 트레이 아이콘. 왼쪽 클릭 = 미니 플레이어, 두 번 클릭 = 창 열기, 오른쪽 클릭 = 메뉴. (Linux는 어떻게 눌러도 메뉴)
 
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
@@ -34,25 +34,23 @@ pub fn create(app: &AppHandle, native_media: bool, island_on: bool) -> tauri::Re
     let update = MenuItem::with_id(app, "update", i18n::UPDATE_CHECK.t(), updater::enabled(), none)?;
     let native = CheckMenuItem::with_id(app, "native-media", i18n::NATIVE_MEDIA.t(), true, native_media, none)?;
     let logs = MenuItem::with_id(app, "logs", i18n::OPEN_LOGS.t(), true, none)?;
-    let help = Submenu::with_items(app, i18n::TROUBLESHOOTING.t(), true, &[&native, &logs])?;
     let quit = MenuItem::with_id(app, "quit", i18n::QUIT.t(), true, none)?;
-    let menu = Menu::with_items(
-        app,
-        &[
-            &now,
-            &PredefinedMenuItem::separator(app)?,
-            &toggle,
-            &next,
-            &prev,
-            &PredefinedMenuItem::separator(app)?,
-            &open,
-            &island,
-            &update,
-            &help,
-            &PredefinedMenuItem::separator(app)?,
-            &quit,
-        ],
-    )?;
+    // Linux엔 오버레이도, 앱이 직접 다루는 미디어 키도 없다 (미디어 키는 WebKitGTK가 MPRIS로 받는다).
+    // 문제 해결에 남는 건 로그뿐이라 하위 메뉴 없이 바로 넣는다 (Linux에선 하위 메뉴의 제목이 언어를 따라 바뀌지도 않는다)
+    let linux = cfg!(target_os = "linux");
+    let help = Submenu::with_id(app, "help", i18n::TROUBLESHOOTING.t(), true)?;
+    if !linux {
+        help.append_items(&[&native, &logs])?;
+    }
+    let (line1, line2, line3) = (PredefinedMenuItem::separator(app)?, PredefinedMenuItem::separator(app)?, PredefinedMenuItem::separator(app)?);
+    let mut items: Vec<&dyn IsMenuItem<tauri::Wry>> = vec![&now, &line1, &toggle, &next, &prev, &line2, &open];
+    if linux {
+        items.extend([&update as &dyn IsMenuItem<_>, &logs]);
+    } else {
+        items.extend([&island as &dyn IsMenuItem<_>, &update, &help]);
+    }
+    items.extend([&line3 as &dyn IsMenuItem<_>, &quit]);
+    let menu = Menu::with_items(app, &items)?;
 
     let mut tray = TrayIconBuilder::with_id(ID)
         .tooltip("midify")
@@ -64,13 +62,11 @@ pub fn create(app: &AppHandle, native_media: bool, island_on: bool) -> tauri::Re
             "prev" => run_in_page(app, "prev", None),
             "open" => shell::show_main(app),
             "island" => crate::island::set_enabled(app, !crate::island::enabled(app)),
-            "update" => {
-                if matches!(updater::phase_name(app).as_str(), "ready") {
-                    updater::install_now(app)
-                } else {
-                    updater::check_soon(app, true)
-                }
-            }
+            "update" => match updater::phase_name(app).as_str() {
+                "ready" => updater::install_now(app),
+                "manual" => updater::open_download(app),
+                _ => updater::check_soon(app, true),
+            },
             "native-media" => {
                 let mut prefs = config::load_prefs(app);
                 prefs.native_media = !prefs.native_media;

@@ -1,18 +1,23 @@
-//! midify Windows 앱. 배포된 웹(midify 서버)을 창에 띄우고, 맥 앱처럼:
+//! midify Windows·Linux 앱. 배포된 웹(midify 서버)을 창에 띄우고, 맥 앱처럼:
 //! - 창을 닫아도 음악은 계속 (트레이에 산다). 끄는 건 트레이·미니 플레이어의 '종료'
 //! - 트레이 미니 플레이어: 지금 곡 · 조작 · 큐 (맥 메뉴바 팝오버)
 //! - 화면 위 오버레이: 지금 곡이 위 가운데에 작게, 마우스를 올리면 커진다 (맥 노치 섬, island.rs)
 //! - 미디어 키 · Windows 미디어 컨트롤(SMTC)
 //! - 서명된 자동 업데이트 (updater.rs)
+//! Linux엔 미니 플레이어·오버레이가 없고(트레이는 메뉴만), 새 버전은 알리기만 한다 (linux.rs, updater.rs)
 //! 화면·기능은 웹이 그대로라 웹을 배포하면 이 앱도 바로 같은 화면이다. 이 껍데기는 창·트레이·업데이트만 맡는다.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bridge;
 mod config;
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 mod flyout;
 mod i18n;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod island;
+#[cfg(target_os = "linux")]
+mod linux;
 mod log;
 mod shell;
 #[cfg(windows)]
@@ -100,6 +105,7 @@ fn main() {
 
             // 메인 창이 없으면 할 수 있는 게 없다. 나머지는 하나가 안 돼도 로그만 남기고 계속 (실제 PC에서 원인을 보려고)
             let main = shell::create(&handle, prefs.native_media).inspect_err(|e| log!("setup: 메인 창 실패 {e}"))?;
+            #[cfg(not(target_os = "linux"))]
             if let Err(e) = flyout::create(&handle, prefs.native_media) {
                 log!("setup: 미니 플레이어 창 실패 {e}");
             }

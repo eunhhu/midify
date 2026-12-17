@@ -26,7 +26,7 @@ function webCache(rel: string) {
 }
 
 /** 프로덕션: 빌드된 웹(PWA)을 같은 오리진에서 서빙 → Cloudflare Tunnel 하나로 끝 */
-const webDist = resolve(import.meta.dir, '../../web/dist')
+const webDist = resolve(import.meta.dir, Bun.isStandaloneExecutable ? 'dist' : '../../web/dist')
 const web = new Elysia().get('/*', async ({ params, path, status, set }) => {
   if (path.startsWith('/api/') || path.startsWith('/hls/')) return status(404, 'not found')
   if (!existsSync(webDist)) return status(404, 'web not built')

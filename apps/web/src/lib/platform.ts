@@ -46,7 +46,7 @@ export function isMacDesktop() {
   return /mac/i.test(platform) && navigator.maxTouchPoints <= 1
 }
 
-/** Windows 앱(windows/, Tauri) 안에서 열렸는지: 앱이 페이지마다 먼저 넣어 둔다 (windows/src-tauri/src/shell.rs) */
+/** Windows·Linux 앱(windows/, Tauri) 안에서 열렸는지: 앱이 페이지마다 먼저 넣어 둔다 (windows/src-tauri/src/shell.rs) */
 export const inDesktopApp = () => '__MIDIFY_DESKTOP__' in window
 
 /** Windows 데스크톱 브라우저 (앱 안은 제외: 이미 앱이다) */
@@ -57,21 +57,36 @@ export function isWindowsDesktop() {
   return /win/i.test(platform) && !/Windows Phone/i.test(navigator.userAgent)
 }
 
-/** 올려 둔 데스크톱 앱 (deploy/mac.sh → GET /api/app/mac, deploy/windows.sh → GET /api/app/windows). 없으면 null */
+/**
+ * Linux 데스크톱 브라우저 (앱 안은 제외). 올려 두는 .deb가 x86_64용이라 그 컴퓨터만.
+ * 안드로이드(데스크톱 모드 포함)·크롬북도 Linux라고 말한다 → UA로 거른다
+ */
+export function isLinuxDesktop() {
+  if (inDesktopApp() || isMobile()) return false
+  return /^Linux (x86_64|amd64)/i.test(navigator.platform) && !/Android|CrOS/i.test(navigator.userAgent) && /X11|Wayland/i.test(navigator.userAgent)
+}
+
+/** WebKitGTK (Linux 앱의 웹뷰 · GNOME 웹): 선택칸을 GTK 모양으로 그려 글자가 안 보이고(styles.css가 따로 그린다), 소리를 Web Audio에 물리면 멈춘다(player/fx.ts) */
+export function isWebKitGTK() {
+  const ua = navigator.userAgent
+  return /X11|Wayland/.test(ua) && /AppleWebKit\//.test(ua) && !/Chrome|Chromium/.test(ua)
+}
+
+export type DesktopOS = 'mac' | 'windows' | 'linux'
+/** 올려 둔 데스크톱 앱 (deploy/mac.sh · windows.sh · linux-app.sh → GET /api/app/{mac,windows,linux}). 없으면 null */
 export type DesktopApp = { url: string; size: number; version: string | null }
-export type MacApp = DesktopApp
-const fetchApp = (os: 'mac' | 'windows'): Promise<DesktopApp | null> =>
+export type DesktopDownload = DesktopApp & { os: DesktopOS; file: string }
+const FILES: Record<DesktopOS, string> = { mac: 'midify-mac.dmg', windows: 'midify-windows-setup.exe', linux: 'midify-linux.deb' }
+const fetchApp = (os: DesktopOS): Promise<DesktopApp | null> =>
   fetch(`/api/app/${os}`)
     .then((r) => (r.ok ? (r.json() as Promise<DesktopApp>) : null))
     .catch(() => null)
-export const fetchMacApp = () => fetchApp('mac')
-export const fetchWindowsApp = () => fetchApp('windows')
 
-/** 이 컴퓨터에 맞는 데스크톱 앱 (맥·Windows 브라우저일 때만) */
-export function fetchDesktopApp(): Promise<(DesktopApp & { os: 'mac' | 'windows' }) | null> {
-  const os = isMacDesktop() ? 'mac' : isWindowsDesktop() ? 'windows' : null
+/** 이 컴퓨터에 맞는 데스크톱 앱 (맥·Windows·Linux 브라우저일 때만) */
+export function fetchDesktopApp(): Promise<DesktopDownload | null> {
+  const os = isMacDesktop() ? 'mac' : isWindowsDesktop() ? 'windows' : isLinuxDesktop() ? 'linux' : null
   if (!os) return Promise.resolve(null)
-  return fetchApp(os).then((a) => (a ? { ...a, os } : null))
+  return fetchApp(os).then((a) => (a ? { ...a, os, file: FILES[os] } : null))
 }
 
 export const fmtMB = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`

@@ -3,7 +3,7 @@
  * — 그 모듈들은 import되는 순간 서버에 붙기 때문 (lib/queue.ts, lib/library.ts).
  */
 import { dropLinkToken, linkToken, signInWithLink } from './lib/loginLink.ts'
-import { captureInstallPrompt, detectOS, devBrowserBypass, isMobile, isStandalone, sharesLoginWithInstalledApp } from './lib/platform.ts'
+import { captureInstallPrompt, detectOS, devBrowserBypass, isMobile, isStandalone, isWebKitGTK, sharesLoginWithInstalledApp } from './lib/platform.ts'
 import './styles.css'
 import { applyLang } from './lib/i18n.ts'
 
@@ -14,6 +14,8 @@ applyLang()
 
 // 안드로이드 표시: 늘 떠 있는 띠의 배경 흐림을 끄는 데 쓴다 (styles.css의 android: 변형)
 if (detectOS() === 'android') document.documentElement.dataset.os = 'android'
+// Linux 앱의 웹뷰: 선택칸·이퀄라이저 막대를 따로 그린다 (styles.css 맨 아래)
+else if (isWebKitGTK()) document.documentElement.dataset.os = 'webkitgtk'
 
 // 시작 스크립트가 떴다 → index.html의 '한 번만 새로 고침' 표시를 지운다
 try {

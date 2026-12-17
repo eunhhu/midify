@@ -1,6 +1,6 @@
 //! 자동 업데이트 (맥 macos/Midify/Core/Updater.swift와 같은 방식).
 //!
-//! 켜고 15초 뒤, 그다음 6시간마다 서버(GET /api/app/windows)의 빌드 번호를 제 것과 비교한다.
+//! 켜고 15초 뒤, 그다음 6시간마다 서버(GET /api/app/{windows,linux})의 빌드 번호를 제 것과 비교한다.
 //! 새 빌드가 있으면 설치 파일(NSIS setup.exe)을 받아 확인한다:
 //!   1) 서명: 'midify-update-windows\n{빌드}\n{sha256}'을 배포하는 맥의 비밀 키로 서명한 것 (공개 키는 이 앱에 박혀 있다 — deploy/update-sign.swift)
 //!   2) 받은 파일의 크기·sha256
@@ -9,7 +9,9 @@
 //! 받은 파일엔 '인터넷에서 받음' 표시가 붙지 않으므로 SmartScreen을 다시 묻지 않는다. 사용자 단위 설치라 관리자 권한도 필요 없다.
 //!
 //! 서버(공유 Pi)는 믿지 않는다: 주소·크기·해시는 서버가 알려 주지만, 서명이 맞지 않으면 받지도 설치하지도 않는다.
-//! 웹 페이지는 '확인'·'설치' 두 가지만 부를 수 있고 주소나 경로를 넘길 수 없다.
+//! 웹 페이지는 '확인'·'설치'·'받기'만 부를 수 있고 주소나 경로를 넘길 수 없다.
+//!
+//! Linux(.deb)는 설치에 관리자 권한이 필요해 스스로 바꾸지 않는다: 새 빌드가 있으면 알리고(Manual), 누르면 브라우저로 받는다.
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -104,7 +106,8 @@ struct UpdateInfo {
 }
 
 pub fn enabled() -> bool {
-    config::update_key().is_some() && config::build() > 0
+    // 서명 키는 스스로 설치할 때만 필요하다
+    config::build() > 0 && (cfg!(target_os = "linux") || config::update_key().is_some())
 }
 
 fn dir(app: &AppHandle) -> PathBuf {
@@ -116,7 +119,7 @@ fn agent() -> ureq::Agent {
         .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build())
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_global(Some(Duration::from_secs(30 * 60)))
-        .user_agent(format!("midify-windows/{}", config::build()))
+        .user_agent(format!("midify-{}/{}", config::OS, config::build()))
         .build()
         .into()
 }
@@ -192,8 +195,10 @@ pub fn status(app: &AppHandle) -> Value {
         Phase::Installing => json!({ "phase": "installing", "current": current }),
         Phase::Failed(f) => json!({ "phase": "failed", "message": f.message(lang), "current": current }),
     };
-    // 웹 설정 화면의 '화면 위 오버레이' 스위치도 같이 (있으면 그 줄을 보여 준다)
-    s["island"] = json!(crate::island::enabled(app));
+    // 웹 설정 화면의 '화면 위 오버레이' 스위치도 같이 (있으면 그 줄을 보여 준다. Linux엔 오버레이가 없다)
+    if cfg!(not(target_os = "linux")) {
+        s["island"] = json!(crate::island::enabled(app));
+    }
     s
 }
 
@@ -325,7 +330,7 @@ fn check(app: &AppHandle, user: bool) {
 fn run_check(app: &AppHandle) -> Result<Phase, Fail> {
     let server = config::server_url();
     let agent = agent();
-    let info_url = server.join("api/app/windows").map_err(|_| i18n::BAD_ADDRESS)?;
+    let info_url = server.join(&format!("api/app/{}", config::OS)).map_err(|_| i18n::BAD_ADDRESS)?;
     let mut res = agent.get(info_url.as_str()).call().map_err(|e| match e {
         ureq::Error::StatusCode(404) => i18n::NO_APP_YET,
         _ => i18n::NO_SERVER,
@@ -339,7 +344,7 @@ fn run_check(app: &AppHandle) -> Result<Phase, Fail> {
         return Ok(Phase::UpToDate);
     };
     let version = info.version.unwrap_or_else(|| build.to_string()); // 버전 글자를 안 주면 빌드 번호로 (언어와 상관없게)
-    let Some(update) = info.update else {
+    let Some(update) = info.update.filter(|_| cfg!(not(target_os = "linux"))) else {
         return Ok(Phase::Manual { version });
     };
     // 받기 전에 서명부터 (가짜 정보면 받지도 않는다)
@@ -467,7 +472,7 @@ pub fn install_on_quit(app: &AppHandle) {
 /// 스스로 못 바꿀 때: 브라우저로 설치 파일 받기
 pub fn open_download(app: &AppHandle) {
     let url = app.state::<Updater>().download.lock().unwrap().clone();
-    let url = url.unwrap_or_else(|| format!("{}/api/download/windows", config::server()));
+    let url = url.unwrap_or_else(|| format!("{}/api/download/{}", config::server(), config::OS));
     let _ = tauri_plugin_opener::open_url(url, None::<&str>);
 }
 

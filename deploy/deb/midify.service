@@ -1,0 +1,15 @@
+[Unit]
+Description=midify music streaming server
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/midify serve
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=75
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

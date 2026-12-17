@@ -11,5 +11,6 @@ export const db = drizzle(pg, { schema })
 export type DB = typeof db
 
 export async function runMigrations() {
-  await migrate(db, { migrationsFolder: resolve(import.meta.dir, '../../drizzle') })
+  const migrationsFolder = resolve(import.meta.dir, Bun.isStandaloneExecutable ? 'drizzle' : '../../drizzle')
+  await migrate(db, { migrationsFolder })
 }
