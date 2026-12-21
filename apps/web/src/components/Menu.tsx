@@ -21,9 +21,6 @@ export interface MenuItem {
 
 const [open, setOpen] = createSignal<{ items: MenuItem[]; rect: DOMRect; title?: string; anchor: HTMLElement } | null>(null)
 
-/** 메뉴가 떠 있는지 (좁은 화면에선 아래를 덮는 시트) */
-export const menuOpen = () => open() !== null
-
 export function openMenu(anchor: HTMLElement, items: MenuItem[], title?: string) {
   // 키보드로 연 메뉴는 닫히면 연 자리로 포커스를 돌려준다
   const back = (document.activeElement as HTMLElement | null) ?? anchor

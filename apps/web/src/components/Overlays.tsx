@@ -42,9 +42,10 @@ export function useModal(el: HTMLElement, onClose: () => void, initial?: () => H
 
 /**
  * 토스트. 휴대폰은 미니 플레이어·탭 바 위, 데스크톱은 하단 플레이어 위에 뜬다.
- * top: 휴대폰에서 화면 아래를 크게 보기·메뉴 시트가 쓰는 중 → 그 버튼들을 가리지 않게 위쪽에
+ * 메뉴 시트가 열려도 자리를 옮기지 않고 그 위에 겹친다: 떠 있던 알림이 시트 때문에 화면 위로 튀어 오르지 않게.
+ * low: 휴대폰의 크게 보기(미니 플레이어·탭 바가 없다) → 재생 버튼을 가리지 않게 맨 아래로
  */
-export function Toaster(p: { top?: boolean }) {
+export function Toaster(p: { low?: boolean }) {
   const of = (tone: Toast['tone']) => toasts.filter((t) => t.tone === tone)
   return (
     <Portal>
@@ -57,7 +58,7 @@ export function Toaster(p: { top?: boolean }) {
         <For each={of('error')}>{(t) => <p>{t.text}</p>}</For>
       </div>
       <div
-        class={`pointer-events-none fixed inset-x-0 z-[70] flex flex-col items-center gap-2 px-4 md:top-auto md:bottom-28 ${p.top ? 'top-[calc(var(--safe-top)+60px)]' : 'bottom-[calc(env(safe-area-inset-bottom)+132px)]'}`}
+        class={`pointer-events-none fixed inset-x-0 z-[70] flex flex-col items-center gap-2 px-4 transition-[bottom] duration-300 md:bottom-28 ${p.low ? 'bottom-[calc(env(safe-area-inset-bottom)+16px)]' : 'bottom-[calc(env(safe-area-inset-bottom)+132px)]'}`}
         data-testid="toasts"
       >
         <PresenceList>
