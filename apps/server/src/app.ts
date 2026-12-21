@@ -4,6 +4,7 @@ import { Elysia } from 'elysia'
 import { RateLimitedError } from './sources/http.ts'
 import { adminRoutes } from './routes/admin.ts'
 import { authRoutes } from './routes/auth.ts'
+import { qrPublicRoutes, qrRoutes } from './routes/qr.ts'
 import { discoverRoutes } from './routes/discover.ts'
 import { downloadRoutes, PUBLIC_DOWNLOADS } from './routes/download.ts'
 import { hlsRoutes } from './routes/hls.ts'
@@ -48,7 +49,7 @@ const web = new Elysia().get('/*', async ({ params, path, status, set }) => {
  * 기본은 잠금: /api·/hls는 이것들(헬스·로그인·맥 앱 받기) 말고 전부 로그인이 필요하다. 라우트 묶음마다 거는 denyAnonymous는 입력 검증 뒤에 돌아서,
  * 로그인 안 한 요청에 422(스키마 설명)를 돌려주거나 새 묶음에 깜빡 안 걸면 열린 채로 나간다 → 라우팅 전에 한 번 더 막는다
  */
-const PUBLIC_PATHS = new Set(['/api/health', '/api/auth/login', '/api/auth/link', '/api/auth/logout', ...PUBLIC_DOWNLOADS])
+const PUBLIC_PATHS = new Set(['/api/health', '/api/auth/login', '/api/auth/link', '/api/auth/logout', '/api/auth/qr', '/api/auth/qr/poll', ...PUBLIC_DOWNLOADS])
 
 export const app = new Elysia()
   .onRequest(async ({ request }) => {
@@ -65,11 +66,13 @@ export const app = new Elysia()
   })
   .get('/api/health', () => ({ ok: true }))
   .use(authRoutes)
+  .use(qrPublicRoutes)
   .use(downloadRoutes)
   .use(meRoutes)
   .use(adminRoutes)
   .use(queueRoutes)
   .use(libraryRoutes)
+  .use(qrRoutes)
   .use(discoverRoutes)
   .use(trackRoutes)
   .use(offlineRoutes)

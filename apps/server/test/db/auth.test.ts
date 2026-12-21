@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { app } from '../../src/app.ts'
 import { generatePassword, hashPassword, resetLoginFailures, setPassword } from '../../src/auth.ts'
+import { _expireQrForTest } from '../../src/qrLogin.ts'
 import { and, eq, inArray } from 'drizzle-orm'
 import { db } from '../../src/db/client.ts'
 import { jobs, loginLinks, users } from '../../src/db/schema.ts'
@@ -387,13 +388,100 @@ describe('로그인 링크', () => {
   })
 })
 
+describe('QR로 PC 로그인', () => {
+  const PC_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36'
+  const pc = () => client({ 'user-agent': PC_UA })
+  async function phone(name: string) {
+    const { user, password } = await makeAdmin(`${name}-${suffix}`)
+    const c = client()
+    expect((await c.login(`${name}-${suffix}`, password)).status).toBe(200)
+    return { c, user, password }
+  }
+
+  test('PC가 띄운 코드를 휴대폰이 승인하면 PC가 (한 번만) 세션을 받는다', async () => {
+    const { c: ph, user } = await phone('qrok')
+    const p = pc()
+    const made = await p.post('/api/auth/qr')
+    expect(made.status).toBe(200)
+    expect(made.data.code).toMatch(/^[0-9A-HJKMNP-TV-Z]{8}$/)
+    expect((await p.post('/api/auth/qr/poll', { secret: made.data.secret })).data).toEqual({ status: 'pending' })
+
+    // 휴대폰: 무엇을 승인하는지 (서버가 본 기기), 사람이 입력하는 모양(소문자·하이픈)도 받는다
+    const typed = `${made.data.code.slice(0, 4).toLowerCase()}-${made.data.code.slice(4)}`
+    const seen = await ph.get(`/api/qr/${typed}`)
+    expect(seen.status).toBe(200)
+    expect(seen.data.device).toEqual({ os: 'mac', app: 'chrome' })
+    expect((await ph.post(`/api/qr/${typed}/approve`)).status).toBe(200)
+    // 두 번째 승인(다른 사람이어도)은 안 된다
+    const { c: other } = await phone('qrother')
+    expect((await other.post(`/api/qr/${made.data.code}/approve`)).status).toBe(404)
+
+    // PC가 동시에 여러 번 물어도 세션은 하나
+    const polls = await Promise.all([1, 2, 3, 4].map(() => client().post('/api/auth/qr/poll', { secret: made.data.secret })))
+    const won = polls.filter((r) => r.data.status === 'approved')
+    expect(won).toHaveLength(1)
+    expect(polls.filter((r) => r.data.status === 'gone')).toHaveLength(3)
+    expect(won[0]!.data.user.id).toBe(user.id)
+    expect(won[0]!.setCookie).toContain('midify_session=')
+    // 받은 토큰으로 들어가진다
+    const me = await fetch(`${base}/api/me`, { headers: { authorization: `Bearer ${won[0]!.data.token}` } })
+    expect(((await me.json()) as { id: number }).id).toBe(user.id)
+  })
+
+  test('코드만으로는 세션을 못 받고, 틀린 secret·만료·거절은 모두 gone', async () => {
+    const { c: ph } = await phone('qrsecret')
+    const p = pc()
+    const made = await p.post('/api/auth/qr')
+    await ph.post(`/api/qr/${made.data.code}/approve`)
+    // QR에 실린 코드를 secret처럼 써 봐도
+    expect((await client().post('/api/auth/qr/poll', { secret: `${made.data.code}${'x'.repeat(20)}` })).data).toEqual({ status: 'gone' })
+    expect((await client().post('/api/auth/qr/poll', { secret: 'y'.repeat(43) })).data).toEqual({ status: 'gone' })
+
+    const denied = await p.post('/api/auth/qr')
+    expect((await ph.post(`/api/qr/${denied.data.code}/deny`)).status).toBe(200)
+    expect((await p.post('/api/auth/qr/poll', { secret: denied.data.secret })).data).toEqual({ status: 'gone' })
+
+    const old = await p.post('/api/auth/qr')
+    _expireQrForTest()
+    expect((await ph.get(`/api/qr/${old.data.code}`)).status).toBe(404)
+    expect((await p.post('/api/auth/qr/poll', { secret: old.data.secret })).data).toEqual({ status: 'gone' })
+  })
+
+  test('승인은 로그인해야 하고, 엉뚱한 코드를 계속 넣으면 막힌다', async () => {
+    const made = await pc().post('/api/auth/qr')
+    expect((await client().post(`/api/qr/${made.data.code}/approve`)).status).toBe(401)
+    expect((await client().get(`/api/qr/${made.data.code}`)).status).toBe(401)
+    const { c: ph } = await phone('qrguess')
+    for (let i = 0; i < 10; i++) expect((await ph.get(`/api/qr/ZZZZ${String(i).padStart(4, '0')}`)).status).toBe(404)
+    expect((await ph.get(`/api/qr/${made.data.code}`)).status).toBe(429)
+  })
+
+  test('승인 뒤 PC가 가져가기 전에 비밀번호를 재발급하면 세션을 못 받는다', async () => {
+    const { c: ph, user } = await phone('qrreset')
+    const p = pc()
+    const made = await p.post('/api/auth/qr')
+    await ph.post(`/api/qr/${made.data.code}/approve`)
+    expect((await admin.post(`/api/admin/users/${user.id}/password`)).status).toBe(200)
+    expect((await p.post('/api/auth/qr/poll', { secret: made.data.secret })).data).toEqual({ status: 'gone' })
+  })
+
+  test('한 IP가 띄워 둘 수 있는 요청은 몇 개까지', async () => {
+    const ip = { 'cf-connecting-ip': '203.0.113.7' }
+    const results = []
+    for (let i = 0; i < 6; i++) results.push((await client(ip).post('/api/auth/qr')).status)
+    expect(results).toEqual([200, 200, 200, 200, 200, 429])
+  })
+})
+
 describe('모든 경로', () => {
-  test('로그인 안 하면 health·login·logout·데스크톱 앱 받기·업데이트 말고는 전부 401 (새로 추가한 경로가 열린 채로 나가지 않게)', async () => {
+  test('로그인 안 하면 health·login·logout·QR 로그인(만들기·기다리기)·데스크톱 앱 받기·업데이트 말고는 전부 401 (새로 추가한 경로가 열린 채로 나가지 않게)', async () => {
     const open = new Set([
       'GET /api/health',
       'POST /api/auth/login',
       'POST /api/auth/link',
       'POST /api/auth/logout',
+      'POST /api/auth/qr',
+      'POST /api/auth/qr/poll',
       'GET /api/app/mac',
       'GET /api/download/mac',
       'GET /api/download/mac-update',

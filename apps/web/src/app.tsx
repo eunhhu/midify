@@ -29,6 +29,7 @@ import { AlbumPage, ArtistPage } from './routes/Catalog.tsx'
 import { HomePage } from './routes/Home.tsx'
 import { HistoryPage } from './routes/History.tsx'
 import { LibraryPage, LikedPage, PlaylistPage, SharedPlaylistPage } from './routes/Library.tsx'
+import { PairPage } from './routes/Pair.tsx'
 import { NowLayer } from './routes/Now.tsx'
 import { SearchPage } from './routes/Search.tsx'
 import { QueuePage, SettingsPage } from './routes/Settings.tsx'
@@ -194,6 +195,9 @@ function StackPage() {
       </Match>
       <Match when={top()?.kind === 'admin'}>
         <AdminPage />
+      </Match>
+      <Match when={top()?.kind === 'pair' && { code: top()!.token }} keyed>
+        {(m) => <PairPage code={m.code} />}
       </Match>
       <Match when={idOf('playlist')} keyed>
         {(id) => <PlaylistPage id={id} />}

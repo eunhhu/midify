@@ -9,7 +9,9 @@ import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { Wordmark } from '../components/Brand.tsx'
 import { api } from '../lib/api.ts'
-import { fetchDesktopApp, fmtMB, type DesktopDownload } from '../lib/platform.ts'
+import { fetchDesktopApp, fmtMB, isMobile, type DesktopDownload } from '../lib/platform.ts'
+import { formatPairCode, pairUrl } from '../lib/pairCode.ts'
+import { encode } from 'uqr'
 import './landing.css'
 import { byLang, serverMessage, tr } from '../lib/i18n.ts'
 
@@ -38,6 +40,100 @@ const ContactLink = () => (
   </a>
 )
 
+/** QR 무늬 (흰 바탕에 검은 칸). 휴대폰 카메라가 잘 읽게 바깥 여백 2칸 */
+function QrImage(p: { text: string; class?: string }) {
+  const qr = () => encode(p.text, { ecc: 'M', border: 2 })
+  const d = () => {
+    const { data, size } = qr()
+    let s = ''
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (data[y]![x]) s += `M${x},${y}h1v1h-1z`
+    return s
+  }
+  return (
+    <svg viewBox={`0 0 ${qr().size} ${qr().size}`} class={p.class} shape-rendering="crispEdges" role="img" aria-label={tr('qr.alt')}>
+      <rect width="100%" height="100%" fill="#fff" />
+      <path d={d()} fill="#09090b" />
+    </svg>
+  )
+}
+
+/**
+ * QR로 로그인 (Steam처럼, 서버 qrLogin.ts): QR·코드를 띄우고 휴대폰 승인을 기다린다.
+ * 세션을 받는 열쇠(secret)는 여기만 갖고 QR엔 싣지 않는다. 승인되면 기다리기 응답이 쿠키를 심는다 → onDone
+ */
+function QrPanel(p: { onDone: () => void }) {
+  const [req, setReq] = createSignal<{ code: string; secret: string; until: number } | null>(null)
+  const [state, setState] = createSignal<'loading' | 'waiting' | 'expired' | 'error'>('loading')
+  const [err, setErr] = createSignal<string | null>(null)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let gen = 0
+
+  const start = async () => {
+    const my = ++gen
+    clearTimeout(timer)
+    setState('loading')
+    setErr(null)
+    const { data, error } = await api.auth.qr.post().catch(() => ({ data: null, error: { status: 0 } as never }))
+    if (my !== gen) return
+    if (error || !data) {
+      const e2 = error as { status?: number; value?: unknown } | null
+      setErr(e2?.status === 0 ? tr('login.noServer') : (serverMessage(e2?.value) ?? tr('qr.failed')))
+      return setState('error')
+    }
+    setReq({ code: data.code, secret: data.secret, until: Date.now() + data.expiresInSec * 1000 })
+    setState('waiting')
+    poll(my)
+  }
+
+  const poll = (my: number) => {
+    timer = setTimeout(async () => {
+      const r = req()
+      if (my !== gen || !r) return
+      if (Date.now() > r.until) return setState('expired')
+      const { data } = await api.auth.qr.poll.post({ secret: r.secret }).catch(() => ({ data: null }))
+      if (my !== gen) return
+      if (data?.status === 'approved') return p.onDone()
+      if (data?.status === 'gone') return setState('expired')
+      poll(my) // 기다리는 중이거나 서버에 잠깐 못 붙음
+    }, 2000)
+  }
+
+  onMount(() => void start())
+  onCleanup(() => {
+    gen++
+    clearTimeout(timer)
+  })
+
+  return (
+    <div class="flex flex-col items-center" data-testid="qr-panel">
+      <div class="relative grid size-[200px] place-items-center overflow-hidden rounded-2xl bg-white/[0.06]">
+        <Show when={req() && state() !== 'error'}>
+          <QrImage text={pairUrl(req()!.code)} class={`size-full rounded-2xl ${state() === 'expired' ? 'opacity-15' : ''}`} />
+        </Show>
+        <Show when={state() === 'expired' || state() === 'error'}>
+          <button class="pill absolute rounded-full px-4 py-2 text-[13px] font-semibold" onClick={() => void start()}>
+            {tr('qr.renew')}
+          </button>
+        </Show>
+      </div>
+      <Show when={req() && state() !== 'error'}>
+        <div class="mono mt-4 !text-[20px] !tracking-[0.25em] text-cream" data-testid="qr-code">
+          {formatPairCode(req()!.code)}
+        </div>
+      </Show>
+      <p class="mt-3 text-center text-[13px] leading-relaxed text-cream/60">
+        {state() === 'expired' ? tr('qr.expired') : state() === 'error' ? err() : tr('qr.howto')}
+      </p>
+      <Show when={state() === 'waiting'}>
+        <p class="mono mt-3 flex items-center gap-2 text-cream/45">
+          <span class="live" />
+          {tr('qr.waiting')}
+        </p>
+      </Show>
+    </div>
+  )
+}
+
 /** notice: 처음부터 보여 줄 말 (로그인 링크가 만료됐을 때 등, main.tsx) */
 function LoginPage(props: { notice?: string }) {
   const [username, setUsername] = createSignal('')
@@ -48,6 +144,9 @@ function LoginPage(props: { notice?: string }) {
   const [leaving, setLeaving] = createSignal(false)
   const [clock, setClock] = createSignal(localTime())
   const [desktop, setDesktop] = createSignal<DesktopDownload | null>(null)
+  // PC에선 QR로도 (휴대폰은 승인하는 쪽: 나 → PC 로그인)
+  const [mode, setMode] = createSignal<'password' | 'qr'>('password')
+  const qrOk = !isMobile()
   const play = firstVisit()
   let root!: HTMLDivElement
   let dot: HTMLElement | null = null
@@ -106,7 +205,11 @@ function LoginPage(props: { notice?: string }) {
       const e2 = err as { status?: number; value?: unknown }
       return fail(e2.status === 0 ? tr('login.noServer') : (serverMessage(e2.value) ?? tr('login.failed')))
     }
-    // 라임 점에서 어둠이 번진 뒤 같은 주소로 다시 연다 → 이번엔 앱이 뜬다
+    enter()
+  }
+
+  /** 라임 점에서 어둠이 번진 뒤 같은 주소로 다시 연다 → 이번엔 앱이 뜬다 */
+  const enter = () => {
     const r = dot?.getBoundingClientRect()
     if (r) {
       root.style.setProperty('--ix', `${r.left + r.width / 2}px`)
@@ -116,6 +219,33 @@ function LoginPage(props: { notice?: string }) {
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
     setTimeout(() => location.replace(location.pathname + location.search), reduced ? 0 : 820)
   }
+
+  /** 카드 머리: 제목 + (PC에선) 아이디·QR 바꾸기 */
+  const CardHead = () => (
+    <div class="mb-5 flex items-center justify-between">
+      <span class="font-display text-[30px] italic leading-none">Sign in</span>
+      <Show when={qrOk} fallback={<span class="mono text-cream/40">ID · PW</span>}>
+        <div class="flex rounded-full bg-cream/[0.06] p-0.5" role="tablist">
+          {(['password', 'qr'] as const).map((m) => (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode() === m}
+              class="mono rounded-full px-3 py-1.5 !text-[11px] transition-colors"
+              classList={{ 'bg-cream/15 text-cream': mode() === m, 'text-cream/45 hover:text-cream/75': mode() !== m }}
+              onClick={() => {
+                setError(null)
+                setMode(m)
+              }}
+              data-testid={`login-mode-${m}`}
+            >
+              {m === 'qr' ? tr('qr.tab') : 'ID · PW'}
+            </button>
+          ))}
+        </div>
+      </Show>
+    </div>
+  )
 
   return (
     <div ref={root} class="landing h-app" classList={{ play, leaving: leaving() }}>
@@ -188,6 +318,15 @@ function LoginPage(props: { notice?: string }) {
 
           {/* 로그인 */}
           <section class="w-full md:w-[380px] md:shrink-0">
+            <Show
+              when={mode() === 'password'}
+              fallback={
+                <div class="r-rise glass rounded-[28px] p-6 md:p-7" style={{ '--d': '0s' }}>
+                  <CardHead />
+                  <QrPanel onDone={enter} />
+                </div>
+              }
+            >
             <form
               onSubmit={submit}
               method="post"
@@ -196,10 +335,7 @@ function LoginPage(props: { notice?: string }) {
               style={{ '--d': '1.25s' }}
               onAnimationEnd={(e) => e.animationName === 'shake' && setShake(false)}
             >
-              <div class="mb-5 flex items-baseline justify-between">
-                <span class="font-display text-[30px] italic leading-none">Sign in</span>
-                <span class="mono text-cream/40">ID · PW</span>
-              </div>
+              <CardHead />
               <label class="block">
                 <span class="mono text-cream/50">{tr('common.username')}</span>
                 <input
@@ -255,6 +391,7 @@ function LoginPage(props: { notice?: string }) {
                 </Show>
               </p>
             </form>
+            </Show>
 
             <Show when={desktop()}>
               {(m) => (

@@ -6,6 +6,7 @@
  * - 무차별 대입: 아이디별·IP별 실패 횟수 제한 (해시 계산 전에 막는다)
  */
 import { and, eq, gt, lt, or, sql } from 'drizzle-orm'
+import { _resetQrForTest, revokeQr } from './qrLogin.ts'
 import { db } from './db/client.ts'
 import { loginLinks, sessions, users } from './db/schema.ts'
 import { invalidateUser, loadUserByIdentity, userById, type User } from './users.ts'
@@ -83,6 +84,7 @@ export async function deleteSession(token: string) {
 
 /** 비밀번호 재발급·계정 삭제: 그 사람의 모든 기기를 바로 로그아웃 (아직 안 쓴 로그인 링크도 같이 무효) */
 export async function revokeSessions(user: Pick<User, 'id' | 'identity'>) {
+  revokeQr(user.id) // 휴대폰에서 승인만 하고 PC가 아직 안 가져간 QR 로그인도
   await db.delete(sessions).where(eq(sessions.userId, user.id))
   await db.delete(loginLinks).where(eq(loginLinks.userId, user.id))
   for (const [hash, e] of sessionCache) if (e.userId === user.id) sessionCache.delete(hash)
@@ -176,4 +178,7 @@ export async function adminCount(): Promise<number> {
 }
 
 /** 테스트용: 실패 기록 초기화 */
-export const resetLoginFailures = () => failures.clear()
+export const resetLoginFailures = () => {
+  failures.clear()
+  _resetQrForTest()
+}

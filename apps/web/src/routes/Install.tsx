@@ -21,6 +21,7 @@ import { type Browser, detectBrowser, detectOS, IN_APP, type InstallPrompt, onIn
 import { lang, tr, type Lang } from '../lib/i18n.ts'
 import { linkToken, loginLinkUrl } from '../lib/loginLink.ts'
 import { shareUrl, tokenOf } from '../lib/shareLink.ts'
+import { formatPairCode, normalizePairCode } from '../lib/pairCode.ts'
 import './landing.css'
 
 type Icon = (p: { class?: string }) => JSX.Element
@@ -307,6 +308,12 @@ function InstallPage() {
   const [copied, setCopied] = createSignal(false)
   const [linkCopied, setLinkCopied] = createSignal(false)
   const shared = sharedLink()
+  // PC 로그인 QR을 휴대폰 기본 카메라로 찍으면 (아이폰은) 앱이 아니라 여기가 열린다: 앱에서 코드를 넣으라고
+  const pairCode = (() => {
+    const m = location.pathname.match(/^\/pair\/([0-9A-Za-z]{8})$/)
+    const c = m ? normalizePairCode(m[1]!) : null
+    return c ? formatPairCode(c) : null
+  })()
   const ext = externalUrl(browser, os)
   // 아이폰의 홈 화면 앱은 사파리와 저장소가 따로라 링크 로그인이 넘어가지 않는다 → 앱에서 한 번 로그인하라고 미리 알려 준다
   const relogin = os === 'ios' && !!linkToken() && !IN_APP.includes(browser)
@@ -392,6 +399,11 @@ function InstallPage() {
         <p class="mt-2 text-[14px] leading-relaxed text-cream/60">
           {tr('install.body')}
         </p>
+        <Show when={pairCode}>
+          <div class="glass mt-5 rounded-[22px] p-4" data-testid="install-pair">
+            <p class="text-[15px] leading-relaxed text-cream/85">{tr('install.pairCode', pairCode!)}</p>
+          </div>
+        </Show>
         {/* 공유받은 플레이리스트 링크: 설치한 앱(또는 설치 후)에서 붙여 넣어 연다 */}
         <Show when={shared}>
           <div class="glass mt-5 rounded-[22px] p-4">

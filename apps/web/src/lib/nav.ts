@@ -33,7 +33,7 @@ import { tr, type PlainKey } from './i18n.ts'
 
 // ---------------------------------------------------------------- 트리 (순수 함수)
 
-export type Kind = 'tab' | 'admin' | 'queue' | 'liked' | 'playlist' | 'shared' | 'history' | 'artist' | 'album' | 'now'
+export type Kind = 'tab' | 'admin' | 'pair' | 'queue' | 'liked' | 'playlist' | 'shared' | 'history' | 'artist' | 'album' | 'now'
 export interface RouteNode {
   kind: Kind
   /** 주소 전체 (뿌리부터 이 마디까지) */
@@ -45,6 +45,8 @@ export interface RouteNode {
 
 const ID = /^[0-9]{1,15}$/
 const TOKEN = /^[A-Za-z0-9_-]{16,64}$/
+/** QR 로그인 코드 (서버 qrLogin.ts: Crockford base32 8글자) */
+const PAIR_CODE = /^[0-9A-HJKMNP-TV-Z]{8}$/
 /** 아티스트·앨범이 연달아 쌓일 수 있는 깊이 */
 export const MAX_CATALOG = 4
 
@@ -75,6 +77,12 @@ export function nodesOf(path: string): RouteNode[] | null {
     if (seg[i] === 'history') take('history', 1)
   } else if (tab === '/settings') {
     if (seg[i] === 'admin') take('admin', 1)
+    // PC 로그인 승인 (코드가 붙어 오면 바로 확인 화면)
+    else if (seg[i] === 'pair') {
+      const code = PAIR_CODE.test(seg[i + 1] ?? '') ? seg[i + 1] : undefined
+      take('pair', code ? 2 : 1)
+      if (code) out[out.length - 1]!.token = code
+    }
   } else if (tab === '/') {
     if (seg[i] === 'queue') take('queue', 1)
   }
@@ -140,6 +148,7 @@ export const likedHref = '/library/liked'
 export const playlistHref = (id: number) => `/library/playlist/${id}`
 export const sharedHref = (token: string) => `/library/shared/${token}`
 export const adminHref = '/settings/admin'
+export const pairHref = (code?: string) => (code ? `/settings/pair/${code}` : '/settings/pair')
 
 /** 예전(평평한) 주소 → 새 주소. 설치해 둔 앱이 예전 주소로 다시 열릴 때. 해당 없으면 null */
 export function legacyPath(path: string): string | null {
@@ -149,12 +158,16 @@ export function legacyPath(path: string): string | null {
   // 공유 링크 (/s/토큰): 짧게 보내고, 열면 보관함 아래로
   const s = path.match(/^\/s\/([A-Za-z0-9_-]{16,64})$/)
   if (s) return sharedHref(s[1]!)
+  // PC 로그인 QR (/pair/코드): 안드로이드는 카메라로 찍으면 설치한 앱이 이 주소로 열린다
+  const q = path.match(/^\/pair\/([0-9A-HJKMNP-TV-Z]{8})$/)
+  if (q) return pairHref(q[1]!)
   const m = path.match(/^\/playlist\/([0-9]+)$/)
   return m ? playlistHref(Number(m[1])) : null
 }
 
 const TITLE: Record<Exclude<Kind, 'tab'>, PlainKey> = {
   admin: 'nav.admin',
+  pair: 'pair.title',
   queue: 'nav.queue',
   liked: 'nav.liked',
   playlist: 'nav.playlist',

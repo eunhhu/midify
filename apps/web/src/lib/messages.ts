@@ -51,6 +51,7 @@ export const MESSAGES = {
 
   // ---------------------------------------------------------------- 여러 곳에서 쓰는 말
   'common.cancel': s('취소', 'Cancel', 'キャンセル'),
+  'common.done': s('완료', 'Done', '完了'),
   'common.ok': s('확인', 'OK', 'OK'),
   'common.save': s('저장', 'Save', '保存'),
   'common.delete': s('삭제', 'Delete', '削除'),
@@ -344,6 +345,51 @@ export const MESSAGES = {
   ),
   'playlist.removedOne': s('플레이리스트에서 뺐어요', 'Removed from the playlist', 'プレイリストから外しました'),
   'playlist.removeFailed': s('플레이리스트에서 빼지 못했어요', "Couldn't remove from the playlist", 'プレイリストから外せませんでした'),
+
+  // QR로 PC 로그인 (routes/Pair.tsx: 휴대폰이 승인 / routes/Login.tsx: PC가 QR을 띄운다)
+  'pair.title': s('PC 로그인', 'Sign in on a PC', 'PCでログイン'),
+  'pair.rowSub': s('PC 로그인 화면의 QR을 찍어 그 PC를 들여보내요', 'Scan the QR on a PC sign-in screen to let that PC in', 'PCのログイン画面のQRを読み取って、そのPCでログインします'),
+  'pair.sub': s("PC의 midify 로그인 화면에서 'QR'을 누르면 나오는 QR을 찍거나, 그 아래 코드를 입력하세요", "On the PC's midify sign-in screen, tap 'QR', then scan the code or type the code under it", "PCのmidifyログイン画面で「QR」を押し、表示されたQRを読み取るか、その下のコードを入力してください"),
+  'pair.scan': s('카메라로 QR 찍기', 'Scan QR with camera', 'カメラでQRを読み取る'),
+  'pair.or': s('또는', 'or', 'または'),
+  'pair.codeLabel': s('QR 아래 코드 (8글자)', 'Code under the QR (8 characters)', 'QRの下のコード（8文字）'),
+  'pair.next': s('다음', 'Next', '次へ'),
+  'pair.badCode': s('코드는 영문·숫자 8글자예요', 'The code is 8 letters and numbers', 'コードは英数字8文字です'),
+  'pair.notFound': s('코드가 맞지 않거나 시간이 지났어요. PC에서 새 QR을 띄워 주세요', 'Wrong or expired code. Show a new QR on the PC', 'コードが違うか期限切れです。PCで新しいQRを表示してください'),
+  'pair.failed': s('처리하지 못했어요', "Couldn't complete that", '処理できませんでした'),
+  'pair.noCamera': s('카메라를 쓸 수 없어요. 아래에 코드를 입력해 주세요', "Can't use the camera. Type the code below", 'カメラを使えません。下にコードを入力してください'),
+  'pair.elsewhere': s('다른 서버의 QR이에요. 이 midify의 PC 로그인 화면을 찍어 주세요', "That QR is for another server. Scan this midify's PC sign-in screen", '別のサーバーのQRです。このmidifyのPCログイン画面を読み取ってください'),
+  'pair.requested': f(
+    (sec: number) => (sec < 10 ? '방금 요청' : sec < 60 ? `${sec}초 전 요청` : `${Math.floor(sec / 60)}분 전 요청`),
+    (sec) => (sec < 10 ? 'requested just now' : sec < 60 ? `requested ${sec}s ago` : `requested ${Math.floor(sec / 60)} min ago`),
+    (sec) => (sec < 10 ? 'たった今のリクエスト' : sec < 60 ? `${sec}秒前のリクエスト` : `${Math.floor(sec / 60)}分前のリクエスト`),
+  ),
+  'pair.question': s('이 기기를 내 계정으로 로그인할까요?', 'Sign this device in to your account?', 'このデバイスをあなたのアカウントでログインしますか？'),
+  'pair.warning': s('지금 내가 직접 띄운 PC 화면이 아니면 거절하세요. 누가 QR이나 코드를 보내 주며 찍어 달라고 했다면 그 사람이 내 계정으로 들어오려는 거예요.', "Deny unless you opened this PC screen yourself. If someone sent you a QR or code to scan, they're trying to get into your account.", '自分で開いたPC画面でなければ拒否してください。誰かがQRやコードを送ってきて読み取るよう頼んだなら、その人があなたのアカウントに入ろうとしています。'),
+  'pair.approve': s('로그인 허용', 'Allow sign-in', 'ログインを許可'),
+  'pair.deny': s('거절', 'Deny', '拒否'),
+  'pair.approved': s('승인했어요', 'Approved', '承認しました'),
+  'pair.approvedSub': s('PC 화면이 곧 바뀌어요', 'The PC will sign in in a moment', 'まもなくPCがログインします'),
+  'pair.denied': s('거절했어요', 'Denied', '拒否しました'),
+  'pair.unknownDevice': s('알 수 없는 기기', 'Unknown device', '不明なデバイス'),
+  'pair.browser': s('브라우저', 'Browser', 'ブラウザ'),
+  'pair.macApp': s('midify Mac 앱', 'midify for Mac', 'midify Macアプリ'),
+  'pair.desktopApp': s('midify 데스크톱 앱', 'midify desktop app', 'midifyデスクトップアプリ'),
+  'pair.samsung': s('삼성 인터넷', 'Samsung Internet', 'Samsung Internet'),
+  // PC 쪽 (로그인 화면)
+  'qr.tab': s('QR', 'QR', 'QR'),
+  'qr.howto': s("휴대폰의 midify 앱에서 '나' → 'PC 로그인'을 열고 이 QR을 찍거나 코드를 입력하세요", "In the midify app on your phone, open 'Me' → 'Sign in on a PC', then scan this QR or type the code", "スマホのmidifyアプリで「マイページ」→「PCでログイン」を開き、このQRを読み取るかコードを入力してください"),
+  'qr.waiting': s('휴대폰에서 승인하길 기다리는 중…', 'Waiting for approval on your phone…', 'スマホでの承認を待っています…'),
+  'qr.expired': s('QR이 만료됐어요', 'This QR has expired', 'QRの有効期限が切れました'),
+  'qr.renew': s('새 QR 받기', 'Get a new QR', '新しいQRを表示'),
+  'qr.failed': s('QR을 만들지 못했어요', "Couldn't make a QR", 'QRを作成できませんでした'),
+  'qr.alt': s('PC 로그인 QR', 'PC sign-in QR', 'PCログイン用QR'),
+  // 휴대폰 기본 카메라로 찍어 브라우저에서 열렸을 때 (routes/Install.tsx)
+  'install.pairCode': f(
+    (code: string) => `PC 로그인 QR이에요. 휴대폰의 midify 앱에서 '나' → 'PC 로그인'을 열고 코드 ${code}를 입력하세요`,
+    (code) => `This is a PC sign-in QR. Open 'Me' → 'Sign in on a PC' in the midify app and type the code ${code}`,
+    (code) => `PCログイン用のQRです。midifyアプリで「マイページ」→「PCでログイン」を開き、コード ${code} を入力してください`,
+  ),
 
   // 플레이리스트 공유 (lib/share.ts)
   'share.share': s('공유', 'Share', '共有'),

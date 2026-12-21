@@ -92,6 +92,15 @@ test('공유 링크: /s/토큰 → 보관함 아래 공유받은 플레이리스
   expect(nodesOf('/library/shared/short')).toBeNull()
 })
 
+test('PC 로그인 승인: /pair/코드 → 나 탭 아래', () => {
+  expect(legacyPath('/pair/AB12CD34')).toBe('/settings/pair/AB12CD34')
+  expect(legacyPath('/pair/ab12cd34')).toBeNull() // 소문자는 QR에 실리지 않는다
+  expect(nodesOf('/settings/pair')?.at(-1)).toEqual({ kind: 'pair', path: '/settings/pair' })
+  expect(nodesOf('/settings/pair/AB12CD34')?.at(-1)).toEqual({ kind: 'pair', path: '/settings/pair/AB12CD34', token: 'AB12CD34' })
+  expect(parentOf('/settings/pair/AB12CD34')).toBe('/settings')
+  expect(tabOf('/settings/pair')).toBe('/settings')
+})
+
 test('화면 이름', () => {
   setLang('ko')
   expect(titleOf('/')).toBe('홈')

@@ -39,7 +39,7 @@ describe('플레이리스트 공유', () => {
     expect(await followShared(friend, token!, true)).toBe(true) // 두 번 눌러도 하나
     expect((await getShared(friend, token!))!.following).toBe(true)
     const followed = await listFollowed(friend)
-    expect(followed.map((f) => [f.name, f.owner, f.shareToken, f.count])).toEqual([['드라이브', owner.name, token, 2]])
+    expect(followed.map((f) => [f.name, f.owner, f.shareToken, f.count])).toEqual([['드라이브', owner.name, token!, 2]])
     // 팔로우한 건 내 플레이리스트가 아니다
     expect((await listPlaylists(friend)).map((p) => p.id)).not.toContain(pl.id)
     expect(await getPlaylist(friend, pl.id)).toBeNull()

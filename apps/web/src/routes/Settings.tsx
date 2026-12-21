@@ -1,5 +1,5 @@
 import { RouteLink } from '../components/RouteLink.tsx'
-import { adminHref } from '../lib/nav.ts'
+import { adminHref, pairHref } from '../lib/nav.ts'
 import { createResource, createSignal, For, Show } from 'solid-js'
 import { PageTitle } from '../components/Shelf.tsx'
 import { api, ApiError, unwrap } from '../lib/api.ts'
@@ -137,6 +137,17 @@ export function SettingsPage() {
             <PasswordForm onDone={() => setChangingPw(false)} />
           </Show>
         </Show>
+
+        {/* QR로 PC 로그인 승인 (Steam처럼): 이 기기는 이미 로그인돼 있으니 다른 PC를 들여보낸다 */}
+        <div class={row}>
+          <div>
+            <div class="font-medium">{tr('pair.title')}</div>
+            <div class="text-sm text-faint">{tr('pair.rowSub')}</div>
+          </div>
+          <RouteLink href={pairHref()} class="shrink-0 rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]" data-testid="pair-open">
+            {tr('common.open')}
+          </RouteLink>
+        </div>
 
         <Show when={me()?.admin}>
           <div class={row}>
