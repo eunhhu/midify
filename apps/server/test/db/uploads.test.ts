@@ -13,7 +13,8 @@ import { trackDir } from '../../src/hls/store.ts'
 import { evictIfNeeded } from '../../src/ingest/evict.ts'
 import { enqueueIngest, requeue } from '../../src/ingest/jobs.ts'
 import { workOnce } from '../../src/ingest/worker.ts'
-import { createPlaylist, setLike, sharePlaylist, unsharePlaylist } from '../../src/library/library.ts'
+import { copyShared, createPlaylist, getShared, recentTracks, recordPlay, setLike, sharePlaylist, unsharePlaylist } from '../../src/library/library.ts'
+import { recommend } from '../../src/discover/recommend.ts'
 import { searchTracks } from '../../src/library/search.ts'
 import { ensureTracks } from '../../src/library/tracks.ts'
 import { blockedUploads, canReadTrackFile, createUpload, deleteUpload, myUploads, recentUploads, recoverUploads, UploadError, updateUpload } from '../../src/library/uploads.ts'
@@ -36,7 +37,8 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const fetchAs = (u: { identity: string }, path: string) => fetch(base + path, { headers: { cookie: `midify_dev_user=${encodeURIComponent(u.identity)}` } })
+const fetchAs = (u: { identity: string }, path: string, init: RequestInit = {}) =>
+  fetch(base + path, { ...init, headers: { cookie: `midify_dev_user=${encodeURIComponent(u.identity)}`, ...(init.headers ?? {}) } })
 
 function ff(...args: string[]) {
   const r = Bun.spawnSync([bins!.ffmpeg, '-v', 'error', '-y', ...args])
@@ -223,5 +225,64 @@ describe('올리기: 서버를 다시 켤 때', () => {
     const [a] = await db.select().from(assets).where(eq(assets.trackId, t!.id))
     expect(a!.status).toBe('failed')
     expect(a!.error).toContain('다시 올려')
+  })
+})
+
+describe('올리기: 못 듣는 곡은 다른 길로도 새지 않는다', () => {
+  it('오프라인 파일·재생 기록·가사·추천·공유 목록', async () => {
+    const owner = await freshUser('up-leak-owner')
+    const other = await freshUser('up-leak-other')
+    const pub = await createUpload(owner, await sample('leak-pub.mp3', { codec: ['-c:a', 'libmp3lame'], tags: { title: '공개곡', artist: 'LeakArtist' } }), 'a.mp3', true)
+    await settled(owner, pub.trackId!)
+    const sec = await createUpload(owner, await sample('leak-sec.mp3', { codec: ['-c:a', 'libmp3lame'], tags: { title: 'qqz비공개', artist: 'LeakArtist' } }), 'b.mp3', false)
+    await settled(owner, sec.trackId!)
+    const id = sec.trackId!
+
+    // 맥 앱 재생·오프라인 저장 경로
+    expect((await fetchAs(owner, `/api/offline/tracks/${id}/file`)).status).toBe(200)
+    expect((await fetchAs(other, `/api/offline/tracks/${id}/file`)).status).toBe(404)
+    expect((await fetchAs(other, `/api/offline/tracks/${pub.trackId}/file`)).status).toBe(200)
+    // 가사 (제목·아티스트를 밖에 묻는 길)
+    expect((await fetchAs(other, `/api/tracks/${id}/lyrics`)).status).toBe(404)
+    // 재생 기록으로 최근 들은 곡에 이름이 남지 않는다
+    expect(await recordPlay(other, { trackId: id, listenedSec: 200, completed: true })).toBe(false)
+    expect((await recentTracks(other)).map((t) => t.trackId)).not.toContain(id)
+    // 같은 아티스트 추천에 남의 '나만' 곡이 끼지 않는다. 못 듣는 곡은 시드도 안 된다
+    const recs = await recommend(other, { seeds: [pub.trackId!], limit: 20, itunes: 'cache' })
+    expect(recs.map((r) => r.trackId)).not.toContain(id)
+    expect(await recommend(other, { seeds: [id], limit: 5, itunes: 'cache' })).toBeDefined()
+
+    // 남이 자기 공유 플레이리스트에 넣어도 보는 사람에겐 빠진다 (재생·복사도 같은 목록)
+    const theirs = await createPlaylist(other, '섞인 공유', [pub.trackId!, id])
+    const token = await sharePlaylist(other, theirs.id)
+    const viewer = await freshUser('up-leak-viewer')
+    const seen = await getShared(viewer, token!)
+    expect(seen!.trackIds).toEqual([pub.trackId!])
+    expect(seen!.tracks.map((t) => t.title)).not.toContain('qqz비공개')
+    expect((await copyShared(viewer, token!))!.count).toBe(1)
+    // 들을 곡이 하나도 없으면 큐를 비우지 않는다
+    await setTracks(viewer, [pub.trackId!], 'replace')
+    await setTracks(viewer, [id], 'replace')
+    expect((await stateFor(viewer)).items.map((i) => i.trackId)).toEqual([pub.trackId!])
+    // 좋아요는 나만으로 바뀐 뒤에도 뺄 수 있다
+    expect(await setLike(other, -pub.trackId!, true)).toBe(true)
+    await updateUpload(owner, pub.trackId!, { isPublic: false })
+    expect(await setLike(other, -pub.trackId!, false)).toBe(true)
+    expect(await db.select().from(likes).where(eq(likes.userId, other.id))).toEqual([])
+  })
+
+  it('바꾸는 중에 지우면 되살아나지 않는다 (총량 밖에 남는 파일 없음)', async () => {
+    const u = await freshUser('up-del-mid')
+    const made = await createUpload(u, await sample('mid.wav', { sec: 60 }), 'mid.wav', false)
+    expect(await deleteUpload(u, made.trackId!)).toBe(true)
+    // 뒤의 변환이 끝나 임시 폴더를 치울 때까지
+    const tmp = join(env.mediaDir, 'tmp')
+    for (let i = 0; i < 300; i++) {
+      if (!(await Array.fromAsync(new Bun.Glob('upload-*').scan({ cwd: tmp, onlyFiles: false }))).length) break
+      await Bun.sleep(50)
+    }
+    const [a] = await db.select().from(assets).where(eq(assets.trackId, made.trackId!))
+    expect(a!.status).toBe('failed')
+    expect(existsSync(trackDir(made.trackId!))).toBe(false)
   })
 })

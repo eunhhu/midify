@@ -4,7 +4,7 @@ import { db } from '../db/client.ts'
 import { assets, likes, playlistFollows, playlists, plays, tracks, users } from '../db/schema.ts'
 import { recordQuickSkip, wasAutoAdded } from '../discover/autoplay-memory.ts'
 import { warmSeed } from '../discover/warm.ts'
-import { forgetUploadAccess } from './uploads.ts'
+import { blockedUploads, forgetUploadAccess } from './uploads.ts'
 import type { User } from '../users.ts'
 import { ensureTracks, keyOf, summariesByTrackIds, type TrackSummary } from './tracks.ts'
 
@@ -30,6 +30,11 @@ export async function likedTracks(user: User): Promise<TrackSummary[]> {
 }
 
 export async function setLike(user: User, key: number, liked: boolean) {
+  // 빼기는 들을 수 없게 된 곡(나만으로 바뀐 올린 곡)도 된다: 음수 키는 곧 -trackId
+  if (!liked && key < 0) {
+    await db.delete(likes).where(and(eq(likes.userId, user.id), eq(likes.trackId, -key)))
+    return true
+  }
   const [trackId] = await ensureTracks([key], user)
   if (trackId === undefined) return false
   if (liked) await db.insert(likes).values({ userId: user.id, trackId }).onConflictDoNothing()
@@ -174,6 +179,10 @@ export async function recordPlay(
   user: User,
   v: { trackId: number; prevTrackId?: number | null; listenedSec: number; completed: boolean; playedAt?: string },
 ) {
+  // 못 듣는 올린 곡은 기록하지 않는다 (기록·최근 들은 곡으로 남의 '나만' 곡 이름이 새지 않게, 추천 재료로 밖에 묻지 않게)
+  const blocked = await blockedUploads(user.id, [v.trackId, ...(v.prevTrackId ? [v.prevTrackId] : [])])
+  if (blocked.has(v.trackId)) return false
+  if (v.prevTrackId && blocked.has(v.prevTrackId)) v = { ...v, prevTrackId: null }
   await db.update(assets).set({ lastAccessAt: new Date() }).where(eq(assets.trackId, v.trackId))
   if (v.listenedSec < MIN_LISTEN_SEC && !v.completed) {
     // 기록은 안 하지만 추천은 피한다 (안 들은 곡으로 보여 자동 재생이 다시 붙이지 않게)
@@ -306,14 +315,17 @@ export async function getShared(user: User, token: string) {
       .from(playlistFollows)
       .where(and(eq(playlistFollows.userId, user.id), eq(playlistFollows.playlistId, row.id))),
   ])
+  // 보는 사람이 못 듣는 곡(남이 올린 '나만' 곡)은 이름도 보여 주지 않는다. 재생·복사도 같은 목록을 써서 번호가 맞는다
+  const ids = await visibleIds(user, row.trackIds)
   return {
     ...info!,
+    count: ids.length,
     shareToken: token,
     owner: owner?.name ?? '',
     mine: row.userId === user.id,
     following: !!follow,
-    tracks: await summariesByTrackIds(row.trackIds),
-    trackIds: row.trackIds,
+    tracks: await summariesByTrackIds(ids),
+    trackIds: ids,
   }
 }
 
@@ -322,7 +334,9 @@ export async function followShared(user: User, token: string, on: boolean): Prom
   const row = await byToken(token)
   if (!row) return null
   if (row.userId === user.id) return false
-  if (on) await db.insert(playlistFollows).values({ userId: user.id, playlistId: row.id }).onConflictDoNothing()
+  // 읽은 뒤 공유가 끊겼으면 넣지 않는다 (남은 팔로우가 다시 공유한 새 링크를 보이게 하지 않게)
+  if (on)
+    await db.execute(sql`insert into ${playlistFollows} (user_id, playlist_id) select ${user.id}, id from ${playlists} where id = ${row.id} and share_token = ${token} on conflict do nothing`)
   else await db.delete(playlistFollows).where(and(eq(playlistFollows.userId, user.id), eq(playlistFollows.playlistId, row.id)))
   return true
 }
@@ -340,14 +354,20 @@ export async function listFollowed(user: User): Promise<SharedPlaylistInfo[]> {
   return list.map((info, i) => ({ ...info, shareToken: info.shareToken!, owner: rows[i]!.owner }))
 }
 
-/** 공유받은 플레이리스트를 내 플레이리스트로 복사 (그 뒤론 따로 논다) */
+async function visibleIds(user: User, ids: number[]) {
+  const blocked = await blockedUploads(user.id, ids)
+  return blocked.size ? ids.filter((id) => !blocked.has(id)) : ids
+}
+
+/** 공유받은 플레이리스트를 내 플레이리스트로 복사 (그 뒤론 따로 논다). 내가 못 듣는 곡은 빼고 */
 export async function copyShared(user: User, token: string) {
   const row = await byToken(token)
   if (!row) return null
-  return createPlaylist(user, row.name, row.trackIds)
+  return createPlaylist(user, row.name, await visibleIds(user, row.trackIds))
 }
 
-/** 공유받은 플레이리스트의 곡 (재생용) */
-export async function sharedTrackIds(token: string): Promise<number[] | null> {
-  return (await byToken(token))?.trackIds ?? null
+/** 공유받은 플레이리스트의 곡 (재생용): 화면에 보인 목록과 같게 (startAt 번호가 맞게) */
+export async function sharedTrackIds(user: User, token: string): Promise<number[] | null> {
+  const row = await byToken(token)
+  return row ? visibleIds(user, row.trackIds) : null
 }

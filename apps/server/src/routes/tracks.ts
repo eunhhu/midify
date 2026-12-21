@@ -1,5 +1,6 @@
 import { identity } from '../identity.ts'
 import { eq } from 'drizzle-orm'
+import { blockedUploads } from '../library/uploads.ts'
 import { Elysia, t } from 'elysia'
 import { db } from '../db/client.ts'
 import { assets, sources, tracks } from '../db/schema.ts'
@@ -9,9 +10,15 @@ import { VIDEO_ID } from '../sources/youtube.ts'
 import { Id, num, denyAnonymous, denyNonAdmin } from './common.ts'
 
 export const trackRoutes = new Elysia({ prefix: '/api/tracks' }).use(identity).onBeforeHandle(denyAnonymous)
-  .get('/:trackId/lyrics', async ({ params, status }) => (await ensureLyrics(num(params.trackId))) ?? status(404, 'track not found'), {
-    params: t.Object({ trackId: Id }),
-  })
+  .get(
+    '/:trackId/lyrics',
+    async ({ params, user, status }) =>
+      // 못 듣는 올린 곡은 제목·아티스트를 밖(LRCLIB)에 묻지도, 알려 주지도 않는다
+      (await blockedUploads(user!.id, [num(params.trackId)])).size ? status(404, 'track not found') : ((await ensureLyrics(num(params.trackId))) ?? status(404, 'track not found')),
+    {
+      params: t.Object({ trackId: Id }),
+    },
+  )
   /** 받기에 실패한 곡 다시 받기 (큐 화면의 버튼). 누구나 */
   .post(
     '/:trackId/retry',

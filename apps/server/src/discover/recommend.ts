@@ -26,6 +26,7 @@
  * 신호마다 스위치가 있다 (tuning): 평가(test/eval)가 끄고 켜며 비교한다.
  */
 import { and, eq, inArray, ne, type SQL, sql } from 'drizzle-orm'
+import { blockedUploads } from '../library/uploads.ts'
 import { db } from '../db/client.ts'
 import { sources, tracks } from '../db/schema.ts'
 import { attachKnown, summariesByTrackIds, type TrackSummary } from '../library/tracks.ts'
@@ -351,7 +352,9 @@ export async function recommend(
         ? // 묻지 않으니 몇 명이든 캐시만 본다
           { artist: CACHE_ONLY, names: CACHE_ONLY, newArtists: 6, newTracks: 8, budgetMs: SIMILAR_BUDGET_MS }
         : { artist: SPARE, names: BACKGROUND, newArtists: NEW_ARTISTS, newTracks: NEW_RADIO_TRACKS, budgetMs: SIMILAR_BUDGET_MS }
-  const seeds = [...new Set(opts.seeds)].slice(0, 5)
+  // 못 듣는 올린 곡은 시드로 쓰지 않는다 (그 아티스트 이름을 밖에 묻지 않게)
+  const seedBlocked = await blockedUploads(user.id, opts.seeds)
+  const seeds = [...new Set(opts.seeds)].filter((id) => !seedBlocked.has(id)).slice(0, 5)
   const limit = opts.limit ?? 10
   /** 기준 시각: 평가용 asOf가 있으면 그 전 기록만, 없으면 DB의 지금 (방금 기록된 곡도 빠짐없이) */
   const asOf = opts.asOf?.toISOString()
@@ -482,6 +485,9 @@ export async function recommend(
   /** DB 곡(trackId)을 더한다. 기본은 내 기록에서 온 점수 (context가 지금 흐름 장르를 곱한다) */
   const addTracks = async (list: { trackId: number; pts: number }[], reason: Recommendation['reason'], fromHistory = true) => {
     if (!list.length) return
+    // 같은 아티스트 이름으로 DB에서 고르면 남이 올린 '나만' 곡도 걸린다: 못 듣는 건 뺀다
+    const blocked = await blockedUploads(user.id, list.map((r) => r.trackId))
+    if (blocked.size) list = list.filter((r) => !blocked.has(r.trackId))
     const byId = new Map((await summariesByTrackIds(list.map((r) => r.trackId))).map((s) => [s.trackId!, s]))
     for (const r of list) {
       const s = byId.get(r.trackId)

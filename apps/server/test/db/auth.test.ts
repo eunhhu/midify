@@ -468,8 +468,13 @@ describe('QR로 PC 로그인', () => {
   test('한 IP가 띄워 둘 수 있는 요청은 몇 개까지', async () => {
     const ip = { 'cf-connecting-ip': '203.0.113.7' }
     const results = []
-    for (let i = 0; i < 6; i++) results.push((await client(ip).post('/api/auth/qr')).status)
-    expect(results).toEqual([200, 200, 200, 200, 200, 429])
+    for (let i = 0; i < 11; i++) results.push((await client(ip).post('/api/auth/qr')).status)
+    expect(results).toEqual([...Array(10).fill(200), 429])
+    // IPv6는 앞 64비트가 같으면 한 곳으로 센다
+    const v6 = (n: number) => ({ 'cf-connecting-ip': `2001:db8:1:2::${n.toString(16)}` })
+    const six = []
+    for (let i = 0; i < 11; i++) six.push((await client(v6(i + 1)).post('/api/auth/qr')).status)
+    expect(six.at(-1)).toBe(429)
   })
 })
 

@@ -146,6 +146,8 @@ function LoginPage(props: { notice?: string }) {
   const [desktop, setDesktop] = createSignal<DesktopDownload | null>(null)
   // PC에선 QR로도 (휴대폰은 승인하는 쪽: 나 → PC 로그인)
   const [mode, setMode] = createSignal<'password' | 'qr'>('password')
+  // 한 번 띄운 QR은 아이디 쪽으로 돌아가도 그대로 둔다 (바꿀 때마다 새 요청을 만들지 않게. 그 사이 승인돼도 들어간다)
+  const [qrShown, setQrShown] = createSignal(false)
   const qrOk = !isMobile()
   const play = firstVisit()
   let root!: HTMLDivElement
@@ -236,6 +238,7 @@ function LoginPage(props: { notice?: string }) {
               onClick={() => {
                 setError(null)
                 setMode(m)
+                if (m === 'qr') setQrShown(true)
               }}
               data-testid={`login-mode-${m}`}
             >
@@ -318,20 +321,17 @@ function LoginPage(props: { notice?: string }) {
 
           {/* 로그인 */}
           <section class="w-full md:w-[380px] md:shrink-0">
-            <Show
-              when={mode() === 'password'}
-              fallback={
-                <div class="r-rise glass rounded-[28px] p-6 md:p-7" style={{ '--d': '0s' }}>
-                  <CardHead />
-                  <QrPanel onDone={enter} />
-                </div>
-              }
-            >
+            <Show when={qrShown()}>
+              <div class="r-rise glass rounded-[28px] p-6 md:p-7" classList={{ hidden: mode() !== 'qr' }} style={{ '--d': '0s' }}>
+                <CardHead />
+                <QrPanel onDone={enter} />
+              </div>
+            </Show>
             <form
               onSubmit={submit}
               method="post"
               class="r-rise glass rounded-[28px] p-6 md:p-7"
-              classList={{ shake: shake() }}
+              classList={{ shake: shake(), hidden: mode() !== 'password' }}
               style={{ '--d': '1.25s' }}
               onAnimationEnd={(e) => e.animationName === 'shake' && setShake(false)}
             >
@@ -391,7 +391,6 @@ function LoginPage(props: { notice?: string }) {
                 </Show>
               </p>
             </form>
-            </Show>
 
             <Show when={desktop()}>
               {(m) => (

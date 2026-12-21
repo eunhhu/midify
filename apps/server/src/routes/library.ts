@@ -141,7 +141,7 @@ export const libraryRoutes = new Elysia({ prefix: '/api' }).use(identity).onBefo
   .post(
     '/shared/:token/play',
     async ({ user, params, body, status }) => {
-      const ids = await sharedTrackIds(params.token)
+      const ids = await sharedTrackIds(user!, params.token)
       if (!ids?.length) return status(404, 'empty playlist')
       return setTracks(user!, ids, 'replace', body.shuffle ? { shuffle: true } : { startAt: body.startAt })
     },

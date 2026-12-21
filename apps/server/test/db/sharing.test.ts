@@ -52,7 +52,7 @@ describe('플레이리스트 공유', () => {
     expect(copy).toMatchObject({ name: '드라이브', count: 2, shareToken: null })
     expect((await listPlaylists(friend)).map((p) => p.id)).toContain(copy!.id)
 
-    expect(await sharedTrackIds(token!)).toEqual(ids)
+    expect(await sharedTrackIds(friend, token!)).toEqual(ids)
 
     expect(await followShared(friend, token!, false)).toBe(true)
     expect(await listFollowed(friend)).toEqual([])
@@ -70,7 +70,7 @@ describe('플레이리스트 공유', () => {
     expect(await getShared(friend, token)).toBeNull()
     expect(await followShared(friend, token, true)).toBeNull()
     expect(await listFollowed(friend)).toEqual([])
-    expect(await sharedTrackIds(token)).toBeNull()
+    expect(await sharedTrackIds(friend, token)).toBeNull()
 
     const again = await sharePlaylist(owner, pl.id)
     expect(again).not.toBe(token)

@@ -3,6 +3,7 @@
  * 파일은 기기가 직접 보관하므로 HTTP 캐시엔 남기지 않는다 (no-store): 같은 4MB가 브라우저 캐시에 한 번 더 쌓이지 않게
  */
 import { Elysia, t } from 'elysia'
+import { canReadTrackFile } from '../library/uploads.ts'
 import { byteRange } from '../hls/range.ts'
 import { identity } from '../identity.ts'
 import { offlineFile, offlineTracks } from '../library/offline.ts'
@@ -21,7 +22,9 @@ export const offlineRoutes = new Elysia({ prefix: '/api/offline' })
    */
   .get(
     '/tracks/:trackId/file',
-    async ({ params, status, request }) => {
+    async ({ params, status, request, user }) => {
+      // 올린 곡은 들을 수 있는 사람만 (library/uploads.ts). 파일 캐시보다 먼저
+      if (!(await canReadTrackFile(user!.id, num(params.trackId)))) return status(404, 'not ready')
       const f = await offlineFile(num(params.trackId))
       if (!f) return status(404, 'not ready')
       const size = f.bytes.length

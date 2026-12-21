@@ -237,6 +237,8 @@ async function setTracksNow(user: User, given: number[], mode: AddMode, opts: Se
   // 못 듣는 올린 곡은 큐에 넣지 않는다 (플레이리스트·공유 재생은 trackId로 바로 온다). 빠진 만큼 startAt을 다시 센다
   const blocked = await blockedUploads(user.id, given)
   const trackIds = blocked.size ? given.filter((id) => !blocked.has(id)) : given
+  // 들을 수 있는 곡이 하나도 없으면 큐를 그대로 둔다 (공유가 끊긴 복사본을 눌러 큐가 통째로 비지 않게)
+  if (given.length && !trackIds.length) return stateFor(user)
   if (blocked.size && opts.startAt !== undefined) opts = { ...opts, startAt: given.slice(0, opts.startAt).filter((id) => !blocked.has(id)).length }
   const q = await queueFor(user)
   const cur = q.trackIds

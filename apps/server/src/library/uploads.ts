@@ -206,11 +206,12 @@ export async function createUpload(user: User, file: Blob, name: string, isPubli
   if (busyUsers.has(user.id)) throw new UploadError('busy', '앞에 올린 곡을 바꾸는 중이에요. 잠시 후 다시 올려 주세요')
   busyUsers.add(user.id)
 
-  await mkdir(join(env.mediaDir, 'tmp'), { recursive: true })
-  const tmp = await mkdtemp(join(env.mediaDir, 'tmp', 'upload-'))
-  const src = join(tmp, 'source') // 확장자 없이: ffmpeg가 내용으로 형식을 고른다 (형식은 probe가 목록으로 거른다)
+  let tmp: string | null = null
   let handedOff = false
   try {
+    await mkdir(join(env.mediaDir, 'tmp'), { recursive: true })
+    tmp = await mkdtemp(join(env.mediaDir, 'tmp', 'upload-'))
+    const src = join(tmp, 'source') // 확장자 없이: ffmpeg가 내용으로 형식을 고른다 (형식은 probe가 목록으로 거른다)
     await Bun.write(src, file)
     let p
     try {
@@ -237,15 +238,18 @@ export async function createUpload(user: User, file: Blob, name: string, isPubli
     await db.insert(assets).values({ trackId: row!.id, status: 'processing', sourceCodec: p.codec })
     forgetUploadAccess()
     handedOff = true
-    void slot(() => finish(row!.id, src, tmp, p.coverStream)).finally(() => busyUsers.delete(user.id))
+    const dir = tmp
+    void slot(() => finish(row!.id, src, dir, p.coverStream)).finally(() => busyUsers.delete(user.id))
     return (await infos([row!]))[0]!
   } finally {
     if (!handedOff) {
       busyUsers.delete(user.id)
-      await rm(tmp, { recursive: true, force: true })
+      if (tmp) await rm(tmp, { recursive: true, force: true })
     }
   }
 }
+
+const isDeleted = async (trackId: number) => !!(await db.select({ d: tracks.deletedAt }).from(tracks).where(eq(tracks.id, trackId)))[0]?.d
 
 /** 뒤에서: 변환 → HLS → 곡 폴더로, 음량·커버. 실패하면 failed + 이유 (목록에서 지울 수 있다) */
 async function finish(trackId: number, src: string, tmp: string, coverStream: number | null) {
@@ -255,22 +259,33 @@ async function finish(trackId: number, src: string, tmp: string, coverStream: nu
     const out = join(tmp, 'hls')
     const hls = await writeHls(new Uint8Array(await Bun.file(m4a).arrayBuffer()), out)
     const hasCover = coverStream !== null && (await extractCover(src, coverStream, join(out, 'cover.jpg')))
+    // 바꾸는 동안 지웠으면 여기서 끝 (지운 곡을 되살리면 총량에도 안 잡히고 아무도 못 지운다)
+    if (await isDeleted(trackId)) return
     await mkdir(tracksDir(), { recursive: true })
     await rm(trackDir(trackId), { recursive: true, force: true })
     await rename(out, trackDir(trackId))
     invalidateTrack(trackId)
     const sizeBytes = await dirSize(trackDir(trackId))
-    await db.transaction(async (tx) => {
+    const done = await db.transaction(async (tx) => {
+      // 아직 바꾸는 중이고 지우지 않은 곡일 때만 (위 확인과 여기 사이에 지웠을 수도)
+      const [t] = await tx.select({ deletedAt: tracks.deletedAt }).from(tracks).where(eq(tracks.id, trackId)).for('update')
+      if (!t || t.deletedAt) return false
       if (hasCover) await tx.update(tracks).set({ artworkUrl: `/hls/tracks/${trackId}/cover.jpg` }).where(eq(tracks.id, trackId))
-      await tx
+      const r = await tx
         .update(assets)
         .set({ status: 'ready', durationSec: hls.duration, sizeBytes, loudnessDb, error: null, rev: sql`${assets.rev} + 1`, updatedAt: new Date() })
-        .where(eq(assets.trackId, trackId))
+        .where(and(eq(assets.trackId, trackId), eq(assets.status, 'processing')))
+        .returning({ id: assets.trackId })
+      return r.length > 0
     })
+    if (!done) {
+      await rm(trackDir(trackId), { recursive: true, force: true })
+      invalidateTrack(trackId)
+    }
   } catch (e) {
     console.error(`[upload] ${trackId} failed:`, e)
     const message = e instanceof BadMediaError ? e.message : '변환하지 못했어요'
-    await db.update(assets).set({ status: 'failed', error: message, updatedAt: new Date() }).where(eq(assets.trackId, trackId))
+    await db.update(assets).set({ status: 'failed', error: message, updatedAt: new Date() }).where(and(eq(assets.trackId, trackId), eq(assets.status, 'processing')))
   } finally {
     await rm(tmp, { recursive: true, force: true })
   }
@@ -328,6 +343,7 @@ export async function deleteUpload(user: User | null, id: number): Promise<boole
   const row = user ? await mine(user, id) : (await db.select().from(tracks).where(and(eq(tracks.id, id), eq(tracks.source, 'upload'))))[0]
   if (!row || row.deletedAt) return false
   await db.transaction(async (tx) => {
+    await tx.select({ id: tracks.id }).from(tracks).where(eq(tracks.id, id)).for('update')
     await tx.update(tracks).set({ deletedAt: new Date(), artworkUrl: null }).where(eq(tracks.id, id))
     await tx.update(assets).set({ status: 'failed', error: '올린 사람이 지운 곡이에요', sizeBytes: null, updatedAt: new Date() }).where(eq(assets.trackId, id))
     await tx.delete(likes).where(eq(likes.trackId, id))
