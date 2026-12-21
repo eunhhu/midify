@@ -9,7 +9,7 @@ import MediaPlayer
 ///   MIDIFY_E2E_SCRIPT="..."  → 쉼표로 이은 동작을 차례로 실행
 ///     재생: play · pause · next · prev · jump:큐인덱스 · seekend:남길초 · wait:초 · waitplay:초(재생될 때까지)
 ///           shuffle:on|off · repeat:off|all|one · autoplay:on|off · youtube:on|off(YouTube 소스 사용) · waitnext:초(지금 곡이 바뀔 때까지)
-///     화면: nav:home|search|trending|library|liked|settings|queue|now|uploads|history|playlist:ID|shared:토큰 · panel:queue|lyrics|none · shot:이름
+///     화면: nav:home|search|trending|library|liked|settings|queue|now|uploads|history|playlist:ID|shared:토큰 · panel:queue|lyrics|none · shot:이름 · sidebarx:표시(사이드바 목록·창 내용이 가로로 밀린 정도) · winw:너비(메인 창 너비)
 ///           needlogin(로그인 화면으로: 서버에 로그아웃하지 않는다) · loginmode:qr|password(로그인 카드를 QR·아이디로)
 ///           upload:파일경로(나만 보기로 올리기, 열기 창 없이) · waituploads:초(올린 곡이 모두 준비될 때까지)
 ///     동작: search:검색어 · playresult:N(검색 결과 N번째) · playall:N(검색 결과 전체를 큐로, N번째부터) · playids:iTunesID;iTunesID… · like · mkpl:이름(지금 곡으로) · addpl:이름 · playpl:이름 · next+:N(검색 결과 N번째를 다음에)
@@ -188,6 +188,31 @@ enum E2E {
                 emit(["pltracks": d.tracks.map(\.title)])
             }
         case "shot": shot(arg)
+        case "sidebarx":
+            // 사이드바 목록이 옆으로 밀렸나 (선택한 줄이 넓으면 목록이 가로로 스크롤돼 왼쪽이 잘린다). 화면 녹화 없이 숫자로
+            let win = NSApp.windows.first(where: AppDelegate.isMainWindow)
+            let tables = win?.contentView.map(allSubviews)?.compactMap { $0 as? NSTableView } ?? []
+            guard let t = tables.min(by: { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }), let sv = t.enclosingScrollView else {
+                emit(["sidebarx": "noTable"]); break
+            }
+            // 줄마다 창 왼쪽 위 기준 가운데 자리 (click:X;Y로 누를 때)
+            let h = win?.contentView?.bounds.height ?? 0
+            let rows = (0..<t.numberOfRows).map { i -> String in
+                let r = t.convert(t.rect(ofRow: i), to: nil)
+                return "\(i):\(Int(r.midX)),\(Int(h - r.midY))"
+            }
+            // 창 내용 전체가 옆으로 밀렸나: 사이드바 표가 창 왼쪽 밖에서 시작하면(minX < 0) 오른쪽 화면이 창보다 넓게 잡힌 것
+            let tableMinX = Int(t.convert(t.bounds, to: nil).minX.rounded())
+            emit(["sidebarx": arg, "offsetX": Int(sv.contentView.bounds.origin.x.rounded()), "tableWidth": Int(t.frame.width.rounded()),
+                  "visibleWidth": Int(sv.contentView.bounds.width.rounded()), "tables": tables.count, "rows": rows.joined(separator: " "),
+                  "tableMinX": tableMinX, "scrollMinX": Int(sv.convert(sv.bounds, to: nil).minX.rounded()), "windowWidth": Int(win?.frame.width ?? 0), "windowNumber": win?.windowNumber ?? 0])
+        case "winw":
+            // 메인 창 너비를 바꾼다 (좁은 창에서 밀리는지 볼 때)
+            if let w = NSApp.windows.first(where: AppDelegate.isMainWindow) {
+                var f = w.frame
+                f.size.width = num
+                w.setFrame(f, display: true)
+            }
         case "island": AppDelegate.island?.force(arg == "open" ? true : arg == "close" ? false : nil)
         case "shotisland":
             if let w = AppDelegate.island?.window, let v = w.contentView { capture(v, arg) } else { emit(["shotFailed": arg]) }

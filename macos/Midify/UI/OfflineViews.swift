@@ -8,33 +8,50 @@ struct SaveToggle: View {
     let ids: [Int]
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.compactActions) private var compact
 
     var body: some View {
         let off = OfflineStore.shared
         let done = off.savedCount(ids)
         let total = ids.count
         let complete = on && done >= total
+        let fill = on ? Theme.accent.opacity(0.15) : hovering ? Color.white.opacity(0.1) : Color.white.opacity(0.05)
         Button(action: action) {
-            HStack(spacing: 6) {
-                if on && !complete && off.syncing {
-                    ProgressView().controlSize(.small).tint(Theme.accent)
-                } else {
-                    Image(systemName: complete ? "checkmark.circle.fill" : "arrow.down.circle").font(.system(size: 15, weight: .medium))
+            // 머리 단추 줄이 좁으면 아이콘만 (CollectionHeader의 compactActions). 저장 중 몇 곡인지는 도움말로
+            if compact {
+                icon(complete: complete, syncing: on && !complete && off.syncing)
+                    .foregroundStyle(on ? Theme.accent : hovering ? Theme.fg : Theme.dim)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(fill))
+                    .contentShape(Circle())
+            } else {
+                HStack(spacing: 6) {
+                    icon(complete: complete, syncing: on && !complete && off.syncing)
+                    Text(!on ? "오프라인 저장" : complete ? "저장됨" : "저장 중 \(done)/\(total)").monospacedDigit()
                 }
-                Text(!on ? "오프라인 저장" : complete ? "저장됨" : "저장 중 \(done)/\(total)").monospacedDigit()
+                .font(.pd(13, .medium))
+                .foregroundStyle(on ? Theme.accent : hovering ? Theme.fg : Theme.dim)
+                .padding(.horizontal, 14).frame(height: 36)
+                .background(Capsule().fill(fill))
+                .contentShape(Capsule())
+                .fixedSize()
             }
-            .font(.pd(13, .medium))
-            .foregroundStyle(on ? Theme.accent : hovering ? Theme.fg : Theme.dim)
-            .padding(.horizontal, 14).frame(height: 36)
-            .background(Capsule().fill(on ? Theme.accent.opacity(0.15) : hovering ? Color.white.opacity(0.1) : Color.white.opacity(0.05)))
-            .contentShape(Capsule())
-            .fixedSize()
         }
         .buttonStyle(PressStyle(pressed: 0.95))
         .onHover { hovering = $0 }
-        .help(on ? "이 기기 저장 끄기" : "인터넷 없이 들을 수 있게 이 기기에 저장")
+        .help(compact && on && !complete ? Text("저장 중 \(done)/\(total)") : on ? Text("이 기기 저장 끄기") : Text("인터넷 없이 들을 수 있게 이 기기에 저장"))
         .accessibilityLabel(on ? "오프라인 저장 끄기" : "오프라인 저장")
         .accessibilityIdentifier("save-toggle")
+    }
+}
+
+extension SaveToggle {
+    @ViewBuilder func icon(complete: Bool, syncing: Bool) -> some View {
+        if syncing {
+            ProgressView().controlSize(.small).tint(Theme.accent)
+        } else {
+            Image(systemName: complete ? "checkmark.circle.fill" : "arrow.down.circle").font(.system(size: 15, weight: .medium))
+        }
     }
 }
 

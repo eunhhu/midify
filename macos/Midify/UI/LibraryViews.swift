@@ -80,17 +80,28 @@ struct PillButton: View {
     var active = false
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.compactActions) private var compact
     var body: some View {
         Button(action: action) {
-            Label(label, systemImage: icon)
-                .font(.pd(14, .medium))
-                .foregroundStyle(active ? Theme.accent : Theme.fg)
-                .padding(.horizontal, 16).padding(.vertical, 8)
-                .background(Capsule().fill(Color.white.opacity(hovering ? 0.12 : 0.08)))
-                .contentShape(Capsule())
+            if compact {
+                Image(systemName: icon).font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(active ? Theme.accent : Theme.fg)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(Color.white.opacity(hovering ? 0.12 : 0.08)))
+                    .contentShape(Circle())
+                    .help(Text(label)) // 글자가 없으니 이름은 도움말로 (단추 밖의 도움말이 있으면 그게 먼저)
+            } else {
+                Label(label, systemImage: icon)
+                    .font(.pd(14, .medium))
+                    .foregroundStyle(active ? Theme.accent : Theme.fg)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .background(Capsule().fill(Color.white.opacity(hovering ? 0.12 : 0.08)))
+                    .contentShape(Capsule())
+            }
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .accessibilityLabel(Text(label))
     }
 }
 
@@ -171,6 +182,25 @@ struct CollectionHeader<Cover: View, Extra: View>: View {
                     Text(sub)
                 }
                 .font(.pd(14)).foregroundStyle(Theme.dim).lineLimit(1).padding(.top, 8)
+                // 단추 줄은 자리에 맞춘다: 다 들어가면 그대로 → 아니면 글자 단추를 아이콘만 → 그래도 넘치면 이 줄만 옆으로 밀어 본다.
+                // 줄이 고정 폭이면 오른쪽 패널을 연 좁은 창에서 화면이 창보다 넓어져 창 내용 전체(사이드바까지)가 양옆으로 잘린다
+                ViewThatFits(in: .horizontal) {
+                    actions(compact: false)
+                    actions(compact: true)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        actions(compact: true).padding(.vertical, 14).padding(.trailing, 4) // 재생 단추 그림자가 잘리지 않게
+                    }
+                    .padding(.vertical, -14)
+                }
+                .padding(.top, 20)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 32).padding(.top, 64).padding(.bottom, 20)
+        .background(LinearGradient(colors: [Color.white.opacity(0.07), .clear], startPoint: .top, endPoint: .bottom))
+    }
+
+    private func actions(compact: Bool) -> some View {
                 HStack(spacing: 12) {
                     Button(action: onPlay) {
                         Image(systemName: "play.fill").font(.system(size: 22, weight: .bold)).offset(x: 1)
@@ -189,13 +219,13 @@ struct CollectionHeader<Cover: View, Extra: View>: View {
                         .opacity(disabled ? 0.4 : 1)
                     extra // 이름 바꾸기·삭제는 빈 플레이리스트에서도 된다
                 }
-                .padding(.top, 20)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 32).padding(.top, 64).padding(.bottom, 20)
-        .background(LinearGradient(colors: [Color.white.opacity(0.07), .clear], startPoint: .top, endPoint: .bottom))
+                .environment(\.compactActions, compact)
     }
+}
+
+extension EnvironmentValues {
+    /// 머리 단추 줄이 좁을 때 글자 단추(오프라인 저장·공유 중·팔로우)를 아이콘만으로 (CollectionHeader가 켠다)
+    @Entry var compactActions = false
 }
 
 struct PlaylistView: View {
@@ -275,6 +305,7 @@ private struct ShareButton: View {
     let name: String
     let token: String?
     @State private var hovering = false
+    @Environment(\.compactActions) private var compact
 
     var body: some View {
         if let token {
@@ -283,12 +314,20 @@ private struct ShareButton: View {
                 Divider()
                 Button(role: .destructive) { Task { await store.unsharePlaylist(id: id, name: name) } } label: { Label("공유 끊기", systemImage: "xmark") }
             } label: {
-                Label("공유 중", systemImage: "link")
-                    .font(.pd(14, .medium))
-                    .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 16).frame(height: 36)
-                    .background(Capsule().fill(Theme.accent.opacity(hovering ? 0.2 : 0.12)))
-                    .contentShape(Capsule())
+                if compact {
+                    Image(systemName: "link").font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Theme.accent.opacity(hovering ? 0.2 : 0.12)))
+                        .contentShape(Circle())
+                } else {
+                    Label("공유 중", systemImage: "link")
+                        .font(.pd(14, .medium))
+                        .foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 16).frame(height: 36)
+                        .background(Capsule().fill(Theme.accent.opacity(hovering ? 0.2 : 0.12)))
+                        .contentShape(Capsule())
+                }
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
