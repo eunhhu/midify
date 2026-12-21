@@ -8,7 +8,7 @@
  * 막는 자리: 곡 키 풀기(tracks.ts resolveTracks), 큐에 넣기(queue/service.ts), 큐 상태(못 듣는 곡은 failed),
  * 음원 파일(routes/hls.ts). 올린 곡은 다시 받을 곳이 없으니 캐시 정리·재인제스트·매칭에서 빠진다.
  */
-import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { and, arrayOverlaps, desc, eq, ilike, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { db } from '../db/client.ts'
@@ -274,6 +274,24 @@ async function finish(trackId: number, src: string, tmp: string, coverStream: nu
   } finally {
     await rm(tmp, { recursive: true, force: true })
   }
+}
+
+/**
+ * 서버를 켤 때: 앞 프로세스가 바꾸다 만 곡은 실패로 (변환은 메모리에서 돌아 이어 할 수 없다. 원본도 임시 폴더째 지운다)
+ */
+export async function recoverUploads() {
+  const stuck = await db
+    .select({ id: assets.trackId })
+    .from(assets)
+    .innerJoin(tracks, eq(tracks.id, assets.trackId))
+    .where(and(eq(tracks.source, 'upload'), eq(assets.status, 'processing')))
+  if (stuck.length)
+    await db
+      .update(assets)
+      .set({ status: 'failed', error: '서버가 다시 켜지는 동안 변환이 멈췄어요. 지우고 다시 올려 주세요', updatedAt: new Date() })
+      .where(inArray(assets.trackId, stuck.map((r) => r.id)))
+  const tmp = join(env.mediaDir, 'tmp')
+  for (const name of await readdir(tmp).catch(() => [] as string[])) if (name.startsWith('upload-')) await rm(join(tmp, name), { recursive: true, force: true })
 }
 
 // ---------------------------------------------------------------- 고치기 · 지우기

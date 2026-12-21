@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { app } from '../../src/app.ts'
 import { db } from '../../src/db/client.ts'
-import { assets, jobs, likes, playlists } from '../../src/db/schema.ts'
+import { assets, jobs, likes, playlists, tracks } from '../../src/db/schema.ts'
 import { env } from '../../src/env.ts'
 import { trackDir } from '../../src/hls/store.ts'
 import { evictIfNeeded } from '../../src/ingest/evict.ts'
@@ -16,7 +16,7 @@ import { workOnce } from '../../src/ingest/worker.ts'
 import { createPlaylist, setLike, sharePlaylist, unsharePlaylist } from '../../src/library/library.ts'
 import { searchTracks } from '../../src/library/search.ts'
 import { ensureTracks } from '../../src/library/tracks.ts'
-import { blockedUploads, canReadTrackFile, createUpload, deleteUpload, myUploads, recentUploads, UploadError, updateUpload } from '../../src/library/uploads.ts'
+import { blockedUploads, canReadTrackFile, createUpload, deleteUpload, myUploads, recentUploads, recoverUploads, UploadError, updateUpload } from '../../src/library/uploads.ts'
 import { ffmpegBins } from '../../src/uploads/ffmpeg.ts'
 import { setTracks, stateFor } from '../../src/queue/service.ts'
 import { freshUser } from './helpers.ts'
@@ -211,5 +211,17 @@ describe('올리기: 받은 곡과 다른 점', () => {
     ])
     expect(await myUploads(u)).toEqual([])
     expect(await deleteUpload(u, id)).toBe(false)
+  })
+})
+
+describe('올리기: 서버를 다시 켤 때', () => {
+  test('바꾸다 만 곡은 실패로 (다시 올리라고)', async () => {
+    const u = await freshUser('up-recover')
+    const [t] = await db.insert(tracks).values({ source: 'upload', uploaderId: u.id, isPublic: false, title: '멈춘 곡', artist: u.name }).returning()
+    await db.insert(assets).values({ trackId: t!.id, status: 'processing' })
+    await recoverUploads()
+    const [a] = await db.select().from(assets).where(eq(assets.trackId, t!.id))
+    expect(a!.status).toBe('failed')
+    expect(a!.error).toContain('다시 올려')
   })
 })

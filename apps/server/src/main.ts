@@ -4,6 +4,7 @@ import { keepChartsFresh } from './discover/charts.ts'
 import { env } from './env.ts'
 import { startLoudnessBackfill } from './ingest/loudness.ts'
 import { startWorker } from './ingest/worker.ts'
+import { recoverUploads } from './library/uploads.ts'
 import { startRefresher } from './match/refresh.ts'
 import { rewarmRecent } from './discover/warm.ts'
 import { loadItunesCache } from './sources/itunes.ts'
@@ -11,6 +12,7 @@ import { loadItunesCache } from './sources/itunes.ts'
 try {
   await runMigrations()
   await startWorker()
+  await recoverUploads() // 바꾸다 만 올린 곡은 실패로
   startRefresher() // 매칭 방식이 바뀌었으면 예전 매칭을 천천히 다시 맞춘다
   startLoudnessBackfill() // 음량 평준화 값이 없는 예전 곡을 천천히 채운다
   void loadItunesCache().then(rewarmRecent) // 추천 재료(iTunes) 캐시 · 최근 들은 곡의 재료 모으기: 재시작해도 다시 묻지 않게
