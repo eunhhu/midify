@@ -218,10 +218,27 @@ export const playlists = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     trackIds: intArray('track_ids'),
+    /** 공유 링크의 열쇠 (/s/토큰). 있으면 링크를 가진 회원 누구나 보고 듣고 팔로우할 수 있다. 공유를 끊으면 null */
+    shareToken: text('share_token').unique(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [index('playlists_user_idx').on(t.userId, t.updatedAt)],
+)
+
+/** 공유받은 플레이리스트를 내 보관함에 (만든 사람이 곡을 바꾸면 같이 바뀐다). 공유를 끊거나 지우면 같이 사라진다 */
+export const playlistFollows = pgTable(
+  'playlist_follows',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    playlistId: integer('playlist_id')
+      .notNull()
+      .references(() => playlists.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.playlistId] }), index('playlist_follows_user_idx').on(t.userId, t.createdAt)],
 )
 
 export const likes = pgTable(

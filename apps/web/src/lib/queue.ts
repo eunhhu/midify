@@ -367,6 +367,20 @@ export async function playPlaylist(id: number, opts: { startAt?: number; shuffle
   }
 }
 
+/** 공유받은 플레이리스트 재생 (링크 열쇠로: 내 플레이리스트가 아니라 id로는 못 부른다). 오프라인이면 못 튼다 */
+export async function playShared(token: string, opts: { startAt?: number; shuffle?: boolean } = {}) {
+  if (offline()) return void toast(tr('share.offline'), { tone: 'error' })
+  const seq = beginStart(undefined)
+  try {
+    const state = await unwrap(api.shared({ token }).play.post(opts))
+    if (seq === startSeq) apply(state, { play: true, startIndex: state.cursorIndex })
+  } catch (e) {
+    if (seq === startSeq) toastError(e, tr('play.failed'))
+  } finally {
+    endStart(seq)
+  }
+}
+
 /** 큐에 넣었으면 true (못 넣은 건 여기서 알린다) */
 export async function enqueue(itunesIds: number[], mode: 'next' | 'append'): Promise<boolean> {
   if (engine().isLocal && offline()) {

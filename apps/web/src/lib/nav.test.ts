@@ -82,6 +82,16 @@ test('예전(평평한) 주소 → 새 주소', () => {
   expect(legacyPath('/search')).toBeNull()
 })
 
+test('공유 링크: /s/토큰 → 보관함 아래 공유받은 플레이리스트', () => {
+  const token = 'AbCdEfGhIjKlMnOpQrStUv'
+  expect(legacyPath(`/s/${token}`)).toBe(`/library/shared/${token}`)
+  expect(legacyPath('/s/짧음')).toBeNull()
+  expect(nodesOf(`/library/shared/${token}`)?.at(-1)).toEqual({ kind: 'shared', path: `/library/shared/${token}`, token })
+  expect(parentOf(`/library/shared/${token}`)).toBe('/library')
+  expect(parentOf(`/library/shared/${token}/artist/3`)).toBe(`/library/shared/${token}`)
+  expect(nodesOf('/library/shared/short')).toBeNull()
+})
+
 test('화면 이름', () => {
   setLang('ko')
   expect(titleOf('/')).toBe('홈')

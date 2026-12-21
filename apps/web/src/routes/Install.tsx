@@ -20,6 +20,7 @@ import { Wordmark } from '../components/Brand.tsx'
 import { type Browser, detectBrowser, detectOS, IN_APP, type InstallPrompt, onInstallPrompt, type OS } from '../lib/platform.ts'
 import { lang, tr, type Lang } from '../lib/i18n.ts'
 import { linkToken, loginLinkUrl } from '../lib/loginLink.ts'
+import { shareUrl, tokenOf } from '../lib/shareLink.ts'
 import './landing.css'
 
 type Icon = (p: { class?: string }) => JSX.Element
@@ -276,10 +277,16 @@ function pick(os: OS, b: Browser): GuideId {
   )
 }
 
-/** 넘겨줄 주소: 로그인 링크로 들어왔으면(아직 안 쓴 토큰이 주소에 남아 있으면) 그 링크째로 */
+/** 공유받은 플레이리스트 링크로 들어왔으면 그 링크 (휴대폰에선 앱 안에서 붙여 넣어 연다: lib/share.ts) */
+function sharedLink(): string | null {
+  const token = tokenOf(location.pathname)
+  return token ? shareUrl(token) : null
+}
+
+/** 넘겨줄 주소: 로그인 링크로 들어왔으면(아직 안 쓴 토큰이 주소에 남아 있으면) 그 링크째로, 공유 링크면 그 링크로 */
 function hereUrl() {
   const token = linkToken()
-  return token ? loginLinkUrl(location.origin, token) : location.origin + '/'
+  return token ? loginLinkUrl(location.origin, token) : (sharedLink() ?? location.origin + '/')
 }
 
 /** 앱 안 브라우저에서 바깥 브라우저로 (안드로이드 intent는 # 자리를 쓰므로 로그인 토큰은 ?login= 으로) */
@@ -298,6 +305,8 @@ function InstallPage() {
   const [prompt, setPrompt] = createSignal<InstallPrompt | null>(null)
   const [installed, setInstalled] = createSignal(false)
   const [copied, setCopied] = createSignal(false)
+  const [linkCopied, setLinkCopied] = createSignal(false)
+  const shared = sharedLink()
   const ext = externalUrl(browser, os)
   // 아이폰의 홈 화면 앱은 사파리와 저장소가 따로라 링크 로그인이 넘어가지 않는다 → 앱에서 한 번 로그인하라고 미리 알려 준다
   const relogin = os === 'ios' && !!linkToken() && !IN_APP.includes(browser)
@@ -318,8 +327,7 @@ function InstallPage() {
     setPrompt(null)
   }
 
-  const copy = async () => {
-    const url = hereUrl()
+  const copyText = async (url: string) => {
     try {
       await navigator.clipboard.writeText(url)
     } catch {
@@ -331,8 +339,16 @@ function InstallPage() {
       document.execCommand('copy')
       t.remove()
     }
+  }
+  const copy = async () => {
+    await copyText(hereUrl())
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
+  }
+  const copyShared = async () => {
+    await copyText(shared!)
+    setLinkCopied(true)
+    setTimeout(() => setLinkCopied(false), 2000)
   }
 
   const others = (): GuideId[] =>
@@ -376,6 +392,18 @@ function InstallPage() {
         <p class="mt-2 text-[14px] leading-relaxed text-cream/60">
           {tr('install.body')}
         </p>
+        {/* 공유받은 플레이리스트 링크: 설치한 앱(또는 설치 후)에서 붙여 넣어 연다 */}
+        <Show when={shared}>
+          <div class="glass mt-5 rounded-[22px] p-4">
+            <p class="text-[15px] leading-relaxed text-cream/85">{tr('install.sharedLink')}</p>
+            <button class="pill mt-3 flex h-10 items-center gap-2 rounded-full px-4 text-[14px] font-medium" onClick={() => void copyShared()}>
+              <Show when={linkCopied()} fallback={<Copy class="size-4" />}>
+                <Check class="size-4" />
+              </Show>
+              {linkCopied() ? tr('common.copied') : tr('install.copySharedLink')}
+            </button>
+          </div>
+        </Show>
         <Show when={relogin}>
           <p class="mt-3 text-[14px] leading-relaxed text-[#d7ff3a]/85">
             {tr('install.relogin')}

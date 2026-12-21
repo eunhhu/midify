@@ -28,7 +28,7 @@ export const playlists = (): PlaylistInfo[] =>
   (offline()
     ? offlineData.playlists.flatMap((id) => {
         const s = offlineData.lists[`p${id}`]
-        return s ? [{ id, name: s.name, count: s.items.length, artwork: s.artwork ?? [], updatedAt: new Date(s.at).toISOString() }] : []
+        return s ? [{ id, name: s.name, count: s.items.length, artwork: s.artwork ?? [], updatedAt: new Date(s.at).toISOString(), shareToken: null }] : []
       })
     : [])
 

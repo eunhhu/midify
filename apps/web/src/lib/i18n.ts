@@ -84,6 +84,7 @@ export const SERVER_TEXT: Record<string, PlainKey> = {
   'track not found': 'server.notFound',
   'bad index': 'server.notFound',
   'empty playlist': 'server.emptyPlaylist',
+  'own playlist': 'server.ownPlaylist',
   'not ready': 'server.notReady',
   'queue changed': 'queue.changed',
   unauthorized: 'server.unauthorized',

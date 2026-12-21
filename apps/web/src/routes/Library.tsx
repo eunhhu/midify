@@ -1,10 +1,15 @@
 import { RouteLink } from '../components/RouteLink.tsx'
-import { goUp, likedHref, playlistHref } from '../lib/nav.ts'
+import { go, goUp, likedHref, playlistHref, sharedHref } from '../lib/nav.ts'
+import Check from 'lucide-solid/icons/check'
+import CopyPlus from 'lucide-solid/icons/copy-plus'
 import Heart from 'lucide-solid/icons/heart'
+import LinkIcon from 'lucide-solid/icons/link'
 import Pencil from 'lucide-solid/icons/pencil'
 import Play from 'lucide-solid/icons/play'
 import Plus from 'lucide-solid/icons/plus'
+import Share2 from 'lucide-solid/icons/share-2'
 import Shuffle from 'lucide-solid/icons/shuffle'
+import UserPlus from 'lucide-solid/icons/user-plus'
 import Trash from 'lucide-solid/icons/trash'
 import X from 'lucide-solid/icons/x'
 import { For, type JSX, Show } from 'solid-js'
@@ -13,13 +18,14 @@ import { type MenuItem, openMenu } from '../components/Menu.tsx'
 import { longPress } from '../lib/gestures.ts'
 import { ErrorNote, PageTitle } from '../components/Shelf.tsx'
 import { TrackList, TrackListSkeleton } from '../components/TrackRow.tsx'
-import { api, unwrap } from '../lib/api.ts'
+import { api, ApiError, unwrap } from '../lib/api.ts'
 import { RecentPlays } from '../components/RecentPlays.tsx'
 import { fmtTotal } from '../lib/format.ts'
 import { recentPlaysQuery } from '../lib/history.ts'
 import { createPlaylist, deletePlaylist, moveInPlaylist, playlists, playlistsQuery, removeFromPlaylist, renamePlaylist } from '../lib/library.ts'
 import { createQ } from '../lib/query.ts'
-import { playPlaylist, playTracks } from '../lib/queue.ts'
+import { playPlaylist, playShared, playTracks } from '../lib/queue.ts'
+import { askShareLink, copyShared, followed, setFollow, sharePlaylist, unsharePlaylist } from '../lib/share.ts'
 import { UpButton } from '../components/UpButton.tsx'
 import { SavedSection, SaveToggle } from '../components/Offline.tsx'
 import { offline } from '../lib/net.ts'
@@ -28,12 +34,31 @@ import { likesPinned, lite, listSnap, playlistPinned } from '../lib/offline/stor
 import { tr } from '../lib/i18n.ts'
 
 /** 플레이리스트 메뉴 (보관함·홈 타일을 길게 누르거나 우클릭) */
-export function playlistMenu(pl: { id: number; name: string; count?: number }): MenuItem[] {
+export function playlistMenu(pl: { id: number; name: string; count?: number; shareToken?: string | null }): MenuItem[] {
   return [
     { label: tr('play.play'), icon: Play, run: () => void playPlaylist(pl.id) },
     { label: tr('play.shufflePlay'), icon: Shuffle, run: () => void playPlaylist(pl.id, { shuffle: true }) },
+    ...shareItems({ ...pl, shareToken: pl.shareToken ?? null }),
     { label: tr('common.rename'), icon: Pencil, run: () => void renamePlaylist(pl) },
     { label: tr('common.delete'), icon: Trash, danger: true, run: () => void deletePlaylist(pl) },
+  ]
+}
+
+/** 공유 메뉴: 링크 보내기(없으면 만들기) · 공유 중이면 끊기 */
+function shareItems(pl: { id: number; name: string; shareToken: string | null }): MenuItem[] {
+  return [
+    { label: tr(pl.shareToken ? 'share.sendLink' : 'share.share'), icon: Share2, run: () => void sharePlaylist(pl) },
+    ...(pl.shareToken ? [{ label: tr('share.stop'), icon: X, danger: true, run: () => void unsharePlaylist(pl) }] : []),
+  ]
+}
+
+/** 공유받은(팔로우한) 플레이리스트 메뉴 */
+function followedMenu(pl: { name: string; shareToken: string }): MenuItem[] {
+  return [
+    { label: tr('play.play'), icon: Play, run: () => void playShared(pl.shareToken) },
+    { label: tr('play.shufflePlay'), icon: Shuffle, run: () => void playShared(pl.shareToken, { shuffle: true }) },
+    { label: tr('share.copy'), icon: CopyPlus, run: () => void copyShared(pl.shareToken) },
+    { label: tr('share.unfollow'), icon: X, danger: true, run: () => void setFollow(pl.shareToken, false) },
   ]
 }
 
@@ -51,12 +76,26 @@ export function LibraryPage() {
     <div class="pb-10" data-tab="/library">
       <PageTitle
         right={
-          <button
-            class="flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.08] px-4 py-2 text-sm font-medium hover:bg-white/[0.12]"
-            onClick={() => void createPlaylist()}
-          >
-            <Plus class="size-4" /> {tr('playlist.new')}
-          </button>
+          <div class="flex shrink-0 items-center gap-2">
+            {/* 메신저에서 받은 링크는 휴대폰에선 앱이 아니라 브라우저로 열린다: 붙여 넣어 앱에서 연다 */}
+            <button
+              class="grid size-9 place-items-center rounded-full bg-white/[0.08] hover:bg-white/[0.12]"
+              onClick={async () => {
+                const to = await askShareLink()
+                if (to) go(to)
+              }}
+              aria-label={tr('share.openTitle')}
+              title={tr('share.openTitle')}
+            >
+              <LinkIcon class="size-4" />
+            </button>
+            <button
+              class="flex items-center gap-1.5 rounded-full bg-white/[0.08] px-4 py-2 text-sm font-medium hover:bg-white/[0.12]"
+              onClick={() => void createPlaylist()}
+            >
+              <Plus class="size-4" /> {tr('playlist.new')}
+            </button>
+          </div>
         }
       >
         {tr('nav.library')}
@@ -82,12 +121,32 @@ export function LibraryPage() {
                   <Play class="size-4 translate-x-px" fill="currentColor" />
                 </button>
               </div>
-              <div class="mt-2 truncate text-sm font-semibold">{pl.name}</div>
+              <div class="mt-2 flex items-center gap-1 text-sm font-semibold">
+                <span class="truncate">{pl.name}</span>
+                <Show when={pl.shareToken}>
+                  <Share2 class="size-3 shrink-0 text-faint" aria-label={tr('share.sharing')} />
+                </Show>
+              </div>
               <div class="text-[13px] text-dim">{tr('count.songs', pl.count)}</div>
             </RouteLink>
           )}
         </For>
       </div>
+      {/* 공유받은 플레이리스트: 만든 사람이 곡을 바꾸면 같이 바뀐다 */}
+      <Show when={followed().length}>
+        <h2 class="mt-10 mb-3 px-4 text-lg font-bold md:px-8">{tr('share.followedTitle')}</h2>
+        <div class="grid grid-cols-2 gap-x-4 gap-y-6 px-4 sm:grid-cols-3 md:px-8 lg:grid-cols-4 xl:grid-cols-5">
+          <For each={followed()}>
+            {(pl) => (
+              <RouteLink href={sharedHref(pl.shareToken)} class="group" {...withMenu(() => followedMenu(pl), () => pl.name)}>
+                <Mosaic urls={pl.artwork} class="aspect-square w-full shadow-lg shadow-black/30" rounded="rounded-xl" />
+                <div class="mt-2 truncate text-sm font-semibold">{pl.name}</div>
+                <div class="truncate text-[13px] text-dim">{tr('share.byOwner', pl.owner)}</div>
+              </RouteLink>
+            )}
+          </For>
+        </div>
+      </Show>
       {/* 오프라인이면 기다려도 오지 않는다: 이 기기에 저장한 플레이리스트만 위에 보인다 */}
       <Show when={playlistsQuery.isPending && !offline()}>
         <p class="px-8 pt-6 text-sm text-faint">{tr('common.loading')}</p>
@@ -149,7 +208,7 @@ export function PlaylistPage(p: { id: number }) {
   // 오프라인으로 켜서 아직 못 받았으면: 이 기기에 저장해 둔 사본
   const saved = () => {
     const s = offline() ? listSnap(id()) : null
-    return s && { id: id(), name: s.name, count: s.items.length, artwork: s.artwork ?? [], tracks: s.items }
+    return s && { id: id(), name: s.name, count: s.items.length, artwork: s.artwork ?? [], tracks: s.items, shareToken: null as string | null }
   }
   const pl = () => q.data ?? saved() ?? undefined
   const total = () => (pl()?.tracks ?? []).reduce((s, t) => s + (t.durationMs ?? 0) / 1000, 0)
@@ -178,6 +237,18 @@ export function PlaylistPage(p: { id: number }) {
             onShuffle={() => void playPlaylist(id(), { shuffle: true })}
             extra={
               <>
+                <button
+                  class={`grid size-11 place-items-center rounded-full hover:bg-white/10 ${pl()!.shareToken ? 'text-accent' : 'text-dim hover:text-fg'}`}
+                  onClick={(e) =>
+                    pl()!.shareToken
+                      ? openMenu(e.currentTarget, shareItems({ id: id(), name: pl()!.name, shareToken: pl()!.shareToken }), pl()!.name)
+                      : void sharePlaylist({ id: id(), name: pl()!.name, shareToken: null })
+                  }
+                  aria-label={tr(pl()!.shareToken ? 'share.sharing' : 'share.share')}
+                  title={tr(pl()!.shareToken ? 'share.sharing' : 'share.share')}
+                >
+                  <Share2 class="size-[18px]" />
+                </button>
                 <SaveToggle
                   on={playlistPinned(id())}
                   items={pl()!.tracks}
@@ -208,6 +279,83 @@ export function PlaylistPage(p: { id: number }) {
                 menu={(t, i) => [{ label: tr('playlist.removeFrom'), icon: X, danger: true, run: () => void removeFromPlaylist(id(), i, t) }]}
                 onReorder={(from, to) => moveInPlaylist(id(), from, to)}
               />
+            </Show>
+          </div>
+        </Show>
+      </Show>
+    </div>
+  )
+}
+
+/** 링크로 연 플레이리스트 (/library/shared/토큰): 남의 것이면 듣기·팔로우·내 것으로 복사 */
+export function SharedPlaylistPage(p: { token: string }) {
+  const q = createQ(() => ({
+    queryKey: ['shared', p.token],
+    queryFn: () => unwrap(api.shared({ token: p.token }).get()),
+    retry: (n: number, e: Error) => !(e instanceof ApiError && e.status === 404) && n < 2,
+  }))
+  const pl = () => q.data
+  const total = () => (pl()?.tracks ?? []).reduce((s, t) => s + (t.durationMs ?? 0) / 1000, 0)
+  const gone = () => q.error instanceof ApiError && q.error.status === 404
+  return (
+    <div class="pb-10">
+      <Show
+        when={!q.isError}
+        fallback={
+          <div class="px-4 pt-10 md:px-8">
+            <UpButton />
+            <Show when={gone()} fallback={<ErrorNote error={q.error} />}>
+              <h1 class="pt-4 text-xl font-bold">{tr('share.goneTitle')}</h1>
+              <p class="mt-2 text-dim">{tr('share.goneBody')}</p>
+            </Show>
+          </div>
+        }
+      >
+        <Show when={pl()} fallback={<div class="px-4 pt-10 md:px-8"><TrackListSkeleton /></div>}>
+          <CollectionHeader
+            cover={<Mosaic urls={pl()!.artwork} class="aspect-square w-full" rounded="rounded-xl" />}
+            kind={pl()!.mine ? tr('nav.playlist') : tr('share.byOwner', pl()!.owner)}
+            title={pl()!.name}
+            sub={`${tr('count.songs', pl()!.count)}${pl()!.count ? ` · ${fmtTotal(total())}` : ''}`}
+            disabled={!pl()!.count}
+            onPlay={() => void playShared(p.token)}
+            onShuffle={() => void playShared(p.token, { shuffle: true })}
+            extra={
+              <Show
+                when={!pl()!.mine}
+                fallback={
+                  <RouteLink href={playlistHref(pl()!.id)} class="rounded-full bg-white/[0.08] px-4 py-2 text-sm font-medium hover:bg-white/[0.12]">
+                    {tr('share.openMine')}
+                  </RouteLink>
+                }
+              >
+                <button
+                  class={`flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium ${pl()!.following ? 'bg-white/[0.08] text-fg hover:bg-white/[0.12]' : 'bg-fg text-bg hover:opacity-90'}`}
+                  onClick={() => void setFollow(p.token, !pl()!.following)}
+                  aria-pressed={pl()!.following}
+                >
+                  <Show when={pl()!.following} fallback={<UserPlus class="size-4" />}>
+                    <Check class="size-4" />
+                  </Show>
+                  {tr(pl()!.following ? 'share.following' : 'share.follow')}
+                </button>
+                <button
+                  class="grid size-11 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg"
+                  onClick={async () => {
+                    const copy = await copyShared(p.token)
+                    if (copy) go(playlistHref(copy.id))
+                  }}
+                  aria-label={tr('share.copy')}
+                  title={tr('share.copy')}
+                >
+                  <CopyPlus class="size-[18px]" />
+                </button>
+              </Show>
+            }
+          />
+          <div class="px-2 md:px-6">
+            <Show when={pl()!.tracks.length} fallback={<p class="px-4 pt-6 text-dim">{tr('playlist.empty')}</p>}>
+              <TrackList tracks={pl()!.tracks} ranked flip onPlay={(i) => void playShared(p.token, { startAt: i })} />
             </Show>
           </div>
         </Show>

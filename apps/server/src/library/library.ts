@@ -1,7 +1,7 @@
 /** 좋아요 · 플레이리스트 · 재생 기록 (사용자별) */
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../db/client.ts'
-import { assets, likes, playlists, plays, tracks } from '../db/schema.ts'
+import { assets, likes, playlistFollows, playlists, plays, tracks, users } from '../db/schema.ts'
 import { recordQuickSkip, wasAutoAdded } from '../discover/autoplay-memory.ts'
 import { warmSeed } from '../discover/warm.ts'
 import type { User } from '../users.ts'
@@ -45,6 +45,14 @@ export interface PlaylistInfo {
   /** 커버 모자이크용: 앞쪽 곡들의 서로 다른 아트워크 최대 4개 (같은 앨범이 반복되지 않게) */
   artwork: string[]
   updatedAt: string
+  /** 공유 링크의 열쇠 (/s/토큰). 공유하지 않았으면 null */
+  shareToken: string | null
+}
+
+/** 공유받은(팔로우한) 플레이리스트: 누가 만들었는지와 링크 열쇠 */
+export interface SharedPlaylistInfo extends PlaylistInfo {
+  shareToken: string
+  owner: string
 }
 
 type PlaylistRow = typeof playlists.$inferSelect
@@ -68,6 +76,7 @@ async function infos(rows: PlaylistRow[]): Promise<PlaylistInfo[]> {
       ),
     ].slice(0, 4),
     updatedAt: r.updatedAt.toISOString(),
+    shareToken: r.shareToken,
   }))
 }
 
@@ -241,4 +250,98 @@ export async function recentTracks(user: User, limit = 20): Promise<TrackSummary
     .orderBy(desc(sql`max(${plays.playedAt})`))
     .limit(limit)
   return summariesByTrackIds(rows.map((r) => r.trackId))
+}
+
+// ---------------------------------------------------------------- 공유 · 팔로우
+
+/** 링크 열쇠: 맞혀 볼 수 없게 넉넉히 (16바이트 → 22글자) */
+const newShareToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url')
+
+/** 공유 링크를 만든다 (이미 있으면 그대로). 내 것이 아니면 null */
+export async function sharePlaylist(user: User, id: number): Promise<string | null> {
+  const row = await owned(user, id)
+  if (!row) return null
+  if (row.shareToken) return row.shareToken
+  const [r] = await db
+    .update(playlists)
+    .set({ shareToken: newShareToken() })
+    .where(and(eq(playlists.id, id), sql`${playlists.shareToken} is null`))
+    .returning({ token: playlists.shareToken })
+  // 동시에 두 번 눌렀으면 먼저 만든 것
+  if (r?.token) return r.token
+  return (await owned(user, id))?.shareToken ?? null
+}
+
+/** 공유를 끊는다: 링크가 더는 열리지 않고, 팔로우한 사람들의 보관함에서도 빠진다 */
+export async function unsharePlaylist(user: User, id: number): Promise<boolean> {
+  const row = await owned(user, id)
+  if (!row) return false
+  await db.transaction(async (tx) => {
+    await tx.update(playlists).set({ shareToken: null }).where(eq(playlists.id, id))
+    await tx.delete(playlistFollows).where(eq(playlistFollows.playlistId, id))
+  })
+  return true
+}
+
+async function byToken(token: string): Promise<PlaylistRow | null> {
+  const [row] = await db.select().from(playlists).where(eq(playlists.shareToken, token))
+  return row ?? null
+}
+
+/** 링크로 연 플레이리스트 (로그인한 회원이면 누구나). 없거나 공유를 끊었으면 null */
+export async function getShared(user: User, token: string) {
+  const row = await byToken(token)
+  if (!row) return null
+  const [[info], [owner], [follow]] = await Promise.all([
+    infos([row]),
+    db.select({ name: users.name }).from(users).where(eq(users.id, row.userId)),
+    db
+      .select({ at: playlistFollows.createdAt })
+      .from(playlistFollows)
+      .where(and(eq(playlistFollows.userId, user.id), eq(playlistFollows.playlistId, row.id))),
+  ])
+  return {
+    ...info!,
+    shareToken: token,
+    owner: owner?.name ?? '',
+    mine: row.userId === user.id,
+    following: !!follow,
+    tracks: await summariesByTrackIds(row.trackIds),
+    trackIds: row.trackIds,
+  }
+}
+
+/** 팔로우하기·그만두기. 내 플레이리스트는 팔로우하지 않는다 (이미 내 보관함에 있다). 링크가 없으면 null */
+export async function followShared(user: User, token: string, on: boolean): Promise<boolean | null> {
+  const row = await byToken(token)
+  if (!row) return null
+  if (row.userId === user.id) return false
+  if (on) await db.insert(playlistFollows).values({ userId: user.id, playlistId: row.id }).onConflictDoNothing()
+  else await db.delete(playlistFollows).where(and(eq(playlistFollows.userId, user.id), eq(playlistFollows.playlistId, row.id)))
+  return true
+}
+
+/** 내가 팔로우한 플레이리스트 (최근에 팔로우한 것부터) */
+export async function listFollowed(user: User): Promise<SharedPlaylistInfo[]> {
+  const rows = await db
+    .select({ pl: playlists, owner: users.name })
+    .from(playlistFollows)
+    .innerJoin(playlists, eq(playlists.id, playlistFollows.playlistId))
+    .innerJoin(users, eq(users.id, playlists.userId))
+    .where(and(eq(playlistFollows.userId, user.id), sql`${playlists.shareToken} is not null`))
+    .orderBy(desc(playlistFollows.createdAt))
+  const list = await infos(rows.map((r) => r.pl))
+  return list.map((info, i) => ({ ...info, shareToken: info.shareToken!, owner: rows[i]!.owner }))
+}
+
+/** 공유받은 플레이리스트를 내 플레이리스트로 복사 (그 뒤론 따로 논다) */
+export async function copyShared(user: User, token: string) {
+  const row = await byToken(token)
+  if (!row) return null
+  return createPlaylist(user, row.name, row.trackIds)
+}
+
+/** 공유받은 플레이리스트의 곡 (재생용) */
+export async function sharedTrackIds(token: string): Promise<number[] | null> {
+  return (await byToken(token))?.trackIds ?? null
 }

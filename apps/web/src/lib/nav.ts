@@ -33,15 +33,18 @@ import { tr, type PlainKey } from './i18n.ts'
 
 // ---------------------------------------------------------------- 트리 (순수 함수)
 
-export type Kind = 'tab' | 'admin' | 'queue' | 'liked' | 'playlist' | 'history' | 'artist' | 'album' | 'now'
+export type Kind = 'tab' | 'admin' | 'queue' | 'liked' | 'playlist' | 'shared' | 'history' | 'artist' | 'album' | 'now'
 export interface RouteNode {
   kind: Kind
   /** 주소 전체 (뿌리부터 이 마디까지) */
   path: string
   id?: number
+  /** 공유받은 플레이리스트의 링크 열쇠 */
+  token?: string
 }
 
 const ID = /^[0-9]{1,15}$/
+const TOKEN = /^[A-Za-z0-9_-]{16,64}$/
 /** 아티스트·앨범이 연달아 쌓일 수 있는 깊이 */
 export const MAX_CATALOG = 4
 
@@ -63,6 +66,10 @@ export function nodesOf(path: string): RouteNode[] | null {
   if (tab === '/library') {
     if (seg[i] === 'liked') take('liked', 1)
     else if (seg[i] === 'playlist' && ID.test(seg[i + 1] ?? '')) take('playlist', 2, Number(seg[i + 1]))
+    else if (seg[i] === 'shared' && TOKEN.test(seg[i + 1] ?? '')) {
+      take('shared', 2)
+      out[out.length - 1]!.token = seg[i - 1]
+    }
     else if (seg[i] === 'history') take('history', 1)
   } else if (tab === '/search') {
     if (seg[i] === 'history') take('history', 1)
@@ -131,6 +138,7 @@ export function catalogHref(kind: 'artist' | 'album', id: number, from: string):
 export const historyHref = (from: string) => (tabOf(from) === '/search' ? '/search/history' : '/library/history')
 export const likedHref = '/library/liked'
 export const playlistHref = (id: number) => `/library/playlist/${id}`
+export const sharedHref = (token: string) => `/library/shared/${token}`
 export const adminHref = '/settings/admin'
 
 /** 예전(평평한) 주소 → 새 주소. 설치해 둔 앱이 예전 주소로 다시 열릴 때. 해당 없으면 null */
@@ -138,6 +146,9 @@ export function legacyPath(path: string): string | null {
   if (path === '/liked') return likedHref
   if (path === '/history') return '/library/history'
   if (path === '/admin') return adminHref
+  // 공유 링크 (/s/토큰): 짧게 보내고, 열면 보관함 아래로
+  const s = path.match(/^\/s\/([A-Za-z0-9_-]{16,64})$/)
+  if (s) return sharedHref(s[1]!)
   const m = path.match(/^\/playlist\/([0-9]+)$/)
   return m ? playlistHref(Number(m[1])) : null
 }
@@ -147,6 +158,7 @@ const TITLE: Record<Exclude<Kind, 'tab'>, PlainKey> = {
   queue: 'nav.queue',
   liked: 'nav.liked',
   playlist: 'nav.playlist',
+  shared: 'nav.playlist',
   history: 'nav.history',
   artist: 'nav.artist',
   album: 'nav.album',

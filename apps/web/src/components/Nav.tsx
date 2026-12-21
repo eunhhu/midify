@@ -9,7 +9,8 @@ import TrendingUp from 'lucide-solid/icons/trending-up'
 import { For, type JSX } from 'solid-js'
 import { createPlaylist, me, playlists } from '../lib/library.ts'
 import { activeTab, goTab } from '../lib/tabs.ts'
-import { likedHref, playlistHref } from '../lib/nav.ts'
+import { likedHref, playlistHref, sharedHref } from '../lib/nav.ts'
+import { followed } from '../lib/share.ts'
 import { RouteLink } from './RouteLink.tsx'
 import { Mosaic } from './Artwork.tsx'
 import { Wordmark } from './Brand.tsx'
@@ -75,6 +76,18 @@ export function Sidebar(p: { inert?: boolean }) {
               <div class="min-w-0">
                 <div class="truncate text-sm">{pl.name}</div>
                 <div class="text-xs text-faint">{tr('count.songs', pl.count)}</div>
+              </div>
+            </RouteLink>
+          )}
+        </For>
+        {/* 공유받은(팔로우한) 플레이리스트: 누가 만들었는지 */}
+        <For each={followed()}>
+          {(pl) => (
+            <RouteLink href={sharedHref(pl.shareToken)} class="flex items-center gap-3 rounded-lg p-1.5 hover:bg-white/[0.05]" activeClass="bg-white/[0.06]">
+              <Mosaic urls={pl.artwork} class="size-9" />
+              <div class="min-w-0">
+                <div class="truncate text-sm">{pl.name}</div>
+                <div class="truncate text-xs text-faint">{pl.owner}</div>
               </div>
             </RouteLink>
           )}

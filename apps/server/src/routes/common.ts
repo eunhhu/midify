@@ -22,6 +22,8 @@ export const num = (s: string) => Number.parseInt(s, 10)
 export const ItunesIds = t.Array(t.Integer(), { minItems: 1, maxItems: 500 })
 /** 경로의 곡 키 (음수 = YouTube 곡) */
 export const Key = t.String({ pattern: '^-?[0-9]{1,12}$' })
+/** 플레이리스트 공유 링크의 열쇠 (library/library.ts newShareToken: base64url 22글자) */
+export const ShareToken = t.String({ pattern: '^[A-Za-z0-9_-]{16,64}$' })
 
 /** 관리자 전용 묶음: .onBeforeHandle(denyAnonymous).onBeforeHandle(denyNonAdmin) */
 export function denyNonAdmin({ user }: { user: { isAdmin: boolean } | null }) {

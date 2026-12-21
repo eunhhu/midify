@@ -2,9 +2,13 @@ import { identity } from '../identity.ts'
 import { Elysia, t } from 'elysia'
 import {
   addToPlaylist,
+  copyShared,
   createPlaylist,
   deletePlaylist,
+  followShared,
   getPlaylist,
+  getShared,
+  listFollowed,
   likedItunesIds,
   likedTracks,
   listPlaylists,
@@ -15,11 +19,14 @@ import {
   recordPlay,
   removeFromPlaylist,
   setLike,
+  sharedTrackIds,
+  sharePlaylist,
+  unsharePlaylist,
   updatePlaylist,
 } from '../library/library.ts'
 import { ensureTracks } from '../library/tracks.ts'
 import { queueFor, setTracks } from '../queue/service.ts'
-import { Id, ItunesIds, Key, num, denyAnonymous } from './common.ts'
+import { Id, ItunesIds, Key, num, denyAnonymous, ShareToken } from './common.ts'
 
 export const libraryRoutes = new Elysia({ prefix: '/api' }).use(identity).onBeforeHandle(denyAnonymous)
   // ---- 좋아요
@@ -95,6 +102,53 @@ export const libraryRoutes = new Elysia({ prefix: '/api' }).use(identity).onBefo
       return setTracks(user!, pl.trackIds, 'replace', body.shuffle ? { shuffle: true } : { startAt: body.startAt })
     },
     { params: t.Object({ id: Id }), body: t.Object({ startAt: t.Optional(t.Integer({ minimum: 0 })), shuffle: t.Optional(t.Boolean()) }) },
+  )
+
+  // ---- 공유: 링크(/s/토큰)를 가진 회원은 보고 듣고 팔로우할 수 있다. 로그인은 늘 필요하다 (음원이 밖으로 새지 않게)
+  .post(
+    '/playlists/:id/share',
+    async ({ user, params, status }) => {
+      const token = await sharePlaylist(user!, num(params.id))
+      return token ? { shareToken: token } : status(404, 'not found')
+    },
+    { params: t.Object({ id: Id }) },
+  )
+  .delete(
+    '/playlists/:id/share',
+    async ({ user, params, status }) => ((await unsharePlaylist(user!, num(params.id))) ? { ok: true } : status(404, 'not found')),
+    { params: t.Object({ id: Id }) },
+  )
+  .get('/followed', ({ user }) => listFollowed(user!))
+  .get('/shared/:token', async ({ user, params, status }) => (await getShared(user!, params.token)) ?? status(404, 'not found'), {
+    params: t.Object({ token: ShareToken }),
+  })
+  .put(
+    '/shared/:token/follow',
+    async ({ user, params, status }) => {
+      const r = await followShared(user!, params.token, true)
+      return r === null ? status(404, 'not found') : r ? { ok: true } : status(400, 'own playlist')
+    },
+    { params: t.Object({ token: ShareToken }) },
+  )
+  .delete(
+    '/shared/:token/follow',
+    async ({ user, params, status }) => ((await followShared(user!, params.token, false)) === null ? status(404, 'not found') : { ok: true }),
+    { params: t.Object({ token: ShareToken }) },
+  )
+  .post('/shared/:token/copy', async ({ user, params, status }) => (await copyShared(user!, params.token)) ?? status(404, 'not found'), {
+    params: t.Object({ token: ShareToken }),
+  })
+  .post(
+    '/shared/:token/play',
+    async ({ user, params, body, status }) => {
+      const ids = await sharedTrackIds(params.token)
+      if (!ids?.length) return status(404, 'empty playlist')
+      return setTracks(user!, ids, 'replace', body.shuffle ? { shuffle: true } : { startAt: body.startAt })
+    },
+    {
+      params: t.Object({ token: ShareToken }),
+      body: t.Object({ startAt: t.Optional(t.Integer({ minimum: 0 })), shuffle: t.Optional(t.Boolean()) }),
+    },
   )
 
   // ---- 재생 기록
