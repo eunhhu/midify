@@ -70,6 +70,14 @@ struct HomeView: View {
                 }
             }
         }
+        // 회원들이 새로 올린 곡 (공개로 올린 것. 예전 서버는 없다)
+        if let ups = d.uploads, !ups.isEmpty {
+            Shelf(id: "uploads", title: String(localized: "새로 올라온 곡"), sub: String(localized: "회원들이 직접 올린 곡")) {
+                ForEach(Array(ups.enumerated()), id: \.offset) { i, t in
+                    TrackCard(track: t) { Task { await store.playTracks(ids(ups), startAt: i) } }
+                }
+            }
+        }
         if let chart = d.chart, !chart.entries.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .bottom) {

@@ -36,8 +36,8 @@ struct TrackMenuItems: View {
                 Label(single ? "오프라인 저장 해제" : "오프라인 저장", systemImage: single ? "xmark.circle" : "arrow.down.circle")
             }
         }
-        // YouTube 곡은 아티스트·앨범 화면이 없다
-        if !track.isYoutube {
+        // YouTube 곡·올린 곡은 아티스트·앨범 화면이 없다
+        if !track.noCatalog {
             Divider()
             Button { Task { await store.openArtist(id) } } label: { Label("아티스트로 가기", systemImage: "person") }
             Button { Task { await store.openAlbum(id) } } label: { Label("앨범 보기", systemImage: "square.stack") }
@@ -151,7 +151,7 @@ struct TrackRow<Trailing: View>: View {
                 Text(track.title).font(.pd(15, isActive ? .medium : .regular)).foregroundStyle(isActive ? Theme.accent : Theme.fg).lineLimit(1)
                 HStack(spacing: 6) {
                     if showStatus, let s = track.status, s != "ready" { StatusBadge(status: s) }
-                    if track.isYoutube { YoutubeBadge() }
+                    SourceBadge.of(youtube: track.isYoutube, upload: track.isUpload)
                     if OfflineStore.shared.isSaved(track.itunesId) {
                         Image(systemName: "arrow.down.circle.fill").font(.system(size: 11)).foregroundStyle(Theme.accent)
                             .help("이 기기에 저장됨").accessibilityLabel("오프라인 저장됨")

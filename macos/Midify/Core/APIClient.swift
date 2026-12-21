@@ -150,7 +150,8 @@ enum ServerError: String, Sendable {
 
     init?(_ code: String?, path: String) {
         switch code {
-        case "rate_limited": self = ["/api/auth/login", "/api/me/password"].contains(path) ? .loginBlocked : .busy
+        // QR 로그인(/api/auth/qr)의 429는 '요청이 몰림'이다: 로그인 실패가 잦아 막힌 게 아니다
+        case "rate_limited": self = APIClient.loginBlockPaths.contains(path) ? .loginBlocked : .busy
         case "not_found":
             guard path.hasPrefix("/api/admin/") else { return nil }
             self = .noAccount
@@ -203,6 +204,13 @@ struct APIClient: Sendable {
         let server = Settings.serverURL
         return APIClient(base: server, devUser: Settings.devUser, token: TokenStore.token(for: server))
     }
+
+    /// 429가 '실패가 잦아 잠깐 막힘'인 곳 (로그인·비밀번호 변경)
+    static let loginBlockPaths: Set<String> = ["/api/auth/login", "/api/me/password"]
+    /// 429면 기다렸다 다시 보내지 않고 바로 알리는 곳: 로그인·비밀번호 변경, QR 로그인 (QR은 1분을 기다려야 해서 화면이 멈춰 보인다)
+    static let noRetryPaths: Set<String> = loginBlockPaths.union(["/api/auth/qr", "/api/auth/qr/poll"])
+    /// 401이어도 '로그인이 풀렸다'가 아닌 곳 (아직 로그인 전: 로그인 화면이 부른다)
+    static let preLoginPaths: Set<String> = ["/api/auth/login", "/api/auth/qr", "/api/auth/qr/poll"]
 
     func url(_ path: String) -> URL {
         URL(string: path, relativeTo: base)?.absoluteURL ?? base
@@ -262,22 +270,24 @@ struct APIClient: Sendable {
             }
             guard let http = resp as? HTTPURLResponse else { throw APIError(status: 0, message: String(localized: "응답 없음")) }
             Net.report(ok: !Net.isGateway(http.statusCode))
-            // 로그인·비밀번호 변경의 429는 '실패가 잦아 잠깐 막힘'이다: 기다렸다 다시 보내지 않고 서버 메시지를 그대로 보여준다
-            let auth = ["/api/auth/login", "/api/me/password"].contains(r.url?.path ?? "")
+            // 로그인·비밀번호 변경의 429는 '실패가 잦아 잠깐 막힘'이다: 기다렸다 다시 보내지 않고 서버 메시지를 그대로 보여준다 (QR 로그인도 바로)
+            let path = r.url?.path ?? ""
+            let auth = Self.noRetryPaths.contains(path)
             if http.statusCode == 429, attempt < 3, !auth {
                 attempt += 1
                 let wait = Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 3
                 try await Task.sleep(for: .seconds(min(max(wait, 1), 15)))
                 continue
             }
-            if http.statusCode == 401, r.url?.path != "/api/auth/login" {
+            if http.statusCode == 401, !Self.preLoginPaths.contains(path) {
                 NotificationCenter.default.post(name: .midifyUnauthorized, object: nil)
             }
             guard (200..<300).contains(http.statusCode) else {
                 let body = String(decoding: data.prefix(300), as: UTF8.self)
                 let err = try? JSONDecoder().decode(ErrorBody.self, from: data)
                 // 429는 코드가 없어도(서버 앞단이 준 것) 같은 말로
-                let code = ServerError(err?.error ?? (http.statusCode == 429 && !auth ? "rate_limited" : nil), path: r.url?.path ?? "") ?? ServerError(plain: body)
+                let blocked = Self.loginBlockPaths.contains(path)
+                let code = ServerError(err?.error ?? (http.statusCode == 429 && !blocked ? "rate_limited" : nil), path: path) ?? ServerError(plain: body)
                 throw APIError(status: http.statusCode, message: err?.message ?? code?.text ?? body, code: code)
             }
             return try JSONDecoder().decode(T.self, from: data)
@@ -303,6 +313,16 @@ struct APIClient: Sendable {
         try await call("POST", "/api/auth/login", LoginBody(username: username, password: password, client: "midify for Mac"))
     }
     func logout() async throws { _ = try await call("POST", "/api/auth/logout", as: Ok.self) }
+
+    // MARK: - QR로 PC 로그인 (Steam처럼: 휴대폰 앱이 '나 → PC 로그인'에서 승인)
+
+    /// QR 만들기 (로그인 없이). 너무 자주 만들면 429 (지금 요청이 몰려 있어요)
+    func qrStart() async throws -> QrStart { try await call("POST", "/api/auth/qr") }
+    private struct QrPollBody: Encodable { let secret: String; let client: String }
+    /// 휴대폰 승인 기다리기: 늘 200 (pending · gone · approved + token)
+    func qrPoll(secret: String) async throws -> QrPoll {
+        try await call("POST", "/api/auth/qr/poll", QrPollBody(secret: secret, client: "midify for Mac"))
+    }
 
     /// 내 비밀번호 바꾸기. 성공하면 다른 기기는 모두 로그아웃되고, 이 기기용 새 세션 토큰이 온다
     private struct PasswordBody: Encodable { let current: String; let next: String; let client: String }
@@ -409,6 +429,110 @@ struct APIClient: Sendable {
         try await call("POST", "/api/playlists/\(id)/play", PlayPlaylist(startAt: startAt, shuffle: shuffle ? true : nil))
     }
 
+    // MARK: - 플레이리스트 공유 · 팔로우 (링크 = <서버>/s/토큰)
+
+    private struct ShareResult: Decodable { let shareToken: String }
+    /// 공유 링크 만들기 (이미 있으면 그 토큰 그대로)
+    func sharePlaylist(_ id: Int) async throws -> String {
+        try await call("POST", "/api/playlists/\(id)/share", as: ShareResult.self).shareToken
+    }
+    /// 공유 끊기: 링크가 더는 안 열리고 팔로우한 사람들 보관함에서도 빠진다
+    func unsharePlaylist(_ id: Int) async throws { _ = try await call("DELETE", "/api/playlists/\(id)/share", as: Ok.self) }
+    func followed() async throws -> [SharedPlaylistInfo] { try await get("/api/followed") }
+    /// 공유 링크의 플레이리스트. 끊겼거나 지워졌으면 404
+    func shared(_ token: String) async throws -> SharedPlaylist { try await get("/api/shared/\(token)") }
+    /// 팔로우하기·그만두기 (내 플레이리스트면 400)
+    func setFollow(_ token: String, _ on: Bool) async throws {
+        _ = try await call(on ? "PUT" : "DELETE", "/api/shared/\(token)/follow", as: Ok.self)
+    }
+    /// 내 플레이리스트로 복사 → 새로 생긴 내 플레이리스트
+    func copyShared(_ token: String) async throws -> PlaylistInfo { try await call("POST", "/api/shared/\(token)/copy") }
+    /// 공유 플레이리스트 재생 (만든 사람의 '나만 보기' 올린 곡도 이 링크로는 들린다)
+    func playShared(_ token: String, startAt: Int? = nil, shuffle: Bool = false) async throws -> QueueState {
+        try await call("POST", "/api/shared/\(token)/play", PlayPlaylist(startAt: startAt, shuffle: shuffle ? true : nil))
+    }
+
+    /// 공유 링크 주소 (웹과 같은 /s/토큰: 휴대폰·브라우저에서도 열린다)
+    func shareURL(_ token: String) -> URL { url("/s/\(token)") }
+
+    // MARK: - 올린 곡 (서버 routes/uploads.ts)
+
+    func uploadConfig() async throws -> UploadConfig { try await get("/api/uploads/config") }
+    func uploads() async throws -> [UploadInfo] { try await get("/api/uploads") }
+
+    struct UploadPatch: Encodable {
+        var title: String?
+        var artist: String?
+        var album: String?
+        var isPublic: Bool?
+    }
+    func updateUpload(_ id: Int, _ patch: UploadPatch) async throws -> UploadInfo { try await call("PATCH", "/api/uploads/\(id)", patch) }
+    func deleteUpload(_ id: Int) async throws { _ = try await call("DELETE", "/api/uploads/\(id)", as: Ok.self) }
+
+    /// 파일 하나 올리기 (multipart: file + public). progress는 보낸 비율 0~1 (다 보내면 서버가 확인하는 동안 1).
+    /// send()를 거치지 않는다: 429에 파일을 다시 보내지 않고, 큰 파일이라 기다리는 시간도 길게.
+    /// 본문은 임시 파일로 만들어 그대로 보낸다 (90MB를 메모리에 올리지 않게)
+    func upload(_ file: URL, isPublic: Bool, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadInfo {
+        let boundary = "midify-\(UUID().uuidString)"
+        let body = try await Task.detached(priority: .userInitiated) {
+            try Self.multipartFile(file, isPublic: isPublic, boundary: boundary)
+        }.value
+        defer { try? FileManager.default.removeItem(at: body) }
+        var r = try request("/api/uploads", method: "POST")
+        r.timeoutInterval = 180
+        r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        let data: Data, resp: URLResponse
+        do {
+            (data, resp) = try await URLSession.shared.upload(for: r, fromFile: body, delegate: UploadProgress(progress))
+        } catch {
+            if Net.isNetworkError(error) { Net.report(ok: false) }
+            throw error
+        }
+        guard let http = resp as? HTTPURLResponse else { throw APIError(status: 0, message: String(localized: "응답 없음")) }
+        Net.report(ok: !Net.isGateway(http.statusCode))
+        if http.statusCode == 401 { NotificationCenter.default.post(name: .midifyUnauthorized, object: nil) }
+        guard (200..<300).contains(http.statusCode) else {
+            let err = try? JSONDecoder().decode(ErrorBody.self, from: data)
+            let fallback = http.statusCode == 413 ? String(localized: "파일이 너무 커요") : String(decoding: data.prefix(300), as: UTF8.self)
+            throw APIError(status: http.statusCode, message: err?.message ?? fallback)
+        }
+        return try JSONDecoder().decode(UploadInfo.self, from: data)
+    }
+
+    /// multipart 본문을 임시 파일로: 머리 · 파일 내용(1MB씩 옮겨 적기) · 공개 범위 · 끝
+    private static func multipartFile(_ file: URL, isPublic: Bool, boundary: String) throws -> URL {
+        let out = FileManager.default.temporaryDirectory.appending(path: "midify-upload-\(UUID().uuidString)")
+        guard FileManager.default.createFile(atPath: out.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+        let w = try FileHandle(forWritingTo: out)
+        defer { try? w.close() }
+        let r = try FileHandle(forReadingFrom: file)
+        defer { try? r.close() }
+        // 파일 이름의 따옴표·줄바꿈은 머리를 깨뜨린다. 맥은 한글 이름을 자모로 풀어(NFD) 주니 합쳐서 (서버가 이름을 제목으로 쓴다)
+        let name = file.lastPathComponent.precomposedStringWithCanonicalMapping.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
+        try w.write(contentsOf: Data((
+            "--\(boundary)\r\n" +
+            "Content-Disposition: form-data; name=\"public\"\r\n\r\n\(isPublic ? "true" : "false")\r\n" +
+            "--\(boundary)\r\n" +
+            "Content-Disposition: form-data; name=\"file\"; filename=\"\(name)\"\r\n" +
+            "Content-Type: application/octet-stream\r\n\r\n").utf8))
+        while let chunk = try r.read(upToCount: 1 << 20), !chunk.isEmpty {
+            try w.write(contentsOf: chunk)
+        }
+        try w.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+        return out
+    }
+
+    /// 서버에서 오는 그림 (올린 곡의 커버: /hls/tracks/…/cover.jpg)은 로그인 쿠키가 있어야 받는다.
+    /// 다른 곳(iTunes·YouTube 그림)엔 세션을 보내지 않는다
+    func imageRequest(_ url: URL) -> URLRequest {
+        var r = URLRequest(url: url)
+        if TokenStore.origin(url) == TokenStore.origin(base), let cookieHeader {
+            r.httpShouldHandleCookies = false
+            r.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+        }
+        return r
+    }
+
     // MARK: - 큐
 
     func queue() async throws -> QueueState { try await get("/api/queue") }
@@ -501,6 +625,16 @@ struct APIClient: Sendable {
             throw APIError(status: http.statusCode == 200 ? 415 : http.statusCode, message: String(localized: "곡 파일을 받지 못했어요"))
         }
         return (tmp, Int(http.value(forHTTPHeaderField: "x-midify-rev") ?? ""))
+    }
+}
+
+/// 올리기 진행률 (보낸 바이트 / 전체). 이 요청 하나에만 붙는 대리자
+private final class UploadProgress: NSObject, URLSessionTaskDelegate, Sendable {
+    let report: @Sendable (Double) -> Void
+    init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        report(min(1, Double(totalBytesSent) / Double(totalBytesExpectedToSend)))
     }
 }
 

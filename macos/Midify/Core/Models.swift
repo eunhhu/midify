@@ -6,9 +6,9 @@ import Foundation
 struct Track: Decodable, Hashable, Sendable {
     /// DB에 아직 없으면 nil (검색·차트 결과)
     let trackId: Int?
-    /// 곡 키: iTunes 곡은 iTunes id, YouTube 곡은 -trackId (음수). 큐·좋아요·플레이리스트에 이걸로 말한다 (서버 library/tracks.ts)
+    /// 곡 키: iTunes 곡은 iTunes id, YouTube 곡·올린 곡은 -trackId (음수). 큐·좋아요·플레이리스트에 이걸로 말한다 (서버 library/tracks.ts)
     let itunesId: Int
-    /// 메타데이터 출처: "itunes" | "youtube" (설정 '유튜브 소스 사용'으로 검색에 섞인 곡). 예전 서버는 없다 → nil = iTunes
+    /// 메타데이터 출처: "itunes" | "youtube" (설정 '유튜브 소스 사용'으로 검색에 섞인 곡) | "upload" (회원이 직접 올린 곡). 예전 서버는 없다 → nil = iTunes
     var source: String? = nil
     let title: String
     let artist: String
@@ -25,8 +25,12 @@ struct Track: Decodable, Hashable, Sendable {
     /// 재생 기록: 마지막으로 들은 때 (ISO, '…T08:38:50.700Z'). plays는 그동안 들은 횟수
     var playedAt: String? = nil
 
-    /// YouTube에서 가져온 곡: 뱃지를 붙이고, 아티스트·앨범 화면이 없다
-    var isYoutube: Bool { source == "youtube" || itunesId < 0 }
+    /// 회원이 직접 올린 곡 ('올린 곡' 뱃지)
+    var isUpload: Bool { source == "upload" }
+    /// YouTube에서 가져온 곡 (뱃지). 예전 서버는 source가 없어서 음수 키면 YouTube로 친다
+    var isYoutube: Bool { source == "youtube" || (itunesId < 0 && !isUpload) }
+    /// iTunes 카탈로그에 없는 곡 (YouTube · 올린 곡): 아티스트·앨범 화면이 없다
+    var noCatalog: Bool { itunesId < 0 }
     var playedDate: Date? { playedAt.flatMap(parseISODate) }
 }
 
@@ -92,7 +96,10 @@ struct QueueItem: Codable, Equatable, Identifiable, Sendable {
     var loudnessDb: Double? = nil
 
     var id: Int { index }
-    var isYoutube: Bool { source == "youtube" || itunesId < 0 }
+    var isUpload: Bool { source == "upload" }
+    var isYoutube: Bool { source == "youtube" || (itunesId < 0 && !isUpload) }
+    /// 아티스트·앨범 화면이 없는 곡 (Track.noCatalog)
+    var noCatalog: Bool { itunesId < 0 }
 
     var track: Track {
         Track(trackId: trackId, itunesId: itunesId, source: source, title: title, artist: artist, album: album, durationMs: durationMs,
@@ -261,6 +268,8 @@ struct PlaylistInfo: Decodable, Hashable, Identifiable, Sendable {
     let count: Int
     /// 커버 모자이크용 아트워크 (최대 4개)
     let artwork: [String]
+    /// 공유 중이면 링크 토큰 (<서버>/s/토큰). 예전 서버는 없다 → nil
+    var shareToken: String? = nil
 }
 
 struct PlaylistDetail: Decodable, Sendable {
@@ -268,8 +277,111 @@ struct PlaylistDetail: Decodable, Sendable {
     let name: String
     let count: Int
     let artwork: [String]
+    var shareToken: String? = nil
     /// 끌어서 순서를 바꾸면 화면에서 먼저 옮긴다 (서버 응답 전에)
     var tracks: [Track]
+}
+
+/// 공유받아 팔로우한 플레이리스트 (GET /api/followed). id는 만든 사람의 플레이리스트 id
+struct SharedPlaylistInfo: Decodable, Hashable, Identifiable, Sendable {
+    let id: Int
+    let name: String
+    let count: Int
+    let artwork: [String]
+    let shareToken: String
+    /// 만든 사람 이름
+    let owner: String
+}
+
+/// 공유 링크로 연 플레이리스트 (GET /api/shared/:token). 링크를 가진 회원이면 보고 듣고 팔로우할 수 있다
+struct SharedPlaylist: Decodable, Sendable {
+    let id: Int
+    let name: String
+    let count: Int
+    let artwork: [String]
+    let shareToken: String
+    let owner: String
+    /// 내가 만든 플레이리스트 (팔로우 대신 '내 플레이리스트에서 열기')
+    let mine: Bool
+    var following: Bool
+    let tracks: [Track]
+}
+
+/// 링크·주소·토큰 어느 것이든 → 공유 토큰 (웹 lib/shareLink.ts tokenOf와 같은 규칙). 아니면 nil
+func shareToken(in text: String) -> String? {
+    let v = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let inLink = /\/(?:s|library\/shared)\/([A-Za-z0-9_-]{16,64})(?:[\/?#]|$)/
+    if let m = v.firstMatch(of: inLink) { return String(m.1) }
+    if let m = v.wholeMatch(of: /([A-Za-z0-9_-]{16,64})/) { return String(m.1) }
+    return nil
+}
+
+// MARK: - 올린 곡 (서버 library/uploads.ts)
+
+/// GET /api/uploads/config: 이 서버에서 올릴 수 있는지(ffmpeg), 한도, 쓴 양.
+/// 숫자는 정수·실수 어느 쪽으로 와도 받는다 (quotaBytes는 서버 설정값이라 소수로 올 수 있다)
+struct UploadConfig: Decodable, Equatable, Sendable {
+    let enabled: Bool
+    let maxBytes: Int
+    let maxSec: Int
+    let quotaBytes: Double
+    let usedBytes: Double
+
+    private enum CodingKeys: String, CodingKey { case enabled, maxBytes, maxSec, quotaBytes, usedBytes }
+
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        func number(_ k: CodingKeys, _ fallback: Double) -> Double {
+            if let v = try? c.decode(Double.self, forKey: k) { return v }
+            if let v = try? c.decode(String.self, forKey: k), let n = Double(v) { return n }
+            return fallback
+        }
+        enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? false
+        maxBytes = Int(number(.maxBytes, 90 * 1024 * 1024))
+        maxSec = Int(number(.maxSec, 1800))
+        quotaBytes = number(.quotaBytes, 0)
+        usedBytes = number(.usedBytes, 0)
+    }
+}
+
+/// 내가 올린 곡 한 줄 (GET /api/uploads): 곡 요약 + 공개 범위 · 실패 이유 · 크기.
+/// status: "processing"(서버가 바꾸는 중) | "ready" | "failed"
+struct UploadInfo: Decodable, Identifiable, Sendable {
+    let track: Track
+    let isPublic: Bool
+    let error: String?
+    let sizeBytes: Int?
+    let createdAt: String?
+
+    var id: Int { track.trackId ?? track.itunesId }
+    var trackId: Int { track.trackId ?? -track.itunesId }
+    var status: String { track.status ?? "ready" }
+
+    private enum CodingKeys: String, CodingKey { case isPublic, error, sizeBytes, createdAt }
+
+    init(from d: Decoder) throws {
+        track = try Track(from: d)
+        let c = try d.container(keyedBy: CodingKeys.self)
+        isPublic = (try? c.decode(Bool.self, forKey: .isPublic)) ?? false
+        error = try? c.decodeIfPresent(String.self, forKey: .error)
+        sizeBytes = (try? c.decodeIfPresent(Double.self, forKey: .sizeBytes)).map { Int($0) }
+        createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
+    }
+}
+
+// MARK: - QR로 PC 로그인 (서버 routes/qr.ts)
+
+/// POST /api/auth/qr: code는 QR·화면에 (Crockford base32 8글자), secret은 기다리기에만 (QR엔 싣지 않는다)
+struct QrStart: Decodable, Sendable {
+    let code: String
+    let secret: String
+    let expiresInSec: Int
+}
+
+/// POST /api/auth/qr/poll: 늘 200. status = pending | gone | approved (approved면 token)
+struct QrPoll: Decodable, Sendable {
+    let status: String
+    let token: String?
 }
 
 /// 곡 → 그 곡의 아티스트·앨범 id (GET /api/links/:itunesId)
@@ -324,6 +436,8 @@ struct Home: Decodable, Sendable {
     let recommendations: [Track]
     let chart: Chart?
     let playlists: [PlaylistInfo]
+    /// 회원들이 새로 올린 곡 (예전 서버는 없다 → nil)
+    let uploads: [Track]?
 }
 
 struct Lyrics: Decodable, Sendable {

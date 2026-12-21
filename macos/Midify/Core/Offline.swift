@@ -732,9 +732,11 @@ final class OfflineStore {
     }
 
     private func saveArt(_ s: String?) async {
-        guard let s, let f = OfflineArt.file(forKey: OfflineArt.key(s)), !FileManager.default.fileExists(atPath: f.path),
-              let url = artworkURL(s, size: 600),
-              let (data, resp) = try? await URLSession.shared.data(from: url), (resp as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty
+        // 열쇠는 받을 주소로 (OfflineArt.local과 같게: 올린 곡 커버는 '/hls/…'로 와서 서버 주소를 붙여야 같아진다)
+        guard let url = artworkURL(s, size: 600), let f = OfflineArt.file(forKey: OfflineArt.key(url.absoluteString)),
+              !FileManager.default.fileExists(atPath: f.path),
+              let (data, resp) = try? await URLSession.shared.data(for: APIClient.current.imageRequest(url)),
+              (resp as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty
         else { return }
         try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: f, options: .atomic)

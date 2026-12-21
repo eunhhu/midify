@@ -9,7 +9,9 @@ import MediaPlayer
 ///   MIDIFY_E2E_SCRIPT="..."  → 쉼표로 이은 동작을 차례로 실행
 ///     재생: play · pause · next · prev · jump:큐인덱스 · seekend:남길초 · wait:초 · waitplay:초(재생될 때까지)
 ///           shuffle:on|off · repeat:off|all|one · autoplay:on|off · youtube:on|off(YouTube 소스 사용) · waitnext:초(지금 곡이 바뀔 때까지)
-///     화면: nav:home|search|trending|library|liked|settings|queue|now|playlist:ID · panel:queue|lyrics|none · shot:이름
+///     화면: nav:home|search|trending|library|liked|settings|queue|now|uploads|history|playlist:ID|shared:토큰 · panel:queue|lyrics|none · shot:이름
+///           needlogin(로그인 화면으로: 서버에 로그아웃하지 않는다) · loginmode:qr|password(로그인 카드를 QR·아이디로)
+///           upload:파일경로(나만 보기로 올리기, 열기 창 없이) · waituploads:초(올린 곡이 모두 준비될 때까지)
 ///     동작: search:검색어 · playresult:N(검색 결과 N번째) · playall:N(검색 결과 전체를 큐로, N번째부터) · playids:iTunesID;iTunesID… · like · mkpl:이름(지금 곡으로) · addpl:이름 · playpl:이름 · next+:N(검색 결과 N번째를 다음에)
 ///           sound:normalize|gapless=on|off · sound:crossfade=초 · sound:eq=프리셋 · tapgain:초(지금 덱 탭이 바꾼 소리 크기 dB)
 ///           qmove:from;to(큐 인덱스) · rmq:N(큐에서 빼기) · clearq · undo(편집 › 실행 취소) · undotoast(알림의 되돌리기) · volume:0~1 · mute
@@ -68,6 +70,8 @@ enum E2E {
     /// 최근 재생(검색·보관함) · 재생 기록 화면이 맡겨 두는 'N번째 곡 누르기'
     static var tapRecent: ((Int) -> Void)?
     static var tapHistory: ((Int) -> Void)?
+    /// 로그인 화면이 맡겨 두는 'QR / 아이디·비밀번호로 바꾸기' (true = QR)
+    static var loginMode: ((Bool) -> Void)?
     /// 실제로 보이는 위치 (기억한 값이 아니라): 되살리기가 정말 옮겼는지 본다
     static var liveY: CGFloat = 0
     static var liveShelves: [String: CGFloat] = [:]
@@ -103,8 +107,25 @@ enum E2E {
         case "autoplay": await s.setAutoplay(arg == "on")
         case "youtube": await s.setYoutubeSource(arg == "on")
         case "nav":
-            let routes: [String: Route] = ["home": .home, "search": .search, "trending": .trending, "library": .library, "liked": .liked, "queue": .queue, "admin": .admin, "history": .history]
-            if arg == "now" { s.showNow = true } else if arg == "settings" { s.openSettingsWindow?() } else if arg.hasPrefix("playlist:"), let id = Int(arg.dropFirst(9)) { s.go(.playlist(id)) } else if let r = routes[arg] { s.go(r) }
+            let routes: [String: Route] = ["home": .home, "search": .search, "trending": .trending, "library": .library, "liked": .liked, "queue": .queue, "admin": .admin,
+                                           "history": .history, "uploads": .uploads]
+            if arg == "now" { s.showNow = true } else if arg == "settings" { s.openSettingsWindow?() } else if arg.hasPrefix("playlist:"), let id = Int(arg.dropFirst(9)) { s.go(.playlist(id)) }
+            else if arg.hasPrefix("shared:") { s.go(.shared(String(arg.dropFirst(7)))) } else if let r = routes[arg] { s.go(r) }
+        case "needlogin": s.sessionExpired()
+        case "upload":
+            await s.uploadFiles([URL(fileURLWithPath: arg)], isPublic: false)
+            emit(["uploaded": arg, "usedBytes": s.uploadConfig?.usedBytes ?? -1])
+        case "waituploads":
+            let until = Date().addingTimeInterval(num)
+            var list: [UploadInfo] = []
+            repeat {
+                list = (try? await APIClient.current.uploads()) ?? []
+                if !list.contains(where: { $0.status == "processing" }) { break }
+                try? await Task.sleep(for: .milliseconds(500))
+            } while Date() < until
+            emit(["uploads": list.map { "\($0.trackId):\($0.status):\($0.track.artworkUrl ?? "-")" }])
+        case "loginmode":
+            if let f = loginMode { f(arg == "qr") } else { emit(["loginmode": "noLoginView"]) }
         case "panel": s.panel = Panel(rawValue: arg)
         case "qmove":
             let n = arg.split(separator: ";").compactMap { Int($0) }
@@ -340,6 +361,8 @@ enum E2E {
             "auth": s.needsLogin ? "login" : (s.authChecked ? "ok" : "checking"),
             "liked": s.likedIds.count,
             "playlists": s.playlists.map(\.name),
+            "followed": s.followed.map(\.name),
+            "sending": s.sending.map(\.name),
             "toasts": s.toasts.map(\.text),
             "queue": e.latest?.items.map(\.title) ?? [],
             "volume": (e.volume * 100).rounded() / 100,

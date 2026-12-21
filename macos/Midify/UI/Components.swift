@@ -33,7 +33,8 @@ final class ImageLoader {
         let offline = Net.shared.offline
         let t = Task<Decoded?, Never> {
             if offline, let saved, let data = try? Data(contentsOf: saved) { return await Self.decode(data) }
-            guard let (data, _) = try? await URLSession.shared.data(from: url) else {
+            // 서버의 그림(올린 곡 커버)은 로그인 쿠키를 붙여서. iTunes·YouTube 그림은 그대로 (APIClient.imageRequest)
+            guard let (data, _) = try? await URLSession.shared.data(for: APIClient.current.imageRequest(url)) else {
                 guard let saved, let data = try? Data(contentsOf: saved) else { return nil }
                 return await Self.decode(data)
             }
@@ -62,9 +63,11 @@ final class ImageLoader {
 }
 
 /// iTunes CDN은 경로의 크기만 바꾸면 작은 이미지를 준다 → 목록에선 작게 (웹 Artwork와 같은 규칙).
-/// YouTube 곡의 아트는 영상 썸네일: 작은 자리엔 320x180(mqdefault)이면 충분
+/// YouTube 곡의 아트는 영상 썸네일: 작은 자리엔 320x180(mqdefault)이면 충분.
+/// 올린 곡의 커버는 서버 주소('/hls/tracks/123/cover.jpg')로 온다 → 서버 주소에 붙인다 (받을 땐 로그인 쿠키가 필요: ImageLoader)
 func artworkURL(_ s: String?, size: Int?) -> URL? {
-    guard let s else { return nil }
+    guard let s, !s.isEmpty else { return nil }
+    if s.hasPrefix("/") { return URL(string: s, relativeTo: Settings.serverURL)?.absoluteURL }
     guard let size else { return URL(string: s) }
     let youtube = #"^(https://i\.ytimg\.com/vi/[A-Za-z0-9_-]{11}/)[a-z0-9_]+\.jpg$"#
     if s.range(of: youtube, options: .regularExpression) != nil {
@@ -603,7 +606,7 @@ struct TrackCard: View {
                 }
             Text(track.title).font(.pd(14, .medium)).foregroundStyle(active ? Theme.accent : Theme.fg).lineLimit(1).padding(.top, 8)
             HStack(spacing: 6) {
-                if track.isYoutube { YoutubeBadge() }
+                SourceBadge.of(youtube: track.isYoutube, upload: track.isUpload)
                 Text(track.artist).font(.pd(13)).foregroundStyle(Theme.dim).lineLimit(1)
             }
         }

@@ -1,9 +1,11 @@
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 /// 로그인 전 첫 화면 — 웹 랜딩(apps/web/src/routes/Login.tsx · landing.css)과 같은 그림:
 /// 잉크 바탕 위 오로라, 오른쪽 위에 걸친 레코드판(라임 라벨이 돈다), 필름 그레인, 큰 세리프 워드마크,
 /// 유리 카드 로그인, 아래로 흐르는 분위기 띠. 가입은 없고 관리자가 만든 아이디로만 들어온다.
 /// 맥 앱은 서버 주소도 여기서 정한다 (카드 아래 SERVER 줄).
+/// 아이디·비밀번호 대신 QR로도 들어온다 (Steam처럼: 휴대폰 앱 '나 → PC 로그인'이 승인)
 struct LoginView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,9 +22,14 @@ struct LoginView: View {
     @State private var spin = Spin()
     @State private var irisCenter: CGPoint = .zero
     @State private var irisOpen = false
+    @State private var mode: Mode = .password
+    /// 띄워 둔 QR (아이디·비밀번호로 갔다 와도 아직 유효하면 그대로)
+    @State private var qrSession: QrSession?
     @FocusState private var focus: Field?
 
     private enum Field { case server, username, password }
+    /// 아이디·비밀번호 / QR
+    private enum Mode { case password, qr }
 
     var body: some View {
         GeometryReader { geo in
@@ -54,7 +61,9 @@ struct LoginView: View {
             focus = username.isEmpty ? .username : .password
             editingServer = URL(string: server)?.host == nil
             shown = true
+            if E2E.enabled { E2E.loginMode = { qr in mode = qr ? .qr : .password } }
         }
+        .onDisappear { E2E.loginMode = nil }
         .onChange(of: username) { spin.boost(reduceMotion) }
         .onChange(of: password) { spin.boost(reduceMotion) }
     }
@@ -171,13 +180,71 @@ struct LoginView: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .center) {
                 Text("Sign in").font(.serif(30, italic: true))
                 Spacer()
-                Mono("ID · PW").foregroundStyle(Brand.cream.opacity(0.4))
+                modeToggle
             }
             .padding(.bottom, 18)
 
+            if mode == .qr {
+                QrPanel(server: server, session: $qrSession) { s, url, token in
+                    await store.enter(server: s, url: url, token: token) {
+                        guard !reduceMotion else { return }
+                        withAnimation(.timingCurve(0.7, 0, 0.2, 1, duration: 0.75)) { irisOpen = true }
+                        try? await Task.sleep(for: .milliseconds(760))
+                    }
+                }
+                // 승인되면 잉크가 QR에서부터 번진다
+                .onGeometryChange(for: CGPoint.self) { g in
+                    let f = g.frame(in: .named("login"))
+                    return CGPoint(x: f.midX, y: f.midY)
+                } action: { irisCenter = $0 }
+                serverRow.padding(.top, 16)
+            } else {
+                passwordForm
+            }
+        }
+        .padding(26)
+        .background {
+            RoundedRectangle(cornerRadius: 28)
+                .fill(.ultraThinMaterial)
+                .overlay(RoundedRectangle(cornerRadius: 28).fill(LinearGradient(
+                    colors: [Color(red: 28 / 255, green: 28 / 255, blue: 33 / 255).opacity(0.78), Color(red: 12 / 255, green: 12 / 255, blue: 15 / 255).opacity(0.66)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing)))
+                .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.1)))
+                .shadow(color: .black.opacity(0.45), radius: 40, y: 30)
+        }
+        .modifier(Shake(animatableData: shakes))
+    }
+
+    /// 카드 머리 오른쪽: 아이디·비밀번호 ↔ QR
+    private var modeToggle: some View {
+        HStack(spacing: 2) {
+            ForEach([Mode.password, .qr], id: \.self) { m in
+                Button {
+                    error = nil
+                    withAnimation(.easeOut(duration: 0.2)) { mode = m }
+                    focus = m == .password ? (username.isEmpty ? .username : .password) : nil
+                } label: {
+                    Mono(m == .qr ? "QR" : "ID · PW")
+                        .foregroundStyle(Brand.cream.opacity(mode == m ? 1 : 0.45))
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(Brand.cream.opacity(mode == m ? 0.15 : 0)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(mode == m ? .isSelected : [])
+                .accessibilityLabel(m == .qr ? "QR로 로그인" : "아이디·비밀번호로 로그인")
+                .accessibilityIdentifier(m == .qr ? "login-mode-qr" : "login-mode-password")
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(Brand.cream.opacity(0.06)))
+    }
+
+    private var passwordForm: some View {
+        VStack(alignment: .leading, spacing: 0) {
             UnderlineField(label: String(localized: "아이디"), text: $username, secure: false, focused: focus == .username)
                 .focused($focus, equals: .username)
                 .onSubmit { focus = .password }
@@ -226,17 +293,6 @@ struct LoginView: View {
 
             serverRow.padding(.top, 16)
         }
-        .padding(26)
-        .background {
-            RoundedRectangle(cornerRadius: 28)
-                .fill(.ultraThinMaterial)
-                .overlay(RoundedRectangle(cornerRadius: 28).fill(LinearGradient(
-                    colors: [Color(red: 28 / 255, green: 28 / 255, blue: 33 / 255).opacity(0.78), Color(red: 12 / 255, green: 12 / 255, blue: 15 / 255).opacity(0.66)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing)))
-                .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.1)))
-                .shadow(color: .black.opacity(0.45), radius: 40, y: 30)
-        }
-        .modifier(Shake(animatableData: shakes))
     }
 
     private var serverRow: some View {
@@ -250,7 +306,7 @@ struct LoginView: View {
                 Spacer(minLength: 0)
                 Button(editingServer ? "닫기" : "변경") {
                     editingServer.toggle()
-                    focus = editingServer ? .server : (username.isEmpty ? .username : .password)
+                    focus = editingServer ? .server : mode == .qr ? nil : (username.isEmpty ? .username : .password)
                 }
                 .buttonStyle(.plain)
                 .font(.pd(12, .medium))
@@ -263,7 +319,9 @@ struct LoginView: View {
                     .textFieldStyle(.plain)
                     .font(.label(12.5))
                     .focused($focus, equals: .server)
-                    .onSubmit { focus = .username }
+                    .onSubmit {
+                        if mode == .qr { editingServer = false } else { focus = .username }
+                    }
                     .padding(.horizontal, 12).frame(height: 34)
                     .background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.05)))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(focus == .server ? Brand.lime.opacity(0.8) : Brand.cream.opacity(0.15)))
@@ -298,6 +356,180 @@ struct LoginView: View {
                 AccessibilityNotification.Announcement(failure.message).post()
             }
         }
+    }
+}
+
+// MARK: - QR로 로그인
+
+/// QR로 로그인 (Steam처럼, 서버 routes/qr.ts · 웹 routes/Login.tsx QrPanel): QR·코드를 띄우고 휴대폰 승인을 기다린다.
+/// 세션을 받는 열쇠(secret)는 여기만 갖고 QR엔 싣지 않는다. 2초마다 묻고, 승인되면 비밀번호 로그인과 같은 길로 들어간다
+/// 띄워 둔 QR 하나. 탭을 오갈 때마다 새로 만들면 서버가 막으니(너무 잦으면 429) 아직 유효하면 다시 기다리기만
+private struct QrSession {
+    let server: String
+    let code: String
+    let secret: String
+    let until: Date
+    let image: CGImage?
+}
+
+private struct QrPanel: View {
+    /// 로그인 화면의 서버 주소 칸 (고치는 중이면 다 쓸 때까지 기다렸다 새 QR)
+    let server: String
+    @Binding var session: QrSession?
+    /// 휴대폰이 승인함: 서버 주소(입력한 글자 · URL)와 받은 토큰
+    let onApproved: @MainActor (String, URL, String) async -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var phase: Phase = .loading
+    @State private var code: String?
+    @State private var image: CGImage?
+    @State private var message: String?
+    /// '새 QR 받기'를 누를 때마다 하나씩 (기다리기를 처음부터)
+    @State private var round = 0
+
+    private enum Phase { case loading, waiting, expired, error, approved }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 18).fill(Brand.cream.opacity(0.06))
+                if let image, phase != .error {
+                    // 흰 바탕 + 바깥 여백(조용한 칸), 칸은 보간 없이 키운다 (흐리면 카메라가 못 읽는다)
+                    Image(image, scale: 1, label: Text("PC 로그인 QR"))
+                        .interpolation(.none)
+                        .resizable()
+                        .padding(14)
+                        .background(RoundedRectangle(cornerRadius: 18).fill(.white))
+                        .opacity(phase == .expired ? 0.15 : 1)
+                        .accessibilityIdentifier("qr-image")
+                } else if phase == .loading {
+                    ProgressView().controlSize(.small).tint(Brand.cream)
+                }
+                if phase == .expired || phase == .error {
+                    Button {
+                        session = nil
+                        round += 1
+                    } label: {
+                        Text("새 QR 받기").font(.pd(13, .semibold)).foregroundStyle(Brand.ink)
+                            .padding(.horizontal, 16).padding(.vertical, 8)
+                            .background(Capsule().fill(Brand.cream))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("qr-renew")
+                }
+            }
+            .frame(width: 200, height: 200)
+
+            if let code, phase != .error {
+                Text(verbatim: "\(code.prefix(4))-\(code.dropFirst(4))")
+                    .font(.label(20)).tracking(5)
+                    .padding(.top, 16)
+                    .textSelection(.enabled)
+                    .accessibilityLabel(code.map { String($0) }.joined(separator: " "))
+                    .accessibilityIdentifier("qr-code")
+            }
+            Group {
+                switch phase {
+                case .expired: Text("QR이 만료됐어요")
+                case .error: Text(message ?? String(localized: "QR을 만들지 못했어요"))
+                default: Text("휴대폰의 midify 앱에서 '나' → 'PC 로그인'을 열고 이 QR을 찍거나 코드를 입력하세요")
+                }
+            }
+            .font(.pd(13)).lineSpacing(3).multilineTextAlignment(.center)
+            .foregroundStyle(phase == .error ? Color(hex: 0xFF9A7A) : Brand.cream.opacity(0.6))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 12)
+            if phase == .waiting || phase == .approved {
+                HStack(spacing: 8) {
+                    LiveDot(paused: reduceMotion)
+                    Text("휴대폰에서 승인하길 기다리는 중…").font(.label(10.5)).tracking(1)
+                }
+                .foregroundStyle(Brand.cream.opacity(0.45))
+                .padding(.top, 12)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityIdentifier("qr-panel")
+        .task(id: "\(server)#\(round)") { await run() }
+    }
+
+    private func run() async {
+        guard let url = AppStore.loginServer(server) else {
+            code = nil
+            image = nil
+            message = String(localized: "서버 주소를 확인해 주세요 (예: https://music.example.com)")
+            phase = .error
+            return
+        }
+        let api = APIClient(base: url, devUser: nil, token: nil)
+        // 아직 유효한 QR이 있으면 그대로 다시 기다린다
+        if let s = session, s.server == server, s.until > .now {
+            show(s)
+        } else {
+            // 서버 주소를 고치는 중이면 다 쓸 때까지 (글자마다 새 QR을 만들면 서버가 막는다)
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            phase = .loading
+            code = nil
+            image = nil
+            message = nil
+            let start: QrStart
+            do {
+                start = try await api.qrStart()
+            } catch {
+                guard !Task.isCancelled else { return }
+                if let e = error as? APIError, e.status != 0 { message = e.localizedDescription } else { message = String(localized: "서버에 연결할 수 없어요") }
+                phase = .error
+                return
+            }
+            guard !Task.isCancelled else { return }
+            let s = QrSession(server: server, code: start.code, secret: start.secret, until: .now.addingTimeInterval(Double(start.expiresInSec)),
+                              image: Self.qr(api.url("/pair/\(start.code)").absoluteString))
+            session = s
+            show(s)
+        }
+        guard let s = session else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            if Date.now > s.until { return expire() }
+            // 잠깐 못 붙으면 계속 기다린다
+            guard let r = try? await api.qrPoll(secret: s.secret), !Task.isCancelled else { continue }
+            switch r.status {
+            case "approved":
+                guard let token = r.token else { continue }
+                phase = .approved
+                session = nil
+                // 들어가면 이 화면이 사라지며 기다리기가 취소된다: 들어가기는 따로 (취소가 번지지 않게)
+                let typed = server
+                Task { await onApproved(typed, url, token) }
+                return
+            case "gone": return expire()
+            default: continue
+            }
+        }
+    }
+
+    private func show(_ s: QrSession) {
+        code = s.code
+        image = s.image
+        message = nil
+        phase = .waiting
+    }
+
+    private func expire() {
+        session = nil
+        phase = .expired
+    }
+
+    /// QR 그림 (흰 바탕 · 검은 칸, 오류 정정 M). 한 칸 = 1픽셀로 나오는 걸 여기서 미리 크게 키운다:
+    /// 가까운 픽셀 그대로(흐리게 섞지 않고) 한 칸 = 16픽셀. 화면에선 이걸 조금 줄여 그리니 칸 경계가 또렷하다
+    private static func qr(_ text: String) -> CGImage? {
+        let f = CIFilter.qrCodeGenerator()
+        f.message = Data(text.utf8)
+        f.correctionLevel = "M"
+        guard let out = f.outputImage?.samplingNearest().transformed(by: CGAffineTransform(scaleX: 16, y: 16)) else { return nil }
+        return CIContext().createCGImage(out, from: out.extent.integral)
     }
 }
 

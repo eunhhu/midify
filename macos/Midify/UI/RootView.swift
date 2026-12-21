@@ -152,6 +152,8 @@ struct RootView: View {
         case .liked: LikedView()
         case .history: HistoryView()
         case .playlist(let id): PlaylistView(id: id)
+        case .shared(let token): SharedPlaylistView(token: token)
+        case .uploads: UploadsView()
         case .artist(let id): ArtistView(id: id, memory: store.pageMemory)
         case .album(let id): AlbumView(id: id)
         case .admin: AdminView()

@@ -1513,10 +1513,11 @@ final class PlayerEngine {
         current?.lastPos = p
         setDeckItem(deck, shownItem)
         updateNowPlaying()
-        if let urlString = shownItem?.artworkUrl, artwork?.url != urlString, let url = URL(string: urlString) {
+        if let urlString = shownItem?.artworkUrl, artwork?.url != urlString, let url = artworkURL(urlString, size: nil) {
             Task { [weak self] in
-                let src = OfflineArt.local(url) ?? url // 오프라인이면 저장해 둔 그림
-                guard let (data, _) = try? await URLSession.shared.data(from: src), let image = NSImage(data: data) else { return }
+                // 오프라인이면 저장해 둔 그림. 서버의 그림(올린 곡 커버)은 로그인 쿠키를 붙여서
+                let req = OfflineArt.local(url).map { URLRequest(url: $0) } ?? APIClient.current.imageRequest(url)
+                guard let (data, _) = try? await URLSession.shared.data(for: req), let image = NSImage(data: data) else { return }
                 let art = makeArtwork(image)
                 self?.artwork = (urlString, art)
                 self?.updateNowPlaying()

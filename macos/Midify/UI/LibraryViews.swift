@@ -7,29 +7,53 @@ struct LibraryView: View {
         PageScroll {
             VStack(alignment: .leading, spacing: 0) {
                 PageTitle(title: "보관함") {
-                    Button { Task { await store.createPlaylist() } } label: {
-                        Label("새 플레이리스트", systemImage: "plus")
-                            .font(.pd(14, .medium))
-                            .padding(.horizontal, 16).padding(.vertical, 8)
-                            .background(Capsule().fill(Color.white.opacity(0.08)))
-                            .contentShape(Capsule())
+                    HStack(spacing: 8) {
+                        // 받은 공유 링크를 붙여 넣어 열기 (메신저에서 받은 /s/토큰 링크)
+                        PillButton(label: "받은 링크로 열기", icon: "link") { Task { await store.openSharedLink() } }
+                            .accessibilityIdentifier("open-shared-link")
+                        PillButton(label: "새 플레이리스트", icon: "plus") { Task { await store.createPlaylist() } }
                     }
-                    .buttonStyle(.plain)
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 16, alignment: .top)], alignment: .leading, spacing: 24) {
+                LazyVGrid(columns: Self.grid, alignment: .leading, spacing: 24) {
                     CoverTile(title: String(localized: "좋아요한 곡"), sub: nil, onOpen: { store.go(.liked) }, onPlay: nil) {
                         ZStack {
                             Theme.likedGradientWide
                             Image(systemName: "heart.fill").font(.system(size: 46)).foregroundStyle(.white).shadow(radius: 4)
                         }
                     }
+                    // 직접 올린 음원 (서버에 ffmpeg가 있을 때만)
+                    if store.uploadConfig?.enabled == true {
+                        CoverTile(title: String(localized: "올린 곡"), sub: nil, onOpen: { store.go(.uploads) }, onPlay: nil) {
+                            ZStack {
+                                LinearGradient(colors: [Color(hex: 0x10B981), Color(hex: 0x14B8A6), Color(hex: 0x22D3EE)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                Image(systemName: "square.and.arrow.up").font(.system(size: 44, weight: .medium)).foregroundStyle(.white).shadow(radius: 4)
+                            }
+                        }
+                        .accessibilityIdentifier("uploads-tile")
+                    }
                     ForEach(store.playlists) { pl in
-                        CoverTile(title: pl.name, sub: String(localized: "\(pl.count)곡"), onOpen: { store.go(.playlist(pl.id)) }, onPlay: { Task { await store.playPlaylist(pl.id) } }) {
+                        CoverTile(title: pl.name, sub: String(localized: "\(pl.count)곡"), onOpen: { store.go(.playlist(pl.id)) }, onPlay: { Task { await store.playPlaylist(pl.id) } },
+                                  shared: pl.shareToken != nil) {
                             Mosaic(urls: pl.artwork, radius: 0)
                         }
                     }
                 }
                 .padding(.horizontal, 32)
+                // 공유받은 플레이리스트: 만든 사람이 곡을 바꾸면 같이 바뀐다
+                if !store.followed.isEmpty {
+                    Text("공유받은 플레이리스트").font(.pd(20, .bold)).tracking(-0.3)
+                        .padding(.horizontal, 32).padding(.top, 40).padding(.bottom, 12)
+                    LazyVGrid(columns: Self.grid, alignment: .leading, spacing: 24) {
+                        ForEach(store.followed, id: \.shareToken) { pl in
+                            CoverTile(title: pl.name, sub: String(localized: "\(pl.owner)님의 플레이리스트"), onOpen: { store.go(.shared(pl.shareToken)) },
+                                      onPlay: { Task { await store.playShared(pl.shareToken) } }) {
+                                Mosaic(urls: pl.artwork, radius: 0)
+                            }
+                            .contextMenu { FollowedMenuItems(pl: pl) }
+                        }
+                    }
+                    .padding(.horizontal, 32)
+                }
                 // 최근 들은 곡 10개, 더 길게는 '모두 보기' → 재생 기록. 곡을 누르면 홈의 '최근 들은 곡'처럼 이 목록을 그 곡부터
                 // 이 기기에 저장한 곡 (오프라인이면 여기서 바로 듣는다)
                 SavedSection().padding(.horizontal, 24).padding(.top, 40)
@@ -38,7 +62,35 @@ struct LibraryView: View {
             }
             .padding(.bottom, 40)
         }
-        .task(id: store.revision) { await store.loadPlaylists() }
+        .task(id: store.revision) {
+            async let a: Void = store.loadPlaylists()
+            async let b: Void = store.loadFollowed()
+            async let c: Void = store.loadUploadConfig()
+            _ = await (a, b, c)
+        }
+    }
+
+    private static let grid = [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 16, alignment: .top)]
+}
+
+/// 둥근 글자 단추 (보관함 머리의 '새 플레이리스트' 같은 것)
+struct PillButton: View {
+    let label: LocalizedStringKey
+    let icon: String
+    var active = false
+    let action: () -> Void
+    @State private var hovering = false
+    var body: some View {
+        Button(action: action) {
+            Label(label, systemImage: icon)
+                .font(.pd(14, .medium))
+                .foregroundStyle(active ? Theme.accent : Theme.fg)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(Capsule().fill(Color.white.opacity(hovering ? 0.12 : 0.08)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -48,6 +100,8 @@ struct CoverTile<Cover: View>: View {
     let sub: String?
     let onOpen: () -> Void
     let onPlay: (() -> Void)?
+    /// 공유 중인 내 플레이리스트 (제목 옆에 고리 표시)
+    var shared = false
     @ViewBuilder var cover: Cover
     @State private var hovering = false
     var body: some View {
@@ -67,8 +121,15 @@ struct CoverTile<Cover: View>: View {
                             .help("\(title) 재생")
                     }
                 }
-            Text(title).font(.pd(14, .semibold)).lineLimit(1).padding(.top, 8)
-            if let sub { Text(sub).font(.pd(13)).foregroundStyle(Theme.dim) }
+            HStack(spacing: 4) {
+                Text(title).font(.pd(14, .semibold)).lineLimit(1)
+                if shared {
+                    Image(systemName: "link").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint)
+                        .help("공유 중").accessibilityLabel("공유 중")
+                }
+            }
+            .padding(.top, 8)
+            if let sub { Text(sub).font(.pd(13)).foregroundStyle(Theme.dim).lineLimit(1) }
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
@@ -167,6 +228,9 @@ struct PlaylistView: View {
                         SaveToggle(on: OfflineStore.shared.playlistPinned(id), ids: d.tracks.map(\.itunesId)) {
                             Task { await store.setSavePlaylist(id, !OfflineStore.shared.playlistPinned(id), detail: pl.data) }
                         }
+                        // 보관함 목록이 먼저 새로 받는다 (공유·끊기 뒤 바로 바뀌게). 목록에 없으면(오프라인 사본) 상세의 것
+                        let token = store.playlists.first { $0.id == id }.map(\.shareToken) ?? d.shareToken
+                        if !Net.shared.offline || token != nil { ShareButton(id: id, name: d.name, token: token) }
                         IconButton(systemName: "pencil", size: 44, icon: 16, help: "이름 바꾸기") {
                             Task { await store.renamePlaylist(id: id, name: d.name) }
                         }
@@ -202,6 +266,115 @@ struct PlaylistView: View {
         }
         Task { await store.moveInPlaylist(id: id, from: from, to: to) }
     }
+}
+
+/// 플레이리스트 공유 단추: 공유 전이면 링크를 만들어 복사, 공유 중이면 '공유 중' 메뉴 (링크 복사 · 공유 끊기)
+private struct ShareButton: View {
+    @Environment(AppStore.self) private var store
+    let id: Int
+    let name: String
+    let token: String?
+    @State private var hovering = false
+
+    var body: some View {
+        if let token {
+            Menu {
+                Button { store.copyShareLink(token) } label: { Label("링크 복사", systemImage: "doc.on.doc") }
+                Divider()
+                Button(role: .destructive) { Task { await store.unsharePlaylist(id: id, name: name) } } label: { Label("공유 끊기", systemImage: "xmark") }
+            } label: {
+                Label("공유 중", systemImage: "link")
+                    .font(.pd(14, .medium))
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 16).frame(height: 36)
+                    .background(Capsule().fill(Theme.accent.opacity(hovering ? 0.2 : 0.12)))
+                    .contentShape(Capsule())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .onHover { hovering = $0 }
+            .help("공유 중: 링크를 가진 회원은 로그인하면 들을 수 있어요")
+            .accessibilityIdentifier("share-menu")
+        } else {
+            IconButton(systemName: "square.and.arrow.up", size: 44, icon: 16, help: "공유 (링크 복사)") {
+                Task { await store.sharePlaylist(id: id, token: nil) }
+            }
+            .accessibilityIdentifier("share-button")
+        }
+    }
+}
+
+/// 공유 링크로 연 플레이리스트 (/s/토큰). 듣기 · 팔로우 · 내 플레이리스트로 복사 (웹 routes/Library.tsx SharedPage)
+struct SharedPlaylistView: View {
+    @Environment(AppStore.self) private var store
+    let token: String
+    @State private var pl: Remote<SharedPlaylist>
+
+    init(token: String) {
+        self.token = token
+        _pl = State(initialValue: Remote<SharedPlaylist>("shared:\(token)"))
+    }
+
+    var body: some View {
+        PageScroll {
+            VStack(alignment: .leading, spacing: 0) {
+                // 끊겼거나 지워짐(404): 받아 둔 예전 내용이 있어도 보이지 않는다
+                if (pl.error as? APIError)?.status == 404 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("열 수 없는 링크예요").font(.pd(28, .bold)).tracking(-0.5)
+                        Text("만든 사람이 공유를 끊었거나 플레이리스트를 지웠어요").font(.pd(15)).foregroundStyle(Theme.dim)
+                    }
+                    .padding(.horizontal, 32).padding(.top, 72)
+                    .accessibilityIdentifier("shared-gone")
+                } else if pl.data == nil, Net.shared.offline {
+                    Text("오프라인이에요. 공유받은 플레이리스트는 연결되면 들을 수 있어요").font(.pd(15)).foregroundStyle(Theme.dim).padding(.top, 64).padding(.horizontal, 32)
+                } else if let e = pl.error, pl.data == nil {
+                    ErrorNote(error: e) { Task { await load() } }.padding(.top, 64)
+                } else if let d = pl.data {
+                    let total = d.tracks.reduce(0.0) { $0 + Double($1.durationMs ?? 0) / 1000 }
+                    CollectionHeader(kind: "\(d.owner)님의 플레이리스트", title: d.name, sub: String(localized: "\(d.count)곡") + (d.count > 0 ? " · \(fmtTotal(total))" : ""),
+                                     disabled: d.count == 0,
+                                     onPlay: { Task { await store.playShared(token) } },
+                                     onShuffle: { Task { await store.playShared(token, shuffle: true) } }) {
+                        Mosaic(urls: d.artwork, radius: 0)
+                    } extra: {
+                        if d.mine {
+                            PillButton(label: "내 플레이리스트에서 열기", icon: "music.note.list") { store.go(.playlist(d.id)) }
+                        } else {
+                            PillButton(label: d.following ? "팔로우 중" : "팔로우", icon: d.following ? "checkmark" : "person.badge.plus", active: d.following) {
+                                Task {
+                                    let on = !d.following
+                                    if await store.setFollow(token, on) { pl.update { $0.following = on } }
+                                }
+                            }
+                            .help(d.following ? "팔로우 그만두기" : "보관함에 넣어 두기 (만든 사람이 곡을 바꾸면 같이 바뀌어요)")
+                            .accessibilityIdentifier("follow-toggle")
+                            IconButton(systemName: "plus.square.on.square", size: 44, icon: 17, help: "내 플레이리스트로 복사") {
+                                Task { if let c = await store.copyShared(token) { store.go(.playlist(c.id)) } }
+                            }
+                        }
+                    }
+                    Group {
+                        if d.tracks.isEmpty {
+                            Text("아직 곡이 없어요.").font(.pd(15)).foregroundStyle(Theme.dim).padding(.top, 24).padding(.horizontal, 8)
+                        } else {
+                            // 곡을 누르면 이 플레이리스트를 그 곡부터 (서버가 큐를 만든다: 만든 사람의 '나만 보기' 올린 곡도 들린다)
+                            TrackList(tracks: d.tracks, ranked: true) { i in Task { await store.playShared(token, startAt: i) } }
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                } else {
+                    TrackListSkeleton().padding(.horizontal, 32).padding(.top, 64)
+                }
+            }
+            .padding(.bottom, 40)
+        }
+        .task(id: store.revision) { await load() }
+    }
+
+    private func load() async { await pl.load { try await APIClient.current.shared(token) } }
 }
 
 struct LikedView: View {

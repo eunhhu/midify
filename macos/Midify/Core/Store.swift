@@ -2,22 +2,30 @@ import AppKit
 import Foundation
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum Route: Hashable {
     case home, search, trending, library, liked, queue, admin
     /// 재생 기록 (보관함 › 최근 재생 › 모두 보기). 사이드바에선 보관함 아래 화면으로 친다
     case history
     case playlist(Int)
+    /// 공유 링크로 연 플레이리스트 (토큰). 팔로우한 것은 사이드바에도 있다
+    case shared(String)
+    /// 올린 곡 (보관함 › 올린 곡). 사이드바에선 보관함 아래 화면으로 친다
+    case uploads
     /// iTunes 카탈로그: 아티스트(artistId) · 앨범(collectionId). 곡 메뉴와 아티스트 이름에서 연다
     case artist(Int), album(Int)
 
     /// 사이드바 목록에 있는 화면 (재생 목록·관리·카탈로그는 다른 데서 연다)
     var inSidebar: Bool {
         switch self {
-        case .home, .search, .trending, .library, .liked, .playlist: true
-        case .queue, .admin, .artist, .album, .history: false
+        case .home, .search, .trending, .library, .liked, .playlist, .shared: true
+        case .queue, .admin, .artist, .album, .history, .uploads: false
         }
     }
+
+    /// 보관함 아래 화면 (사이드바에선 보관함을 골라 둔다)
+    var underLibrary: Bool { self == .history || self == .uploads }
 }
 
 enum Panel: String { case queue, lyrics }
@@ -109,6 +117,12 @@ final class AppStore {
     var authChecked = false
     var likedIds: Set<Int> = []
     var playlists: [PlaylistInfo] = []
+    /// 공유받아 팔로우한 플레이리스트 (오프라인이면 비어 있다: 이 기기에 따로 저장하지 않는다)
+    var followed: [SharedPlaylistInfo] = []
+    /// 음원 올리기 설정 (이 서버에서 되는지·한도·쓴 양). 예전 서버면 nil → 보관함에 '올린 곡'이 없다
+    var uploadConfig: UploadConfig?
+    /// 지금 올리는 중인 파일들 (올린 곡 화면 위에 진행률로. 화면을 떠나도 계속 올린다)
+    var sending: [UploadSending] = []
 
     // 화면
     /// 지금 화면. 바꾸는 건 go·back으로만 (기록·보던 자리가 같이 움직이게)
@@ -249,7 +263,9 @@ final class AppStore {
         authChecked = true
         async let b: Void = loadLikes()
         async let c: Void = loadPlaylists()
-        _ = await (b, c)
+        async let d: Void = loadFollowed()
+        async let u: Void = loadUploadConfig()
+        _ = await (b, c, d, u)
     }
 
     /// 서버에 닿는지 바뀜: 끊기면 엔진이 저장한 곡만으로, 다시 닿으면 밀린 기록을 보내고 화면·목록을 새로
@@ -270,7 +286,8 @@ final class AppStore {
             OfflineStore.shared.kick(lists: true)
             async let b: Void = loadLikes()
             async let c: Void = loadPlaylists()
-            _ = await (b, c)
+            async let d: Void = loadFollowed()
+            _ = await (b, c, d)
             await engine.refresh()
             touch()
         }
@@ -403,19 +420,31 @@ final class AppStore {
     /// onSuccess: 로그인은 됐고 앱으로 넘어가기 직전 (첫 화면의 퇴장 연출)
     func login(server: String, username: String, password: String, onSuccess: @MainActor () async -> Void = {}) async -> LoginFailure? {
         let s = server.trimmingCharacters(in: .whitespaces)
-        guard let url = URL(string: s), url.scheme == "http" || url.scheme == "https", url.host != nil else {
+        guard let url = Self.loginServer(s) else {
             return LoginFailure(message: String(localized: "서버 주소를 확인해 주세요 (예: https://music.example.com)"), server: true)
         }
         do {
             let r = try await APIClient(base: url, devUser: nil, token: nil).login(username: username, password: password)
-            UserDefaults.standard.set(s, forKey: Settings.serverKey)
-            TokenStore.save(r.token, for: url)
-            await onSuccess()
-            await restart()
+            await enter(server: s, url: url, token: r.token, onSuccess: onSuccess)
             return nil
         } catch {
             return LoginFailure(message: Self.connectionMessage(error), server: (error as? APIError).map { $0.status == 0 } ?? true)
         }
+    }
+
+    /// 로그인 화면이 정한 서버 주소 (아니면 nil: 'https://…' 모양이 아님)
+    static func loginServer(_ server: String) -> URL? {
+        let s = server.trimmingCharacters(in: .whitespaces)
+        guard let url = URL(string: s), url.scheme == "http" || url.scheme == "https", url.host != nil else { return nil }
+        return url
+    }
+
+    /// 로그인 성공 (아이디·비밀번호 또는 휴대폰이 QR을 승인): 서버 주소와 토큰을 저장하고 앱으로
+    func enter(server: String, url: URL, token: String, onSuccess: @MainActor () async -> Void = {}) async {
+        UserDefaults.standard.set(server.trimmingCharacters(in: .whitespaces), forKey: Settings.serverKey)
+        TokenStore.save(token, for: url)
+        await onSuccess()
+        await restart()
     }
 
     /// 내 비밀번호 바꾸기 (웹 설정과 같은 규칙). 성공하면 nil, 실패하면 보여줄 메시지.
@@ -461,6 +490,8 @@ final class AppStore {
         me = nil
         likedIds = []
         playlists = []
+        followed = []
+        uploadConfig = nil
         history = []
         memories = [:]
         visitId = UUID()
@@ -567,7 +598,9 @@ final class AppStore {
     }
 
     private func refreshLibrary() async {
-        await loadPlaylists()
+        async let a: Void = loadPlaylists()
+        async let b: Void = loadFollowed()
+        _ = await (a, b)
         if !OfflineStore.shared.index.playlists.isEmpty { OfflineStore.shared.kick(lists: true) } // 저장하는 플레이리스트가 바뀌었을 수 있다
         touch()
     }
@@ -636,6 +669,196 @@ final class AppStore {
         guard from != to else { return }
         do { try await APIClient.current.moveInPlaylist(id, from: from, to: to) } catch { toastError(error) }
         await refreshLibrary()
+    }
+
+    // MARK: - 플레이리스트 공유 · 팔로우 (웹 lib/share.ts)
+
+    /// 예전 서버(공유 없음)·오프라인이면 조용히 그대로
+    func loadFollowed() async {
+        if let list = try? await APIClient.current.followed() { followed = list }
+    }
+
+    /// 공유하기: 링크가 없으면 만들고, 주소를 복사한다
+    func sharePlaylist(id: Int, token: String?) async {
+        do {
+            let t: String
+            if let token {
+                t = token
+            } else {
+                t = try await APIClient.current.sharePlaylist(id)
+                await refreshLibrary()
+            }
+            copyShareLink(t)
+        } catch { toastError(error) { String(localized: "공유 링크를 만들지 못했어요: \($0)") } }
+    }
+
+    /// 공유 링크를 클립보드로
+    func copyShareLink(_ token: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(APIClient.current.shareURL(token).absoluteString, forType: .string)
+        toast(String(localized: "링크를 복사했어요. 링크를 받은 사람은 로그인하면 들을 수 있어요"))
+    }
+
+    /// 공유 끊기 (묻고): 링크가 더는 안 열리고 팔로우한 사람들 보관함에서도 빠진다
+    func unsharePlaylist(id: Int, name: String) async {
+        guard await askConfirm(String(localized: "'\(name)' 공유를 끊을까요?"),
+                               message: String(localized: "링크가 더는 열리지 않고, 팔로우한 사람들의 보관함에서도 빠져요. 다시 공유하면 새 링크가 생겨요"),
+                               confirm: String(localized: "공유 끊기"), danger: true) else { return }
+        do {
+            try await APIClient.current.unsharePlaylist(id)
+            await refreshLibrary()
+            toast(String(localized: "공유를 끊었어요"))
+        } catch { toastError(error) }
+    }
+
+    /// 팔로우하기·그만두기. 됐으면 true
+    @discardableResult
+    func setFollow(_ token: String, _ on: Bool) async -> Bool {
+        do {
+            try await APIClient.current.setFollow(token, on)
+            await refreshLibrary()
+            toast(on ? String(localized: "보관함에 넣었어요. 만든 사람이 곡을 바꾸면 같이 바뀌어요") : String(localized: "팔로우를 그만뒀어요"))
+            return true
+        } catch {
+            toastError(error)
+            return false
+        }
+    }
+
+    /// 내 플레이리스트로 복사 → 새 플레이리스트
+    func copyShared(_ token: String) async -> PlaylistInfo? {
+        do {
+            let pl = try await APIClient.current.copyShared(token)
+            await refreshLibrary()
+            toast(pl.count > 0 ? String(localized: "'\(pl.name)' 만들었어요 · \(pl.count)곡") : String(localized: "'\(pl.name)' 만들었어요"))
+            return pl
+        } catch {
+            toastError(error)
+            return nil
+        }
+    }
+
+    /// 공유 플레이리스트 재생 (서버가 큐를 만든다: 만든 사람의 '나만 보기' 올린 곡도 이 링크로는 들린다)
+    func playShared(_ token: String, startAt: Int? = nil, shuffle: Bool = false) async {
+        if Net.shared.offline { toast(String(localized: "오프라인이에요. 공유받은 플레이리스트는 연결되면 들을 수 있어요")); return }
+        let seq = beginStart(nil)
+        defer { endStart(seq) }
+        do {
+            let state = try await APIClient.current.playShared(token, startAt: startAt, shuffle: shuffle)
+            guard seq == startSeq else { return }
+            engine.setQueue(state, play: true, startIndex: state.cursorIndex)
+        } catch { if seq == startSeq { toastError(error) { String(localized: "재생 못 함: \($0)") } } }
+    }
+
+    /// 받은 링크로 열기: 링크(또는 토큰)를 붙여 넣으면 그 플레이리스트로
+    func openSharedLink() async {
+        guard let text = await askText(String(localized: "받은 링크로 열기"), placeholder: String(localized: "링크를 붙여 넣으세요"), confirm: String(localized: "열기")),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard let token = shareToken(in: text) else {
+            toast(String(localized: "midify 공유 링크가 아니에요"), error: true)
+            return
+        }
+        go(.shared(token))
+    }
+
+    // MARK: - 올린 곡 (웹 lib/uploads.ts)
+
+    func loadUploadConfig() async {
+        if let c = try? await APIClient.current.uploadConfig() { uploadConfig = c }
+    }
+
+    /// 올리기: 공개 범위를 고른 뒤 파일 고르기 → 하나씩 올린다
+    func pickAndUpload(isPublic: Bool) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = UploadTypes.all
+        panel.message = isPublic ? String(localized: "모두에게 공개로 올리기") : String(localized: "나만 보기로 올리기")
+        panel.prompt = String(localized: "올리기")
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        let files = panel.urls
+        Task { await uploadFiles(files, isPublic: isPublic) }
+    }
+
+    /// 고른 파일들을 차례로 올린다. 크기는 먼저 여기서 본다 (서버 앞단이 큰 요청을 그냥 끊는다)
+    func uploadFiles(_ files: [URL], isPublic: Bool) async {
+        if uploadConfig == nil { await loadUploadConfig() }
+        let max = uploadConfig?.maxBytes ?? 90 * 1024 * 1024
+        var ok = 0
+        for file in files {
+            let name = file.lastPathComponent
+            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if size > max {
+                toast(String(localized: "'\(name)'은(는) 너무 커요 (\(Int((Double(max) / 1024 / 1024).rounded()))MB까지)"), error: true)
+                continue
+            }
+            let item = UploadSending(name: name)
+            sending.append(item)
+            do {
+                _ = try await APIClient.current.upload(file, isPublic: isPublic) { [weak self] p in
+                    Task { @MainActor in self?.setSending(item.id, progress: p) }
+                }
+                ok += 1
+                touch()
+            } catch let e as APIError {
+                // 서버가 알려 준 이유 (너무 큼 · 형식 · 용량 · 서버가 바쁨)
+                toast(e.status == 0 ? String(localized: "'\(name)' 올리지 못했어요") : e.localizedDescription, error: true)
+            } catch where Net.isNetworkError(error) {
+                toast(String(localized: "서버에 올리지 못했어요. 연결을 확인해 주세요"), error: true)
+            } catch {
+                toastError(error) { _ in String(localized: "'\(name)' 올리지 못했어요") }
+            }
+            sending.removeAll { $0.id == item.id }
+        }
+        guard ok > 0 else { return }
+        toast(String(localized: "\(ok)곡 올렸어요. 서버가 바꾸는 데 잠깐 걸려요"))
+        await loadUploadConfig()
+        touch()
+    }
+
+    private func setSending(_ id: UUID, progress p: Double) {
+        guard let i = sending.firstIndex(where: { $0.id == id }), sending[i].progress < p else { return }
+        sending[i].progress = p
+    }
+
+    /// 올린 곡을 바꾼 뒤: 목록·홈·큐(제목)·플레이리스트
+    private func refreshUploads() async {
+        await loadUploadConfig()
+        await refreshLibrary()
+        await engine.refresh()
+    }
+
+    func setUploadPublic(_ u: UploadInfo, _ isPublic: Bool) async {
+        do {
+            _ = try await APIClient.current.updateUpload(u.trackId, .init(isPublic: isPublic))
+            toast(isPublic ? String(localized: "'\(u.track.title)' 모두에게 공개했어요") : String(localized: "'\(u.track.title)' 나만 보기로 바꿨어요"))
+            await refreshUploads()
+        } catch { toastError(error) }
+    }
+
+    /// 제목·아티스트 바꾸기 (artist: false면 제목)
+    func editUpload(_ u: UploadInfo, artist: Bool) async {
+        let current = artist ? u.track.artist : u.track.title
+        guard let v = await askText(artist ? String(localized: "아티스트 바꾸기") : String(localized: "제목 바꾸기"), initial: current,
+                                    placeholder: artist ? String(localized: "아티스트") : String(localized: "제목"), confirm: String(localized: "저장"))?
+            .trimmingCharacters(in: .whitespaces), !v.isEmpty, v != current else { return }
+        do {
+            _ = try await APIClient.current.updateUpload(u.trackId, artist ? .init(artist: v) : .init(title: v))
+            await refreshUploads()
+        } catch { toastError(error) }
+    }
+
+    func deleteUpload(_ u: UploadInfo) async {
+        guard await askConfirm(String(localized: "'\(u.track.title)' 지울까요?"),
+                               message: String(localized: "서버에서 음원이 지워지고, 누구의 플레이리스트·좋아요에서도 빠져요. 되돌릴 수 없어요."),
+                               confirm: String(localized: "삭제"), danger: true) else { return }
+        do {
+            try await APIClient.current.deleteUpload(u.trackId)
+            toast(String(localized: "'\(u.track.title)' 지웠어요"))
+            await loadLikes()
+            await refreshUploads()
+        } catch { toastError(error) }
     }
 
     // MARK: - 아티스트 · 앨범 (웹 lib/catalog.ts)
@@ -913,6 +1136,24 @@ final class AppStore {
             await engine.refresh()
             toast(String(localized: "다시 가져오는 중"))
         } catch { toastError(error) }
+    }
+}
+
+/// 올리는 중인 파일 하나 (진행률 0~1. 1이면 다 보냈고 서버가 확인하는 중)
+struct UploadSending: Identifiable, Equatable {
+    let id = UUID()
+    let name: String
+    var progress: Double = 0
+}
+
+/// 올릴 수 있는 소리 파일 (열기 창·끌어 놓기). 시스템이 모르는 확장자(ogg·opus·wma)도 이름으로
+enum UploadTypes {
+    static let all: [UTType] = [.audio] + ["mp3", "m4a", "aac", "flac", "wav", "aif", "aiff", "ogg", "opus", "wma"].compactMap { UTType(filenameExtension: $0) }
+
+    static func accepts(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if ["mp3", "m4a", "aac", "flac", "wav", "aif", "aiff", "ogg", "opus", "wma"].contains(ext) { return true }
+        return UTType(filenameExtension: ext)?.conforms(to: .audio) ?? false
     }
 }
 

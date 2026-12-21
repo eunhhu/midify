@@ -240,10 +240,10 @@ struct Subline: View {
                 Text("곡을 준비하는 중")
             }
             .font(.pd(size)).foregroundStyle(Theme.accent)
-        } else if let item = current, item.isYoutube {
-            // YouTube 곡: 아티스트 화면이 없다 → 뱃지 + 글자
+        } else if let item = current, item.noCatalog {
+            // YouTube 곡·올린 곡: 아티스트 화면이 없다 → 뱃지 + 글자
             HStack(spacing: 6) {
-                YoutubeBadge()
+                SourceBadge.of(youtube: item.isYoutube, upload: item.isUpload)
                 Text(item.artist).font(.pd(size)).foregroundStyle(Theme.dim).lineLimit(1)
             }
         } else if linked, let item = current {
