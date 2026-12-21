@@ -4,8 +4,6 @@
  * 주소가 곧 트리다. 화면의 상위(부모) 화면은 주소에서 바로 나온다 (마지막 마디를 떼면 부모):
  *
  *   /                                홈 (탭)
- *   ├─ /settings                     설정
- *   │  └─ /settings/admin            관리
  *   ├─ /queue                        재생 목록
  *   /search                          검색 (탭)
  *   └─ /search/history               재생 기록 (검색의 '최근 재생 › 모두 보기')
@@ -13,12 +11,15 @@
  *   /library                         보관함 (탭)
  *   ├─ /library/liked                좋아요한 곡
  *   ├─ /library/playlist/:id         플레이리스트
+ *   ├─ /library/shared/:token        공유받은 플레이리스트 (링크로 연 것)
  *   └─ /library/history              재생 기록 (보관함의 '최근 재생 › 모두 보기')
+ *   /settings                        나: 계정·설정 (탭. 휴대폰 탭 바의 '나')
+ *   └─ /settings/admin               관리
  *   …/artist/:id · …/album/:id       아티스트·앨범: 연 화면 아래에 붙는다 (/search/artist/1/album/2 의 부모는 /search/artist/1).
  *                                    이미 지나온 아티스트·앨범을 다시 열면 그 칸으로 돌아가고, 4단을 넘으면 그 아래 화면에서 새로 쌓는다
  *   /now                             크게 보기: 트리 밖의 덮개. 닫으면 연 화면
  *
- * 탭(검색·트렌딩·보관함)의 부모는 홈. 홈은 뿌리라 '뒤로'가 없다.
+ * 탭(검색·트렌딩·보관함·나)의 부모는 홈. 홈은 뿌리라 '뒤로'가 없다.
  *
  * 휴대폰(터치)에선 이 탭의 브라우저 기록을 늘 "뿌리 → … → 지금 화면" 사슬과 똑같이 맞춘다
  * (아래로 가면 쌓고, 조상으로 가면 되돌리고, 다른 가지로 가면 갈라지는 곳까지 되돌린 뒤 쌓는다. 주소로 바로 열면 조상 칸을 깔아 둔다).
@@ -32,7 +33,7 @@ import { tr, type PlainKey } from './i18n.ts'
 
 // ---------------------------------------------------------------- 트리 (순수 함수)
 
-export type Kind = 'tab' | 'settings' | 'admin' | 'queue' | 'liked' | 'playlist' | 'history' | 'artist' | 'album' | 'now'
+export type Kind = 'tab' | 'admin' | 'queue' | 'liked' | 'playlist' | 'history' | 'artist' | 'album' | 'now'
 export interface RouteNode {
   kind: Kind
   /** 주소 전체 (뿌리부터 이 마디까지) */
@@ -56,7 +57,7 @@ export function nodesOf(path: string): RouteNode[] | null {
     out.push(id === undefined ? { kind, path: cur } : { kind, path: cur, id })
     i += n
   }
-  if (seg[0] === 'search' || seg[0] === 'trending' || seg[0] === 'library') take('tab', 1)
+  if (seg[0] === 'search' || seg[0] === 'trending' || seg[0] === 'library' || seg[0] === 'settings') take('tab', 1)
   const tab = out[out.length - 1]!.path
   // 탭 바로 아래의 정해진 화면
   if (tab === '/library') {
@@ -65,11 +66,10 @@ export function nodesOf(path: string): RouteNode[] | null {
     else if (seg[i] === 'history') take('history', 1)
   } else if (tab === '/search') {
     if (seg[i] === 'history') take('history', 1)
+  } else if (tab === '/settings') {
+    if (seg[i] === 'admin') take('admin', 1)
   } else if (tab === '/') {
-    if (seg[i] === 'settings') {
-      take('settings', 1)
-      if (seg[i] === 'admin') take('admin', 1)
-    } else if (seg[i] === 'queue') take('queue', 1)
+    if (seg[i] === 'queue') take('queue', 1)
   }
   // 그 위로 아티스트·앨범
   while (i < seg.length) {
@@ -103,7 +103,7 @@ export function parentOf(path: string): string | 'back' | null {
 
 export const canGoUp = (path: string) => parentOf(path) !== null
 
-export const TABS = ['/', '/search', '/trending', '/library'] as const
+export const TABS = ['/', '/search', '/trending', '/library', '/settings'] as const
 export type Tab = (typeof TABS)[number]
 export const isTab = (p: string): p is Tab => (TABS as readonly string[]).includes(p)
 
@@ -143,7 +143,6 @@ export function legacyPath(path: string): string | null {
 }
 
 const TITLE: Record<Exclude<Kind, 'tab'>, PlainKey> = {
-  settings: 'nav.settings',
   admin: 'nav.admin',
   queue: 'nav.queue',
   liked: 'nav.liked',
@@ -153,7 +152,7 @@ const TITLE: Record<Exclude<Kind, 'tab'>, PlainKey> = {
   album: 'nav.album',
   now: 'nav.now',
 }
-const TAB_TITLE: Record<Tab, PlainKey> = { '/': 'nav.home', '/search': 'nav.search', '/trending': 'nav.trending', '/library': 'nav.library' }
+const TAB_TITLE: Record<Tab, PlainKey> = { '/': 'nav.home', '/search': 'nav.search', '/trending': 'nav.trending', '/library': 'nav.library', '/settings': 'nav.settings' }
 export const tabTitle = (t: Tab) => tr(TAB_TITLE[t])
 
 /** 화면 이름 (탭 제목, 화면 읽기 안내) */

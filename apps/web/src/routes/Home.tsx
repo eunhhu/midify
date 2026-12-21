@@ -40,12 +40,9 @@ export function HomePage() {
   return (
     <div class="flex flex-col gap-9 pb-10" data-tab="/">
       <header class="mt-[calc(-1*var(--safe-top))] bg-gradient-to-b from-violet-500/15 to-transparent px-4 pt-[calc(var(--safe-top)+16px)] pb-2 md:px-8 md:pt-12">
-        {/* 모바일엔 사이드바가 없으니 설정(계정·로그아웃·비밀번호)으로 가는 입구를 여기에 */}
-        <div class="mb-6 flex items-center justify-between md:hidden">
+        {/* 모바일엔 사이드바가 없으니 로고를 여기에 (계정·설정은 탭 바의 '나') */}
+        <div class="mb-6 md:hidden">
           <Logo class="!text-[28px]" />
-          <Link to="/settings" aria-label={tr('nav.settings')} class="grid size-9 place-items-center rounded-full bg-white/[0.1] text-sm font-semibold active:bg-white/[0.18]">
-            {(me()?.name ?? '?').slice(0, 1).toUpperCase()}
-          </Link>
         </div>
         <p class="text-sm text-dim">{me()?.name ? tr('home.hello', me()!.name) : ''}</p>
         <h1 class="text-[28px] font-bold tracking-tight md:text-4xl">{greeting()}</h1>

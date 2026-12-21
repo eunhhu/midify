@@ -15,12 +15,22 @@ import { Mosaic } from './Artwork.tsx'
 import { Wordmark } from './Brand.tsx'
 import { tr } from '../lib/i18n.ts'
 
-const NAV: { to: '/' | '/search' | '/trending' | '/library'; label: string; icon: (p: { class?: string }) => JSX.Element; exact?: boolean }[] = [
+const NAV: { to: '/' | '/search' | '/trending' | '/library' | '/settings'; label: string; icon: (p: { class?: string }) => JSX.Element; exact?: boolean }[] = [
   { to: '/', get label() { return tr('nav.home') }, icon: House, exact: true },
   { to: '/search', get label() { return tr('nav.search') }, icon: Search },
   { to: '/trending', get label() { return tr('nav.trending') }, icon: TrendingUp },
   { to: '/library', get label() { return tr('nav.library') }, icon: LibraryBig },
 ]
+
+/** 휴대폰 탭 바의 다섯째 '나': 이름 첫 글자 동그라미 (사이드바엔 맨 아래 계정 줄로 따로 있다) */
+function MeIcon(p: { class?: string }) {
+  return (
+    <span class={`grid place-items-center rounded-full bg-white/[0.14] text-[11px] font-semibold leading-none text-fg ${p.class ?? ''}`} aria-hidden="true">
+      {(me()?.name ?? '?').slice(0, 1).toUpperCase()}
+    </span>
+  )
+}
+const TABS_MOBILE = [...NAV, { to: '/settings' as const, get label() { return tr('nav.me') }, icon: MeIcon }]
 
 /** 사이드바·모바일 홈 머리의 로고 = 워드마크 (components/Brand.tsx) */
 export function Logo(p: { class?: string }) {
@@ -81,17 +91,17 @@ export function Sidebar(p: { inert?: boolean }) {
 }
 
 /**
- * 휴대폰 아래 탭. 플레이리스트·설정처럼 탭 아래 화면에 있어도 그 탭을 밝힌다.
+ * 휴대폰 아래 탭 (홈·검색·트렌딩·보관함·나). 플레이리스트·관리처럼 탭 아래 화면에 있어도 그 탭을 밝힌다.
  * 다른 탭으로 가면 그 탭에서 보던 자리(검색어·스크롤)로, 지금 탭을 다시 누르면 맨 위로 (lib/tabs.ts)
  */
 export function TabBar(p: { inert?: boolean }) {
   return (
-    <nav class="pb-safe calm-when-sheet grid grid-cols-4 border-t border-line bg-bg/90 backdrop-blur-xl android:bg-bg/97 md:hidden" aria-label={tr('nav.tabs')} inert={p.inert || undefined}>
-      <For each={NAV}>
+    <nav class="pb-safe calm-when-sheet grid grid-cols-5 border-t border-line bg-bg/90 backdrop-blur-xl android:bg-bg/97 md:hidden" aria-label={tr('nav.tabs')} inert={p.inert || undefined}>
+      <For each={TABS_MOBILE}>
         {(n) => (
           <Link
             to={n.to}
-            class={`flex flex-col items-center gap-1 pt-2 pb-1.5 text-[11px] transition-colors active:opacity-60 ${activeTab() === n.to ? 'text-fg' : 'text-faint'}`}
+            class={`flex min-w-0 flex-col items-center gap-1 pt-2 pb-1.5 text-[11px] transition-colors active:opacity-60 ${activeTab() === n.to ? 'text-fg' : 'text-faint'}`}
             aria-current={activeTab() === n.to ? 'page' : undefined}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey) return
@@ -100,7 +110,7 @@ export function TabBar(p: { inert?: boolean }) {
             }}
           >
             <n.icon class="size-[22px]" />
-            {n.label}
+            <span class="max-w-full truncate px-0.5">{n.label}</span>
           </Link>
         )}
       </For>

@@ -42,11 +42,13 @@ test('트리 밖 주소는 null (탭에 맞지 않는 화면, 깨진 id, 크게 
   expect(nodesOf('/liked')).toBeNull() // 예전 주소는 legacyPath가 고친다
 })
 
-test('탭: 주소의 첫 마디. 홈 아래 화면(설정·홈에서 연 아티스트)은 홈', () => {
+test('탭: 주소의 첫 마디. 홈 아래 화면(재생 목록·홈에서 연 아티스트)은 홈', () => {
   expect(tabOf('/search/artist/1/album/2')).toBe('/search')
   expect(tabOf('/library/history')).toBe('/library')
   expect(tabOf('/search/history')).toBe('/search')
-  expect(tabOf('/settings/admin')).toBe('/')
+  expect(tabOf('/settings/admin')).toBe('/settings')
+  expect(tabOf('/settings')).toBe('/settings')
+  expect(tabOf('/queue')).toBe('/')
   expect(tabOf('/artist/1')).toBe('/')
   expect(tabOf('/now')).toBeNull()
 })

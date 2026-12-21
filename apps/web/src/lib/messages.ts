@@ -17,6 +17,7 @@ export const MESSAGES = {
   'nav.trending': s('트렌딩', 'Trending', 'トレンド'),
   'nav.library': s('보관함', 'Library', 'ライブラリ'),
   'nav.settings': s('설정', 'Settings', '設定'),
+  'nav.me': s('나', 'Me', 'マイページ'),
   'nav.admin': s('관리', 'Admin', '管理'),
   'nav.queue': s('재생 목록', 'Queue', 'キュー'),
   'nav.lyrics': s('가사', 'Lyrics', '歌詞'),

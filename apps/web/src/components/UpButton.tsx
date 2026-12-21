@@ -5,7 +5,7 @@ import { Show } from 'solid-js'
 import { goUp, parentOf, titleOf } from '../lib/nav.ts'
 import { tr } from '../lib/i18n.ts'
 
-const TAB_ROOTS = ['/', '/search', '/trending', '/library', '/now']
+const TAB_ROOTS = ['/', '/search', '/trending', '/library', '/settings', '/now']
 
 export function UpButton(p: { class?: string }) {
   const path = useRouterState({ select: (s) => s.location.pathname })

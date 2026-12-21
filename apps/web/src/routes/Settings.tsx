@@ -96,9 +96,21 @@ export function SettingsPage() {
   const [howto, setHowto] = createSignal(false)
 
   return (
-    <div class="mx-auto w-full max-w-2xl pb-10">
+    <div class="mx-auto w-full max-w-2xl pb-10" data-tab="/settings">
       <PageTitle>{tr('nav.settings')}</PageTitle>
       <div class="px-4 md:px-8">
+        {/* 누구로 들어와 있는지: 휴대폰에선 탭 바의 '나'가 이 화면이다 */}
+        <Show when={me()}>
+          <div class="flex items-center gap-4 border-b border-line pb-5" data-testid="me-card">
+            <div class="grid size-14 shrink-0 place-items-center rounded-full bg-gradient-to-br from-violet-500 to-sky-400 text-xl font-semibold text-white">
+              {(me()!.name || '?').slice(0, 1).toUpperCase()}
+            </div>
+            <div class="min-w-0">
+              <div class="truncate text-lg font-semibold">{me()!.name}</div>
+              <div class="truncate text-sm text-faint">{me()!.identity}</div>
+            </div>
+          </div>
+        </Show>
         {/* 개발 모드는 로그인 없이 들어오므로 로그아웃할 게 없다 */}
         <Show when={me() && !me()!.dev}>
           <div class={row}>
