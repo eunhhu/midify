@@ -1,5 +1,6 @@
 import { identity } from '../identity.ts'
 import { Elysia, t } from 'elysia'
+import { recentUploads } from '../library/uploads.ts'
 import { chart, CHART_COUNTRIES, type ChartCountry } from '../discover/charts.ts'
 import { recommend } from '../discover/recommend.ts'
 import { listPlaylists, recentTracks } from '../library/library.ts'
@@ -28,13 +29,15 @@ export const discoverRoutes = new Elysia({ prefix: '/api' }).use(identity).onBef
   })
   /** 홈 화면을 한 번에: 요청 수를 줄이고, 일부가 실패해도 나머지는 보여준다 */
   .get('/home', async ({ user }) => {
-    const [recent, recommendations, top, playlists] = await Promise.all([
+    const [recent, recommendations, top, playlists, uploads] = await Promise.all([
       settle(recentTracks(user!, 12), []),
       settle(homeRecommendations(user!, 12), []),
       settle(chart(country(user!.settings.chartCountry), 12, { background: true }), null),
       settle(listPlaylists(user!), []),
+      // 회원이 새로 올린 곡 (공개 + 내 곡): 추천 엔진은 iTunes·YouTube에서 고르므로 올린 곡은 여기로 보여 준다
+      settle(recentUploads(user!, 12), []),
     ])
-    return { recent, recommendations, chart: top, playlists }
+    return { recent, recommendations, chart: top, playlists, uploads }
   })
   /** 아티스트 화면: 인기곡 + 앨범 */
   .get(

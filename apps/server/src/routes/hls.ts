@@ -8,6 +8,7 @@ import { env } from '../env.ts'
 import { contentType, TRACK_FILE, trackDir } from '../hls/store.ts'
 import { QUEUE_ID, renderPlaylist, snapshotById } from '../queue/service.ts'
 import { identity } from '../identity.ts'
+import { canReadTrackFile } from '../library/uploads.ts'
 import { denyAnonymous, Id, num } from './common.ts'
 
 export const hlsRoutes = new Elysia({ prefix: '/hls' })
@@ -27,8 +28,10 @@ export const hlsRoutes = new Elysia({ prefix: '/hls' })
   )
   .get(
     '/tracks/:trackId/:file',
-    async ({ params, query, status }) => {
+    async ({ params, query, user, status }) => {
       if (!TRACK_FILE.test(params.file)) return status(404, 'not found')
+      // 올린 곡은 들을 수 있는 사람만 (library/uploads.ts). 없는 곡과 똑같이 404
+      if (!(await canReadTrackFile(user!.id, num(params.trackId)))) return status(404, 'not found')
       const file = Bun.file(join(trackDir(num(params.trackId)), params.file))
       if (!(await file.exists())) return status(404, 'not found')
       return new Response(file, {

@@ -64,6 +64,13 @@
       "when": 1797840823109,
       "tag": "0008_playlist_sharing",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797842367741,
+      "tag": "0009_uploads",
+      "breakpoints": true
     }
   ]
 }

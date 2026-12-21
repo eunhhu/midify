@@ -88,7 +88,8 @@ export const loginLinks = pgTable(
  * - itunes: iTunes 카탈로그(정본). 음원은 YouTube에서 맞는 영상을 찾아 받는다 (match/)
  * - youtube: YouTube 검색 결과 영상을 그대로 곡으로 (설정 '유튜브 소스 사용'). 매칭 없이 그 영상을 받는다
  */
-export const trackSource = pgEnum('track_source', ['itunes', 'youtube'])
+/** upload: 회원이 직접 올린 음원 (library/uploads.ts). 서버에만 있고 다시 받을 곳이 없다 → 캐시 정리·재인제스트 대상이 아니다 */
+export const trackSource = pgEnum('track_source', ['itunes', 'youtube', 'upload'])
 export type TrackSource = (typeof trackSource.enumValues)[number]
 
 /** 곡 메타데이터. iTunes 곡은 itunesId, YouTube 곡은 videoId가 정체 */
@@ -112,11 +113,24 @@ export const tracks = pgTable(
     /** 카탈로그 스토어(US) 표기. 한글 ↔ 영문 매칭·가사 검색용 */
     altTitle: text('alt_title'),
     altArtist: text('alt_artist'),
+    /**
+     * 올린 곡만: 올린 사람. 외래 키를 걸지 않는다 — 계정을 지워도 곡 행은 남겨야 한다(큐·재생 기록이 trackId 배열로
+     * 가리킨다). 계정을 지울 때 그 사람이 올린 곡은 지운 곡으로 돌린다 (library/uploads.ts deleteUploadsOf)
+     */
+    uploaderId: integer('uploader_id'),
+    /** 올린 곡만: 모두에게 공개(검색·홈에 나옴). 아니면 올린 사람과, 올린 사람이 공유 중인 플레이리스트로만 */
+    isPublic: boolean('is_public'),
+    /** 올린 곡만: 지운 때. 행은 남기고(위 이유) 음원·좋아요·플레이리스트에서 뺀다 */
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
-  () => [
-    // 출처마다 정체가 되는 칸이 있어야 한다
-    check('tracks_source_key', sql`(source = 'itunes' and itunes_id is not null) or (source = 'youtube' and video_id is not null)`),
+  (t) => [
+    // 출처마다 정체가 되는 칸이 있어야 한다. 새 enum 값은 같은 트랜잭션에서 enum으로 비교할 수 없어 글자로 비교한다
+    check(
+      'tracks_source_key',
+      sql`(source = 'itunes' and itunes_id is not null) or (source = 'youtube' and video_id is not null) or (source::text = 'upload' and uploader_id is not null)`,
+    ),
+    index('tracks_uploader_idx').on(t.uploaderId).where(sql`uploader_id is not null`),
   ],
 )
 

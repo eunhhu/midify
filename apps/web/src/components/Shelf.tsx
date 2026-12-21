@@ -8,7 +8,7 @@ import { fx, scrollGlide } from '../lib/motion.ts'
 import { keepShelf, recallShelf } from '../lib/tabs.ts'
 import { player } from '../player/store.ts'
 import { Artwork } from './Artwork.tsx'
-import { fromYoutube, YoutubeBadge } from './SourceBadge.tsx'
+import { SourceBadge } from './SourceBadge.tsx'
 import { Eq, type Track, trackMenu } from './TrackRow.tsx'
 import { openMenu } from './Menu.tsx'
 import { UpButton } from './UpButton.tsx'
@@ -117,9 +117,7 @@ export function TrackCard(p: { track: Track; onPlay: () => void; badge?: string 
       </div>
       <div class={`mt-2 truncate text-sm font-medium ${active() ? 'text-accent' : ''}`}>{p.track.title}</div>
       <div class="flex min-w-0 items-center gap-1.5 text-[13px] text-dim">
-        <Show when={fromYoutube(p.track)}>
-          <YoutubeBadge />
-        </Show>
+        <SourceBadge track={p.track} />
         <span class="truncate">{p.track.artist}</span>
       </div>
     </div>

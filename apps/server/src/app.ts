@@ -5,6 +5,7 @@ import { RateLimitedError } from './sources/http.ts'
 import { adminRoutes } from './routes/admin.ts'
 import { authRoutes } from './routes/auth.ts'
 import { qrPublicRoutes, qrRoutes } from './routes/qr.ts'
+import { uploadRoutes } from './routes/uploads.ts'
 import { discoverRoutes } from './routes/discover.ts'
 import { downloadRoutes, PUBLIC_DOWNLOADS } from './routes/download.ts'
 import { hlsRoutes } from './routes/hls.ts'
@@ -73,6 +74,7 @@ export const app = new Elysia()
   .use(queueRoutes)
   .use(libraryRoutes)
   .use(qrRoutes)
+  .use(uploadRoutes)
   .use(discoverRoutes)
   .use(trackRoutes)
   .use(offlineRoutes)

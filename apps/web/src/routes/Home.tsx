@@ -97,6 +97,13 @@ export function HomePage() {
           </Shelf>
         </Show>
 
+        {/* 회원이 새로 올린 곡 (공개 + 내 곡) */}
+        <Show when={d()!.uploads?.length}>
+          <Shelf title={tr('home.uploads')} sub={tr('home.uploadsSub')}>
+            <For each={d()!.uploads}>{(t, i) => <TrackCard track={t} onPlay={() => void playTracks(ids(d()!.uploads), i())} />}</For>
+          </Shelf>
+        </Show>
+
         <Show when={d()!.recommendations.length}>
           <Shelf title={tr('home.recommended')} sub={tr('home.recommendedSub')}>
             <For each={d()!.recommendations}>

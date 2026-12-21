@@ -4,6 +4,7 @@ import { db } from '../db/client.ts'
 import { assets, likes, playlistFollows, playlists, plays, tracks, users } from '../db/schema.ts'
 import { recordQuickSkip, wasAutoAdded } from '../discover/autoplay-memory.ts'
 import { warmSeed } from '../discover/warm.ts'
+import { forgetUploadAccess } from './uploads.ts'
 import type { User } from '../users.ts'
 import { ensureTracks, keyOf, summariesByTrackIds, type TrackSummary } from './tracks.ts'
 
@@ -29,7 +30,7 @@ export async function likedTracks(user: User): Promise<TrackSummary[]> {
 }
 
 export async function setLike(user: User, key: number, liked: boolean) {
-  const [trackId] = await ensureTracks([key])
+  const [trackId] = await ensureTracks([key], user)
   if (trackId === undefined) return false
   if (liked) await db.insert(likes).values({ userId: user.id, trackId }).onConflictDoNothing()
   else await db.delete(likes).where(and(eq(likes.userId, user.id), eq(likes.trackId, trackId)))
@@ -122,6 +123,7 @@ export async function deletePlaylist(user: User, id: number) {
     .delete(playlists)
     .where(and(eq(playlists.id, id), eq(playlists.userId, user.id)))
     .returning({ id: playlists.id })
+  forgetUploadAccess()
   return res.length > 0
 }
 
@@ -129,12 +131,13 @@ export async function deletePlaylist(user: User, id: number) {
 export async function addToPlaylist(user: User, id: number, keys: number[], at?: number) {
   const row = await owned(user, id)
   if (!row) return null
-  const ids = await ensureTracks(keys)
+  const ids = await ensureTracks(keys, user)
   const seen = new Set(row.trackIds)
   const fresh = ids.filter((t) => !seen.has(t) && (seen.add(t), true)) // 이미 있는 곡·입력 안 중복 모두 제거
   const pos = at === undefined ? row.trackIds.length : Math.min(Math.max(at, 0), row.trackIds.length)
   const next = [...row.trackIds.slice(0, pos), ...fresh, ...row.trackIds.slice(pos)]
   await db.update(playlists).set({ trackIds: next, updatedAt: new Date() }).where(eq(playlists.id, id))
+  if (row.shareToken) forgetUploadAccess()
   return next.length - row.trackIds.length
 }
 
@@ -155,6 +158,7 @@ export async function removeFromPlaylist(user: User, id: number, index: number) 
   if (!row) return null
   const next = row.trackIds.filter((_, i) => i !== index)
   await db.update(playlists).set({ trackIds: next, updatedAt: new Date() }).where(eq(playlists.id, id))
+  if (row.shareToken) forgetUploadAccess()
   return true
 }
 
@@ -268,6 +272,7 @@ export async function sharePlaylist(user: User, id: number): Promise<string | nu
     .where(and(eq(playlists.id, id), sql`${playlists.shareToken} is null`))
     .returning({ token: playlists.shareToken })
   // 동시에 두 번 눌렀으면 먼저 만든 것
+  forgetUploadAccess() // 이 플레이리스트의 '나만' 올린 곡을 링크 받은 사람이 바로 들을 수 있게
   if (r?.token) return r.token
   return (await owned(user, id))?.shareToken ?? null
 }
@@ -280,6 +285,7 @@ export async function unsharePlaylist(user: User, id: number): Promise<boolean> 
     await tx.update(playlists).set({ shareToken: null }).where(eq(playlists.id, id))
     await tx.delete(playlistFollows).where(eq(playlistFollows.playlistId, id))
   })
+  forgetUploadAccess() // 이 플레이리스트로 듣던 '나만' 올린 곡이 바로 막히게
   return true
 }
 

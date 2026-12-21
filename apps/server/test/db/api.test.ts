@@ -249,7 +249,7 @@ describe('발견', () => {
   test('홈은 한 번에 모든 섹션', async () => {
     const h = await bob.get('/api/home')
     expect(h.status).toBe(200)
-    expect(Object.keys(h.data).sort()).toEqual(['chart', 'playlists', 'recent', 'recommendations'])
+    expect(Object.keys(h.data).sort()).toEqual(['chart', 'playlists', 'recent', 'recommendations', 'uploads'])
     expect(h.data.recent.length).toBeGreaterThan(0)
     expect(h.data.chart.country).toBe('kr')
     expect(h.data.recommendations.length).toBeGreaterThan(0)

@@ -47,7 +47,7 @@ export const libraryRoutes = new Elysia({ prefix: '/api' }).use(identity).onBefo
       const ids = body.fromQueue
         ? (await queueFor(user!)).trackIds
         : body.itunesIds
-          ? await ensureTracks(body.itunesIds)
+          ? await ensureTracks(body.itunesIds, user!)
           : []
       return createPlaylist(user!, body.name, ids)
     },

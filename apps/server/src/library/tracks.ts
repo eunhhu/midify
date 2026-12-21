@@ -2,6 +2,7 @@
  * 곡 키: 클라이언트가 곡을 가리키는 숫자 (응답·요청의 itunesId 칸). 서버가 tracks 행(trackId)으로 바꾼다.
  * - iTunes 곡: iTunes id (양수). DB에 아직 없어도 된다 (검색·차트 결과) → 처음 쓸 때 iTunes에서 받아 넣는다
  * - YouTube 곡: -trackId (음수). YouTube 곡은 검색할 때 DB에 넣으므로 늘 trackId가 있다
+ * - 올린 곡: 이것도 -trackId. 들을 수 있는 사람(library/uploads.ts)이 부를 때만 풀린다 (누구인지 안 주면 안 풀린다)
  * 필드 이름이 itunesId인 건 예전 클라이언트(특히 이미 깔린 맥 앱)와 그대로 맞물리게 하려고다. 출처는 source로 구분한다.
  * 이미 DB에 있는 곡은 iTunes를 다시 부르지 않는다 (레이트 리밋 절약).
  */
@@ -10,6 +11,7 @@ import { db } from '../db/client.ts'
 import { assets, tracks, type TrackSource } from '../db/schema.ts'
 import { lookup, type ItunesTrack } from '../sources/itunes.ts'
 import type { YoutubeSong } from '../sources/youtube-song.ts'
+import { blockedUploads } from './uploads.ts'
 
 export type ItemStatus = 'pending' | 'matching' | 'downloading' | 'processing' | 'ready' | 'failed'
 export type { TrackSource }
@@ -123,12 +125,12 @@ export async function upsertYoutube(items: YoutubeSong[]): Promise<Map<string, n
 }
 
 /** 곡 키들 → trackId들 (입력 순서 유지, 못 찾은 건 빠짐). DB에 없는 iTunes 곡만 iTunes 조회 */
-export async function ensureTracks(keys: number[]): Promise<number[]> {
-  return (await resolveTracks(keys)).filter((id): id is number => id !== undefined)
+export async function ensureTracks(keys: number[], user?: { id: number }): Promise<number[]> {
+  return (await resolveTracks(keys, user)).filter((id): id is number => id !== undefined)
 }
 
 /** ensureTracks와 같지만 입력과 같은 길이로, 못 찾은 자리는 undefined (목록의 n번째 곡 → 큐 위치 계산용) */
-export async function resolveTracks(keys: number[]): Promise<(number | undefined)[]> {
+export async function resolveTracks(keys: number[], user?: { id: number }): Promise<(number | undefined)[]> {
   const itunesIds = [...new Set(keys.filter((k) => k > 0))]
   const youtubeIds = [...new Set(keys.filter((k) => k < 0).map((k) => -k))]
   const map = new Map<number, number>() // 곡 키 → trackId
@@ -142,12 +144,13 @@ export async function resolveTracks(keys: number[]): Promise<(number | undefined
     }
   }
   if (youtubeIds.length) {
-    // 음수 키는 YouTube 곡만 (iTunes 곡은 iTunes id 하나로만 가리킨다)
+    // 음수 키는 YouTube 곡과 올린 곡만 (iTunes 곡은 iTunes id 하나로만 가리킨다). 올린 곡은 그 사람이 들을 수 있을 때만
     const rows = await db
-      .select({ id: tracks.id })
+      .select({ id: tracks.id, source: tracks.source })
       .from(tracks)
-      .where(and(inArray(tracks.id, youtubeIds), eq(tracks.source, 'youtube')))
-    for (const r of rows) map.set(-r.id, r.id)
+      .where(and(inArray(tracks.id, youtubeIds), inArray(tracks.source, user ? ['youtube', 'upload'] : ['youtube'])))
+    const blocked = user ? await blockedUploads(user.id, rows.filter((r) => r.source === 'upload').map((r) => r.id)) : new Set<number>()
+    for (const r of rows) if (!blocked.has(r.id)) map.set(-r.id, r.id)
   }
   return keys.map((k) => map.get(k))
 }

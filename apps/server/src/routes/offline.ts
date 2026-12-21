@@ -12,7 +12,7 @@ export const offlineRoutes = new Elysia({ prefix: '/api/offline' })
   .use(identity)
   .onBeforeHandle(denyAnonymous)
   /** 곡 키들의 준비 상태. ingest(기본 true)면 아직 서버에 없는 곡을 받기 시작한다 */
-  .post('/tracks', ({ body }) => offlineTracks(body.itunesIds, body.ingest ?? true), {
+  .post('/tracks', ({ user, body }) => offlineTracks(user!, body.itunesIds, body.ingest ?? true), {
     body: t.Object({ itunesIds: ItunesIds, ingest: t.Optional(t.Boolean()) }),
   })
   /**

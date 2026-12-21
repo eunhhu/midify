@@ -29,7 +29,7 @@ import { setScrubTarget, snapToLines, visibleLyricTimes } from '../player/scrub.
 import { engine, player } from '../player/store.ts'
 import { Artwork, warmArt } from './Artwork.tsx'
 import { Crossfade } from './Crossfade.tsx'
-import { fromYoutube, YoutubeBadge } from './SourceBadge.tsx'
+import { noCatalog, SourceBadge } from './SourceBadge.tsx'
 import { LikeButton } from './TrackRow.tsx'
 import { tr } from '../lib/i18n.ts'
 
@@ -283,7 +283,8 @@ export function Transport(p: { big?: boolean }) {
 
 /** 곡 정보 아래 줄: 준비 중이면 그걸 알려준다. link면 아티스트 이름을 누르면 아티스트 화면으로 (YouTube 곡은 아티스트 화면이 없어 뱃지만) */
 export function Subline(p: { class?: string; link?: boolean }) {
-  const youtube = () => !!player.item && fromYoutube(player.item)
+  // 아티스트 화면이 없는 곡 (YouTube 곡·올린 곡): 이름을 링크로 만들지 않고 출처 뱃지를 붙인다
+  const youtube = () => !!player.item && noCatalog(player.item)
   const artist = () =>
     p.link && player.item && !youtube() ? (
       <button
@@ -304,7 +305,7 @@ export function Subline(p: { class?: string; link?: boolean }) {
         fallback={
           <>
             <Show when={youtube()}>
-              <YoutubeBadge class="mr-1.5 -mt-px" />
+              <SourceBadge track={player.item!} class="mr-1.5 -mt-px" />
             </Show>
             {artist()}
           </>

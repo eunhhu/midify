@@ -4,6 +4,7 @@
  */
 import { asc, eq, max, sql } from 'drizzle-orm'
 import { Elysia, t } from 'elysia'
+import { deleteUploadsOf } from '../library/uploads.ts'
 import { adminCount, createLoginLink, generatePassword, hashPassword, revokeSessions, setPassword, USERNAME } from '../auth.ts'
 import { db } from '../db/client.ts'
 import { sessions, users } from '../db/schema.ts'
@@ -113,6 +114,7 @@ export const adminRoutes = new Elysia({ prefix: '/api/admin' })
       if (user.id === me!.id) return status(400, { error: 'self', message: '내 계정은 지울 수 없어요' })
       if (user.isAdmin && (await adminCount()) <= 1) return status(400, { error: 'last_admin', message: '마지막 관리자는 지울 수 없어요' })
       await revokeSessions(user)
+      await deleteUploadsOf(user.id) // 올린 곡: 음원을 지우고 남의 플레이리스트·좋아요에서도 뺀다 (곡 행은 남는다)
       await db.delete(users).where(eq(users.id, user.id)) // 큐·플레이리스트·좋아요·기록도 같이 지워진다
       invalidateUser(user)
       return { ok: true }

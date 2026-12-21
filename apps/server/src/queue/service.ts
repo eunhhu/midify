@@ -8,6 +8,7 @@ import { recordQuickSkip } from '../discover/autoplay-memory.ts'
 import { warmSeed } from '../discover/warm.ts'
 import { ensureWindow } from '../ingest/jobs.ts'
 import { resolveTracks, summariesByTrackIds, type ItemStatus, type TrackSummary } from '../library/tracks.ts'
+import { blockedUploads } from '../library/uploads.ts'
 import type { User } from '../users.ts'
 
 export type { ItemStatus }
@@ -126,6 +127,8 @@ type QueueRow = typeof queues.$inferSelect
 
 async function snapshotOf(q: QueueRow): Promise<QueueSnapshot> {
   const summaries = await summariesByTrackIds(q.trackIds)
+  // 큐에 넣은 뒤 막힌 올린 곡 (공유를 끊었거나 지움): 자리는 두고 못 듣는 곡으로
+  const blocked = await blockedUploads(q.userId, q.trackIds)
   const meta = q.trackIds.length
     ? await db
         .select({ trackId: assets.trackId, rev: assets.rev, error: assets.error, loudnessDb: assets.loudnessDb })
@@ -142,8 +145,8 @@ async function snapshotOf(q: QueueRow): Promise<QueueSnapshot> {
     items: summaries.map((s) => ({
       ...s,
       trackId: s.trackId!,
-      status: s.status ?? 'pending',
-      error: byId.get(s.trackId!)?.error ?? null,
+      status: blocked.has(s.trackId!) ? 'failed' : (s.status ?? 'pending'),
+      error: blocked.has(s.trackId!) ? (byId.get(s.trackId!)?.error ?? '들을 수 없는 곡이에요 (올린 사람이 공유를 끊었어요)') : (byId.get(s.trackId!)?.error ?? null),
       rev: byId.get(s.trackId!)?.rev ?? 0,
       loudnessDb: byId.get(s.trackId!)?.loudnessDb ?? null,
     })),
@@ -219,7 +222,7 @@ type SetOpts = { after?: number; startAt?: number; shuffle?: boolean }
  * next: 지금 곡 바로 뒤에, append: 맨 뒤에
  */
 export async function addToQueue(user: User, itunesIds: number[], mode: AddMode, opts: SetOpts = {}) {
-  const resolved = await resolveTracks(itunesIds)
+  const resolved = await resolveTracks(itunesIds, user)
   const found = resolved.filter((id): id is number => id !== undefined)
   // startAt은 "보낸 목록에서 몇 번째"다. 못 찾은 곡이 빠지면 큐 위치가 밀리므로 다시 센다
   const startAt = opts.startAt === undefined ? undefined : resolved.slice(0, opts.startAt).filter((id) => id !== undefined).length
@@ -230,7 +233,11 @@ export async function addToQueue(user: User, itunesIds: number[], mode: AddMode,
  * replace는 셔플 상태를 따른다 (shuffle을 주면 그걸로 켜고 끈다): 셔플 중이면 고른 곡(startAt)부터, 안 골랐으면 아무 곡부터,
  * 나머지는 섞어서. 원래 순서는 base로 남겨 셔플을 끄면 돌아간다. 붙이기·끼우기·빼기는 base에도 똑같이 한다.
  */
-async function setTracksNow(user: User, trackIds: number[], mode: AddMode, opts: SetOpts = {}) {
+async function setTracksNow(user: User, given: number[], mode: AddMode, opts: SetOpts = {}) {
+  // 못 듣는 올린 곡은 큐에 넣지 않는다 (플레이리스트·공유 재생은 trackId로 바로 온다). 빠진 만큼 startAt을 다시 센다
+  const blocked = await blockedUploads(user.id, given)
+  const trackIds = blocked.size ? given.filter((id) => !blocked.has(id)) : given
+  if (blocked.size && opts.startAt !== undefined) opts = { ...opts, startAt: given.slice(0, opts.startAt).filter((id) => !blocked.has(id)).length }
   const q = await queueFor(user)
   const cur = q.trackIds
   const base = q.baseTrackIds

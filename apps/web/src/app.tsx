@@ -30,6 +30,7 @@ import { HomePage } from './routes/Home.tsx'
 import { HistoryPage } from './routes/History.tsx'
 import { LibraryPage, LikedPage, PlaylistPage, SharedPlaylistPage } from './routes/Library.tsx'
 import { PairPage } from './routes/Pair.tsx'
+import { UploadsPage } from './routes/Uploads.tsx'
 import { NowLayer } from './routes/Now.tsx'
 import { SearchPage } from './routes/Search.tsx'
 import { QueuePage, SettingsPage } from './routes/Settings.tsx'
@@ -192,6 +193,9 @@ function StackPage() {
       </Match>
       <Match when={top()?.kind === 'history'}>
         <HistoryPage />
+      </Match>
+      <Match when={top()?.kind === 'uploads'}>
+        <UploadsPage />
       </Match>
       <Match when={top()?.kind === 'admin'}>
         <AdminPage />

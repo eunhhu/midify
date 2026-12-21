@@ -26,8 +26,8 @@ export interface OfflineTrack extends TrackSummary {
  * 곡 키들의 준비 상태 (입력 순서, 중복·못 찾은 곡은 빠짐).
  * ingest면 아직 준비 안 된 곡을 받기 시작한다 (실패한 곡은 그대로: 수동 재시도만). 받아 둔 곡의 rev만 확인할 땐 false
  */
-export async function offlineTracks(keys: number[], ingest: boolean): Promise<OfflineTrack[]> {
-  const ids = [...new Set((await resolveTracks(keys)).filter((id): id is number => id !== undefined))]
+export async function offlineTracks(user: { id: number }, keys: number[], ingest: boolean): Promise<OfflineTrack[]> {
+  const ids = [...new Set((await resolveTracks(keys, user)).filter((id): id is number => id !== undefined))]
   if (ids.length === 0) return []
   if (ingest) await enqueueIngest(ids, PRIORITY.offline)
   const meta = await db

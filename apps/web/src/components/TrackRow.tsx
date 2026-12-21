@@ -26,7 +26,7 @@ import { toast } from '../lib/ui.ts'
 import { player } from '../player/store.ts'
 import { Artwork } from './Artwork.tsx'
 import { type MenuItem, openMenu } from './Menu.tsx'
-import { fromYoutube, YoutubeBadge } from './SourceBadge.tsx'
+import { noCatalog, SourceBadge } from './SourceBadge.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 import { tr } from '../lib/i18n.ts'
 
@@ -55,7 +55,7 @@ export function trackMenu(t: Track, extra: MenuItem[] = []): MenuItem[] {
     ...(singlePinned(t.itunesId) || !isSaved(t.itunesId)
       ? [{ label: singlePinned(t.itunesId) ? tr('track.unsaveOffline') : tr('track.saveOffline'), icon: CircleArrowDown, run: () => toggleSaveTrack({ ...t, trackId: t.trackId ?? null }) }]
       : []),
-    ...(fromYoutube(t)
+    ...(noCatalog(t)
       ? []
       : [
           { label: tr('track.goArtist'), icon: UserRound, run: () => void openArtist(t.itunesId) },
@@ -198,9 +198,7 @@ export function TrackRow(p: {
           <Show when={p.showStatus && p.track.status && p.track.status !== 'ready'}>
             <StatusBadge status={p.track.status!} />
           </Show>
-          <Show when={fromYoutube(p.track)}>
-            <YoutubeBadge />
-          </Show>
+          <SourceBadge track={p.track} />
           <Show when={isSaved(p.track.itunesId)}>
             <CircleArrowDown class="size-3.5 shrink-0 text-accent" aria-label={tr('track.savedOffline')} />
           </Show>

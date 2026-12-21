@@ -2,7 +2,7 @@ import { identity } from '../identity.ts'
 import { eq } from 'drizzle-orm'
 import { Elysia, t } from 'elysia'
 import { db } from '../db/client.ts'
-import { assets, sources } from '../db/schema.ts'
+import { assets, sources, tracks } from '../db/schema.ts'
 import { requeue } from '../ingest/jobs.ts'
 import { ensureLyrics } from '../library/lyrics.ts'
 import { VIDEO_ID } from '../sources/youtube.ts'
@@ -30,7 +30,10 @@ export const trackRoutes = new Elysia({ prefix: '/api/tracks' }).use(identity).o
    */
   .put(
     '/:trackId/source',
-    async ({ params, body }) => {
+    async ({ params, body, status }) => {
+      // 올린 곡은 YouTube 음원으로 바꾸지 않는다 (올린 파일이 곧 음원)
+      const [t] = await db.select({ source: tracks.source }).from(tracks).where(eq(tracks.id, num(params.trackId)))
+      if (!t || t.source === 'upload') return status(404, 'not found')
       const row = { trackId: num(params.trackId), videoId: body.videoId, title: '(manual)', artists: '', score: 100, manual: true }
       await db.insert(sources).values(row).onConflictDoUpdate({ target: sources.trackId, set: { ...row, matchedAt: new Date() } })
       await requeue(num(params.trackId))

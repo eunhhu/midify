@@ -54,6 +54,9 @@ async function ensureSource(track: typeof tracks.$inferSelect): Promise<Source> 
   const [existing] = await db.select().from(sources).where(eq(sources.trackId, track.id))
   if (existing) return existing
 
+  // 올린 곡: 서버에 올린 파일이 전부라 받을 곳이 없다 (작업이 들어와선 안 되지만, 들어와도 YouTube에서 찾아 덮어쓰지 않게)
+  if (track.source === 'upload') throw new PermanentError('올린 곡은 다시 받을 수 없음')
+
   // YouTube 곡: 그 영상이 곧 음원. 찾지 않는다. manual이라 매칭 다시 하기(match/refresh.ts)도 건드리지 않는다
   if (track.source === 'youtube') {
     if (!track.videoId) throw new PermanentError('YouTube 곡인데 영상 id가 없음')

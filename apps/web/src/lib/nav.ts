@@ -33,7 +33,7 @@ import { tr, type PlainKey } from './i18n.ts'
 
 // ---------------------------------------------------------------- 트리 (순수 함수)
 
-export type Kind = 'tab' | 'admin' | 'pair' | 'queue' | 'liked' | 'playlist' | 'shared' | 'history' | 'artist' | 'album' | 'now'
+export type Kind = 'tab' | 'admin' | 'pair' | 'uploads' | 'queue' | 'liked' | 'playlist' | 'shared' | 'history' | 'artist' | 'album' | 'now'
 export interface RouteNode {
   kind: Kind
   /** 주소 전체 (뿌리부터 이 마디까지) */
@@ -73,6 +73,7 @@ export function nodesOf(path: string): RouteNode[] | null {
       out[out.length - 1]!.token = seg[i - 1]
     }
     else if (seg[i] === 'history') take('history', 1)
+    else if (seg[i] === 'uploads') take('uploads', 1)
   } else if (tab === '/search') {
     if (seg[i] === 'history') take('history', 1)
   } else if (tab === '/settings') {
@@ -148,6 +149,7 @@ export const likedHref = '/library/liked'
 export const playlistHref = (id: number) => `/library/playlist/${id}`
 export const sharedHref = (token: string) => `/library/shared/${token}`
 export const adminHref = '/settings/admin'
+export const uploadsHref = '/library/uploads'
 export const pairHref = (code?: string) => (code ? `/settings/pair/${code}` : '/settings/pair')
 
 /** 예전(평평한) 주소 → 새 주소. 설치해 둔 앱이 예전 주소로 다시 열릴 때. 해당 없으면 null */
@@ -170,6 +172,7 @@ const TITLE: Record<Exclude<Kind, 'tab'>, PlainKey> = {
   pair: 'pair.title',
   queue: 'nav.queue',
   liked: 'nav.liked',
+  uploads: 'nav.uploads',
   playlist: 'nav.playlist',
   shared: 'nav.playlist',
   history: 'nav.history',

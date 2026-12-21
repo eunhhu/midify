@@ -4,9 +4,9 @@
  * 지운 곡은 매칭(sources)은 남기고 assets만 pending으로 돌려서, 다시 들을 때 매칭 없이 바로 받는다.
  */
 import { rm } from 'node:fs/promises'
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, ne, sql } from 'drizzle-orm'
 import { db } from '../db/client.ts'
-import { assets } from '../db/schema.ts'
+import { assets, tracks } from '../db/schema.ts'
 import { env } from '../env.ts'
 import { invalidateTrack, trackDir } from '../hls/store.ts'
 import { nearCursorTrackIds } from './jobs.ts'
@@ -16,7 +16,9 @@ export async function evictIfNeeded(): Promise<number> {
   const [row] = await db
     .select({ total: sql<number>`coalesce(sum(${assets.sizeBytes}), 0)::bigint` })
     .from(assets)
-    .where(eq(assets.status, 'ready'))
+    .innerJoin(tracks, eq(tracks.id, assets.trackId))
+    // 올린 곡은 캐시가 아니다 (지우면 되살릴 곳이 없다): 세지도 지우지도 않는다. 사람마다 총량으로 따로 막는다 (library/uploads.ts)
+    .where(and(eq(assets.status, 'ready'), ne(tracks.source, 'upload')))
   let total = Number(row?.total ?? 0)
   if (total <= env.mediaMaxBytes) return 0
 
@@ -25,7 +27,8 @@ export async function evictIfNeeded(): Promise<number> {
   const candidates = await db
     .select({ trackId: assets.trackId, size: assets.sizeBytes })
     .from(assets)
-    .where(eq(assets.status, 'ready'))
+    .innerJoin(tracks, eq(tracks.id, assets.trackId))
+    .where(and(eq(assets.status, 'ready'), ne(tracks.source, 'upload')))
     .orderBy(asc(assets.lastAccessAt))
     .limit(500)
 

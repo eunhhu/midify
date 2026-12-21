@@ -1,5 +1,6 @@
 import { RouteLink } from '../components/RouteLink.tsx'
-import { go, goUp, likedHref, playlistHref, sharedHref } from '../lib/nav.ts'
+import { go, goUp, likedHref, playlistHref, sharedHref, uploadsHref } from '../lib/nav.ts'
+import { uploadConfigQuery } from '../lib/uploads.ts'
 import Check from 'lucide-solid/icons/check'
 import CopyPlus from 'lucide-solid/icons/copy-plus'
 import Heart from 'lucide-solid/icons/heart'
@@ -9,6 +10,7 @@ import Play from 'lucide-solid/icons/play'
 import Plus from 'lucide-solid/icons/plus'
 import Share2 from 'lucide-solid/icons/share-2'
 import Shuffle from 'lucide-solid/icons/shuffle'
+import Upload from 'lucide-solid/icons/upload'
 import UserPlus from 'lucide-solid/icons/user-plus'
 import Trash from 'lucide-solid/icons/trash'
 import X from 'lucide-solid/icons/x'
@@ -107,6 +109,15 @@ export function LibraryPage() {
           </div>
           <div class="mt-2 text-sm font-semibold">{tr('nav.liked')}</div>
         </RouteLink>
+        {/* 직접 올린 음원 (서버에 ffmpeg가 있을 때만) */}
+        <Show when={uploadConfigQuery.data?.enabled}>
+          <RouteLink href={uploadsHref} class="group" data-testid="uploads-tile">
+            <div class="grid aspect-square place-items-center rounded-xl bg-gradient-to-br from-emerald-500 via-teal-500 to-cyan-400 shadow-lg shadow-black/30">
+              <Upload class="size-12 text-white drop-shadow" />
+            </div>
+            <div class="mt-2 text-sm font-semibold">{tr('nav.uploads')}</div>
+          </RouteLink>
+        </Show>
         <For each={playlists()}>
           {(pl) => (
             <RouteLink href={playlistHref(pl.id)} class="group" {...withMenu(() => playlistMenu(pl), () => pl.name)}>

@@ -8,6 +8,7 @@
  * - 한쪽이 실패해도 다른 쪽은 보여 준다. 단 iTunes가 붐벼서(429) 실패하면 그대로 알린다 (화면이 잠시 후 다시 검색한다)
  */
 import { and, eq, inArray } from 'drizzle-orm'
+import { searchUploads } from './uploads.ts'
 import { db } from '../db/client.ts'
 import { sources, tracks } from '../db/schema.ts'
 import { targetOf } from '../match/index.ts'
@@ -96,7 +97,13 @@ async function youtubeSummaries(hits: YoutubeHit[]): Promise<TrackSummary[]> {
   return summariesByTrackIds(trackIds)
 }
 
+/** 올린 곡(공개 + 내 곡)이 맞으면 맨 앞에. 못 찾아도 나머지 검색은 그대로 */
 export async function searchTracks(user: User, q: string, signal?: AbortSignal): Promise<TrackSummary[]> {
+  const [uploads, rest] = await Promise.all([searchUploads(user, q).catch(() => [] as TrackSummary[]), searchCatalog(user, q, signal)])
+  return uploads.length ? [...uploads, ...rest] : rest
+}
+
+async function searchCatalog(user: User, q: string, signal?: AbortSignal): Promise<TrackSummary[]> {
   if (!user.settings.youtube) return attachKnown(await searchSongs(q, ITUNES_LIMIT, signal))
 
   const youtube = Promise.race([
